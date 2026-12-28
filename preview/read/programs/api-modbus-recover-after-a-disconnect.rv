@@ -1,0 +1,19 @@
+use std modbus as m;
+
+fn main() -> result<unit> {
+    let line = m.gateway(9600,4,100000)?;
+    let request = m.parse_tcp(m.tcp(12,3,m.request(m.read(m.Table::Holding,0,1)?)?)?)?;
+    let waiting = m.gateway_queue(line,8,request)?;
+    let issue = m.gateway_step(waiting,4011,4011,b"")?;
+    let tx = option_ok_or(issue.send,"missing request")?;
+    let closed = m.gateway_disconnect(issue.next,8);
+    let lost = m.gateway_failed(closed,tx.ticket)?;
+    if is_some(lost.reply) { return err("disconnected client"); }
+    let paused = m.gateway_status(lost.next).paused;
+    print(f"Paused until recovery: {paused}");
+    // Simulate a port reset and a full silent interval.
+    let silent = m.gateway_step(lost.next,4011,4011,b"")?;
+    let ready = m.gateway_resume(silent.next)?;
+    if m.gateway_status(ready).paused { return err("still paused"); }
+    ok(())
+}

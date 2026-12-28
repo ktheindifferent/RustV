@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/json_direct.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/json_direct.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-json-numbers-and-record-boundaries">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/json_direct.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+host <span class="tok-keyword">fn</span> <span class="tok-method">direct_record</span>(<span class="tok-type">bool</span> stamp, <span class="tok-type">text</span> source, <span class="tok-type">text</span> expected, <span class="tok-type">int</span> width, <span class="tok-type">int</span> capacity) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt;;
+host <span class="tok-keyword">fn</span> <span class="tok-method">direct_rejected</span>(<span class="tok-type">text</span> source, <span class="tok-type">int</span> width) -&gt; <span class="tok-type">bool</span>;
+host <span class="tok-keyword">fn</span> <span class="tok-method">direct_model</span>(<span class="tok-type">int</span> n) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">text</span>&gt;;
+
+<span class="tok-comment">// Vary the read size and the write boundary independently. A short</span>
+<span class="tok-comment">// destination can end between the bytes of a single Unicode character.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_json_direct_records</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> width = <span class="tok-number">1</span>+n%<span class="tok-number">17</span>;
+        <span class="tok-keyword">let</span> decimal = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(n);
+        <span class="tok-keyword">let</span> note = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">0</span> { <span class="tok-string">&quot;\&quot;雪\\n\\\&quot;x\&quot;&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;null&quot;</span> };
+        <span class="tok-keyword">let</span> row = <span class="tok-string">&quot;{\&quot;id\&quot;:&quot;</span>+decimal+<span class="tok-string">&quot;,\&quot;note\&quot;:&quot;</span>+note+<span class="tok-string">&quot;}&quot;</span>;
+        <span class="tok-keyword">let</span> source = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">0</span> { <span class="tok-string">&quot;{\&quot;note\&quot;:&quot;</span>+note+<span class="tok-string">&quot;,\&quot;id\&quot;:&quot;</span>+decimal+<span class="tok-string">&quot;}&quot;</span> }
+                     <span class="tok-keyword">else</span> { <span class="tok-string">&quot;{\&quot;id\&quot;:&quot;</span>+decimal+<span class="tok-string">&quot;}&quot;</span> };
+        <span class="tok-keyword">let</span> size = <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(row);
+        <span class="tok-keyword">for</span> capacity <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%size,size-<span class="tok-number">1</span>,size,size+<span class="tok-number">1</span>] {
+            <span class="tok-method">direct_record</span>(<span class="tok-number">true</span>,source,row,width,capacity)?;
+        }
+        <span class="tok-keyword">for</span> invalid <span class="tok-keyword">in</span> [<span class="tok-string">&quot;{}&quot;</span>,<span class="tok-string">&quot;{\&quot;id\&quot;:-1}&quot;</span>,<span class="tok-string">&quot;{\&quot;id\&quot;:18446744073709551616}&quot;</span>,
+                        <span class="tok-string">&quot;{\&quot;id\&quot;:0,\&quot;id\&quot;:1}&quot;</span>,<span class="tok-string">&quot;{\&quot;id\&quot;:true}&quot;</span>,<span class="tok-string">&quot;{\&quot;id\&quot;:1,\&quot;extra\&quot;:0}&quot;</span>,
+                        row+<span class="tok-string">&quot; 1&quot;</span>,<span class="tok-string">&quot;{\&quot;id\&quot;:&quot;</span>+decimal+<span class="tok-string">&quot;,\&quot;note\&quot;:&quot;</span>+note] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<span class="tok-method">direct_rejected</span>(invalid,width),<span class="tok-string">&quot;accepted invalid record&quot;</span>);
+        }
+        <span class="tok-keyword">let</span> tag = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">0</span> { <span class="tok-string">&quot;{\&quot;Ok\&quot;:&quot;</span>+decimal+<span class="tok-string">&quot;}&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;{\&quot;Err\&quot;:\&quot;end\&quot;}&quot;</span> };
+        <span class="tok-keyword">let</span> values = <span class="tok-string">&quot;[[0,&quot;</span>+decimal+<span class="tok-string">&quot;],[0,255],[1,2],true,[255,0],{\&quot;k\&quot;:1},&quot;</span>+tag+
+                     <span class="tok-string">&quot;,\&quot;dir/雪\&quot;,[false,null],null,1.5]&quot;</span>;
+        <span class="tok-keyword">let</span> length = <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(values);
+        <span class="tok-method">direct_record</span>(<span class="tok-number">false</span>,values,values,width,length)?;
+        <span class="tok-method">direct_record</span>(<span class="tok-number">false</span>,values,values,width,n%length)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<span class="tok-method">direct_model</span>(n)?,<span class="tok-string">&quot;null Array [Number(&quot;</span>+decimal+<span class="tok-string">&quot;)] {\&quot;x\&quot;:&quot;</span>+decimal+<span class="tok-string">&quot;}&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

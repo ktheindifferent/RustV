@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/iot/line_queue.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/iot/line_queue.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">examples/iot/line_queue.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Two local TCP clients reuse transaction 42. A simulated RTU station</span>
+<span class="tok-comment">// misses its first deadline. The second read must not see its late reply.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> modbus <span class="tok-keyword">as</span> mb;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> net;
+
+<span class="tok-keyword">const</span> <span class="tok-type">WAIT_MS</span> = <span class="tok-number">15000</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">TURN</span> = <span class="tok-number">1750</span>;
+
+<span class="tok-comment">// Each end of a loopback connection is owned by the example. No station</span>
+<span class="tok-comment">// outside this process is contacted, and the only operation is a read.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">pair</span>(net.<span class="tok-type">Listener</span> room) -&gt; <span class="tok-type">result</span>&lt;(net.<span class="tok-type">Connection</span>,net.<span class="tok-type">Connection</span>)&gt; {
+    <span class="tok-keyword">let</span> client = net.<a class="code-ref" href="../../../module-net.html#net.tcp_connect" title="Connect to an address such as localhost:9000."><span class="tok-method">tcp_connect</span></a>(room.address,<span class="tok-type">WAIT_MS</span>)?;
+    <span class="tok-keyword">let</span> host = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(net.<a class="code-ref" href="../../../module-net.html#net.tcp_accept" title="Wait for one incoming connection."><span class="tok-method">tcp_accept</span></a>(room,<span class="tok-type">WAIT_MS</span>)?,<span class="tok-string">&quot;missing gateway socket&quot;</span>)?;
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>((client,host))
+}
+
+<span class="tok-comment">// Read one complete Modbus TCP instruction across short reads. Here</span>
+<span class="tok-comment">// each client sends a single frame before waiting for its response.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">receive_one</span>(net.<span class="tok-type">Connection</span> stream) -&gt; <span class="tok-type">result</span>&lt;mb.<span class="tok-type">Frame</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> decoder = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.decoder" title="Start an empty TCP decoder."><span class="tok-method">decoder</span></a>();
+    <span class="tok-keyword">loop</span> {
+        <span class="tok-keyword">let</span> block = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(net.<a class="code-ref" href="../../../module-net.html#net.tcp_read" title="Wait for up to limit bytes."><span class="tok-method">tcp_read</span></a>(stream,<span class="tok-number">5</span>,<span class="tok-type">WAIT_MS</span>)?,<span class="tok-string">&quot;TCP read timed out&quot;</span>)?;
+        <span class="tok-keyword">if</span> block==b<span class="tok-string">&quot;&quot;</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;TCP connection closed&quot;</span>); }
+        <span class="tok-keyword">let</span> batch = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.feed" title="Consume up to 1 MiB and return at most 4,096 frames per call."><span class="tok-method">feed</span></a>(decoder,block)?;
+        decoder = batch.next;
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(batch.frames)!=<span class="tok-number">0</span> {
+            mb.<a class="code-ref" href="../../../module-modbus.html#modbus.finish" title="Check that no partial frame remains at the end of the stream."><span class="tok-method">finish</span></a>(decoder)?;
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(batch.frames[<span class="tok-number">0</span>]);
+        }
+    }
+}
+
+<span class="tok-comment">// Route by session first. Let the originating client verify the station,</span>
+<span class="tok-comment">// transaction number, function and return values against its own request.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">deliver</span>(net.<span class="tok-type">Connection</span> host, net.<span class="tok-type">Connection</span> client, <span class="tok-type">int</span> session, mb.<span class="tok-type">Frame</span> sent,
+    <span class="tok-type">option</span>&lt;mb.<span class="tok-type">Delivery</span>&gt; message) -&gt; <span class="tok-type">result</span>&lt;mb.<span class="tok-type">Reply</span>&gt; {
+    <span class="tok-keyword">let</span> packet = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(message,<span class="tok-string">&quot;missing TCP response&quot;</span>)?;
+    <span class="tok-keyword">if</span> packet.client!=session { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;reply routed to another session&quot;</span>); }
+    net.<a class="code-ref" href="../../../module-net.html#net.tcp_write" title="Write all bytes within the timeout."><span class="tok-method">tcp_write</span></a>(host,packet.wire,<span class="tok-type">WAIT_MS</span>)?;
+    mb.<a class="code-ref" href="../../../module-modbus.html#modbus.confirm" title="Match the transport, transaction number and unit, then check the reply against the original request."><span class="tok-method">confirm</span></a>(sent,<span class="tok-method">receive_one</span>(client)?)
+}
+
+<span class="tok-comment">// Check each physical dispatch before simulating completion at the UART.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">transmit</span>(mb.<span class="tok-type">Gateway</span> state, mb.<span class="tok-type">Frame</span> request) -&gt; <span class="tok-type">result</span>&lt;mb.<span class="tok-type">Gateway</span>&gt; {
+    <span class="tok-keyword">let</span> step = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway_step" title="Pass elapsed microseconds since the previous observation, the idle portion immediately before the input and one contiguous block of received bytes."><span class="tok-method">gateway_step</span></a>(state,<span class="tok-type">TURN</span>,<span class="tok-type">TURN</span>,b<span class="tok-string">&quot;&quot;</span>)?;
+    <span class="tok-keyword">let</span> tx = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(step.send,<span class="tok-string">&quot;expected an RTU request&quot;</span>)?;
+    <span class="tok-keyword">if</span> tx.wire!=mb.<a class="code-ref" href="../../../module-modbus.html#modbus.rtu" title="Wrap a PDU in an RTU frame of up to 256 bytes."><span class="tok-method">rtu</span></a>(request.unit_id,request.pdu)? { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;wrong station&quot;</span>); }
+    mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway_sent" title="Report the active ticket once the last bit has left the transmitter."><span class="tok-method">gateway_sent</span></a>(step.next,tx.ticket)
+}
+
+<span class="tok-comment">// Use a measured idle interval for each simulated block. A real bridge</span>
+<span class="tok-comment">// must drain or reset the driver before acknowledging timeout recovery.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> room = net.<a class="code-ref" href="../../../module-net.html#net.tcp_listen" title="Bind a numeric address such as 127.0.0.1:0 or [::1]:0."><span class="tok-method">tcp_listen</span></a>(<span class="tok-string">&quot;127.0.0.1:0&quot;</span>)?;
+    defer net.<a class="code-ref" href="../../../module-net.html#net.listener_close" title="Stop accepting connections on all copies of a listener."><span class="tok-method">listener_close</span></a>(room);
+    <span class="tok-keyword">let</span> (a,first) = <span class="tok-method">pair</span>(room)?;
+    defer net.<a class="code-ref" href="../../../module-net.html#net.tcp_close" title="Drop both halves of the connection."><span class="tok-method">tcp_close</span></a>(a);
+    defer net.<a class="code-ref" href="../../../module-net.html#net.tcp_close" title="Drop both halves of the connection." tabindex="-1"><span class="tok-method">tcp_close</span></a>(first);
+    <span class="tok-keyword">let</span> (b,second) = <span class="tok-method">pair</span>(room)?;
+    defer net.<a class="code-ref" href="../../../module-net.html#net.tcp_close" title="Drop both halves of the connection." tabindex="-1"><span class="tok-method">tcp_close</span></a>(b);
+    defer net.<a class="code-ref" href="../../../module-net.html#net.tcp_close" title="Drop both halves of the connection." tabindex="-1"><span class="tok-method">tcp_close</span></a>(second);
+
+    <span class="tok-keyword">let</span> read = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.read" title="Read 1 to 2,000 coils or discrete inputs, or 1 to 125 holding or input registers."><span class="tok-method">read</span></a>(mb.<span class="tok-type">Table</span>::<span class="tok-type">Inputs</span>,<span class="tok-number">0</span>,<span class="tok-number">1</span>)?;
+    <span class="tok-keyword">let</span> outgoing = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.tcp" title="Add a 16-bit transaction number, protocol zero, the byte count and an eight-bit unit identifier."><span class="tok-method">tcp</span></a>(<span class="tok-number">42</span>,<span class="tok-number">7</span>,mb.<a class="code-ref" href="../../../module-modbus.html#modbus.request" title="Encode a query as a PDU."><span class="tok-method">request</span></a>(read)?)?;
+    net.<a class="code-ref" href="../../../module-net.html#net.tcp_write" title="Write all bytes within the timeout." tabindex="-1"><span class="tok-method">tcp_write</span></a>(a,outgoing,<span class="tok-type">WAIT_MS</span>)?;
+    net.<a class="code-ref" href="../../../module-net.html#net.tcp_write" title="Write all bytes within the timeout." tabindex="-1"><span class="tok-method">tcp_write</span></a>(b,outgoing,<span class="tok-type">WAIT_MS</span>)?;
+    <span class="tok-keyword">let</span> one = <span class="tok-method">receive_one</span>(first)?;
+    <span class="tok-keyword">let</span> two = <span class="tok-method">receive_one</span>(second)?;
+    <span class="tok-keyword">let</span> empty = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway" title="Pass the baud rate, number of outstanding requests (1 through 256) and response timeout in microseconds."><span class="tok-method">gateway</span></a>(<span class="tok-number">115200</span>,<span class="tok-number">2</span>,<span class="tok-number">50000</span>)?;
+    <span class="tok-keyword">let</span> queue = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway_queue" title="Supply a nonzero connection ID and a checked TCP frame."><span class="tok-method">gateway_queue</span></a>(mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway_queue" title="Supply a nonzero connection ID and a checked TCP frame." tabindex="-1"><span class="tok-method">gateway_queue</span></a>(empty,<span class="tok-number">1</span>,one)?,<span class="tok-number">2</span>,two)?;
+
+    <span class="tok-keyword">let</span> pending = <span class="tok-method">transmit</span>(queue,one)?;
+    <span class="tok-keyword">let</span> timeout = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway_step" title="Pass elapsed microseconds since the previous observation, the idle portion immediately before the input and one contiguous block of received bytes." tabindex="-1"><span class="tok-method">gateway_step</span></a>(pending,<span class="tok-number">50000</span>,<span class="tok-number">50000</span>,b<span class="tok-string">&quot;&quot;</span>)?;
+    <span class="tok-keyword">let</span> fault = <span class="tok-method">deliver</span>(first,a,<span class="tok-number">1</span>,one,timeout.reply)?;
+    <span class="tok-keyword">if</span> fault.exception!=<a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-number">11</span>) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a gateway timeout&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-string">&quot;Client 1, transaction 42, station timed out&quot;</span>);
+
+    <span class="tok-keyword">let</span> stale = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.rtu" title="Wrap a PDU in an RTU frame of up to 256 bytes." tabindex="-1"><span class="tok-method">rtu</span></a>(<span class="tok-number">7</span>,mb.<a class="code-ref" href="../../../module-modbus.html#modbus.reply" title="Supply one value per requested bit or register, or an empty list for a write acknowledgement."><span class="tok-method">reply</span></a>(read,[<span class="tok-number">100</span>])?)?;
+    <span class="tok-keyword">let</span> late = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway_step" title="Pass elapsed microseconds since the previous observation, the idle portion immediately before the input and one contiguous block of received bytes." tabindex="-1"><span class="tok-method">gateway_step</span></a>(timeout.next,<span class="tok-number">3000</span>,<span class="tok-number">2000</span>,stale)?;
+    <span class="tok-keyword">if</span> !late.discarded || <a class="code-ref" href="../../../module-core.html#is_some" title="Test whether an option contains a value."><span class="tok-method">is_some</span></a>(late.reply) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;late delivery&quot;</span>); }
+    <span class="tok-keyword">let</span> drained = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway_step" title="Pass elapsed microseconds since the previous observation, the idle portion immediately before the input and one contiguous block of received bytes." tabindex="-1"><span class="tok-method">gateway_step</span></a>(late.next,<span class="tok-type">TURN</span>,<span class="tok-type">TURN</span>,b<span class="tok-string">&quot;&quot;</span>)?;
+    <span class="tok-comment">// Our simulation has delivered every byte from the failed attempt.</span>
+    <span class="tok-keyword">let</span> cleared = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway_resume" title="A timeout or transport failure stops all dispatch."><span class="tok-method">gateway_resume</span></a>(drained.next)?;
+    <span class="tok-keyword">let</span> next = <span class="tok-method">transmit</span>(cleared,two)?;
+    <span class="tok-keyword">let</span> fresh = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.rtu" title="Wrap a PDU in an RTU frame of up to 256 bytes." tabindex="-1"><span class="tok-method">rtu</span></a>(<span class="tok-number">7</span>,mb.<a class="code-ref" href="../../../module-modbus.html#modbus.reply" title="Supply one value per requested bit or register, or an empty list for a write acknowledgement." tabindex="-1"><span class="tok-method">reply</span></a>(read,[<span class="tok-number">218</span>])?)?;
+    <span class="tok-keyword">let</span> input = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway_step" title="Pass elapsed microseconds since the previous observation, the idle portion immediately before the input and one contiguous block of received bytes." tabindex="-1"><span class="tok-method">gateway_step</span></a>(next,<span class="tok-number">3000</span>,<span class="tok-number">2000</span>,fresh)?;
+    <span class="tok-keyword">let</span> complete = mb.<a class="code-ref" href="../../../module-modbus.html#modbus.gateway_step" title="Pass elapsed microseconds since the previous observation, the idle portion immediately before the input and one contiguous block of received bytes." tabindex="-1"><span class="tok-method">gateway_step</span></a>(input.next,<span class="tok-type">TURN</span>,<span class="tok-type">TURN</span>,b<span class="tok-string">&quot;&quot;</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-method">deliver</span>(second,b,<span class="tok-number">2</span>,two,complete.reply)?;
+    <span class="tok-keyword">if</span> <span class="tok-type">result</span>.values!=[<span class="tok-number">218</span>] { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;wrong reading&quot;</span>); }
+    <span class="tok-keyword">let</span> value = <span class="tok-type">result</span>.values[<span class="tok-number">0</span>];
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Client 2, transaction 42, reading </span><span class="tok-keyword">{</span>value<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

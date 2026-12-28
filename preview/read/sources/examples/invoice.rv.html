@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/invoice.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/examples/invoice.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">examples/invoice.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Keep prices as text while reading CSV. Arithmetic never needs a float.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> csv;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> decimal <span class="tok-keyword">as</span> d;
+
+csv <span class="tok-keyword">struct</span> <span class="tok-type">Line</span>(<span class="tok-type">text</span> item, <span class="tok-type">int</span> count, <span class="tok-type">text</span> price);
+
+<span class="tok-comment">// Require whole cents before multiplying each price by its quantity.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">subtotal</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">Line</span>&gt; lines) -&gt; <span class="tok-type">result</span>&lt;d.<span class="tok-type">Value</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> amounts = <a class="code-ref" href="../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;d.<span class="tok-type">Value</span>&gt;();
+    <span class="tok-keyword">for</span> line <span class="tok-keyword">in</span> lines {
+        <span class="tok-keyword">let</span> price = d.<a class="code-ref" href="../../module-decimal.html#decimal.rescale" title="Extend an amount with zeros or reduce it to the requested scale."><span class="tok-method">rescale</span></a>(d.<a class="code-ref" href="../../module-decimal.html#decimal.parse" title="Read 1 through 256 ASCII bytes."><span class="tok-method">parse</span></a>(line.price)?,<span class="tok-number">2</span>,d.<span class="tok-type">Rounding</span>::<span class="tok-type">Exact</span>)?;
+        <span class="tok-keyword">let</span> count = d.<a class="code-ref" href="../../module-decimal.html#decimal.parse" title="Read 1 through 256 ASCII bytes." tabindex="-1"><span class="tok-method">parse</span></a>(<a class="code-ref" href="../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(line.count))?;
+        <a class="code-ref" href="../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(amounts,d.<a class="code-ref" href="../../module-decimal.html#decimal.multiply" title="Multiply exactly with the sum of the input scales."><span class="tok-method">multiply</span></a>(count,price)?);
+    }
+    d.<a class="code-ref" href="../../module-decimal.html#decimal.sum" title="Accumulate exactly at the finest input scale."><span class="tok-method">sum</span></a>(amounts)
+}
+
+<span class="tok-comment">// Round once on the subtotal, then share the bill in an agreed ratio.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> data = <span class="tok-string">&quot;item,count,price\nnotebook,3,4.95\npencil,5,0.70\ncoupon,1,-1.00\n&quot;</span>;
+    <span class="tok-keyword">let</span> net = <span class="tok-method">subtotal</span>(csv.<a class="code-ref" href="../../module-csv.html#csv.decode" title="Decode UTF-8 text into a list.">decode</a>::&lt;<span class="tok-type">Line</span>&gt;(data)?)?;
+    <span class="tok-keyword">let</span> tax = d.<a class="code-ref" href="../../module-decimal.html#decimal.multiply_to" title="Multiply with the full precision of both inputs."><span class="tok-method">multiply_to</span></a>(net,d.<a class="code-ref" href="../../module-decimal.html#decimal.parse" title="Read 1 through 256 ASCII bytes." tabindex="-1"><span class="tok-method">parse</span></a>(<span class="tok-string">&quot;0.0825&quot;</span>)?,<span class="tok-number">2</span>,d.<span class="tok-type">Rounding</span>::<span class="tok-type">HalfEven</span>)?;
+    <span class="tok-keyword">let</span> due = d.<a class="code-ref" href="../../module-decimal.html#decimal.add" title="Add exactly at the finer input scale."><span class="tok-method">add</span></a>(net,tax)?;
+    <a class="code-ref" href="../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Subtotal </span><span class="tok-keyword">{</span>d.<a class="code-ref" href="../../module-decimal.html#decimal.format" title="Return the stored decimal as text with a period, no exponent and exactly the stored number of fractional digits."><span class="tok-method">format</span></a>(net)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    <a class="code-ref" href="../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Tax </span><span class="tok-keyword">{</span>d.<a class="code-ref" href="../../module-decimal.html#decimal.format" title="Return the stored decimal as text with a period, no exponent and exactly the stored number of fractional digits." tabindex="-1"><span class="tok-method">format</span></a>(tax)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    <a class="code-ref" href="../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Total </span><span class="tok-keyword">{</span>d.<a class="code-ref" href="../../module-decimal.html#decimal.format" title="Return the stored decimal as text with a period, no exponent and exactly the stored number of fractional digits." tabindex="-1"><span class="tok-method">format</span></a>(due)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    <span class="tok-keyword">for</span> i,part <span class="tok-keyword">in</span> d.<a class="code-ref" href="../../module-decimal.html#decimal.allocate" title="Split by 1 through 4096 unsigned integer weights."><span class="tok-method">allocate</span></a>(due,[<span class="tok-number">2</span>,<span class="tok-number">1</span>,<span class="tok-number">1</span>])? {
+        <a class="code-ref" href="../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Share </span><span class="tok-keyword">{</span>i+<span class="tok-number">1</span><span class="tok-keyword">}</span><span class="tok-string"> is </span><span class="tok-keyword">{</span>d.<a class="code-ref" href="../../module-decimal.html#decimal.format" title="Return the stored decimal as text with a period, no exponent and exactly the stored number of fractional digits." tabindex="-1"><span class="tok-method">format</span></a>(part)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+    <a class="code-ref" href="../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

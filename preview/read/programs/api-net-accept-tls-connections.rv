@@ -1,0 +1,25 @@
+use std fs;
+use std io;
+use std net;
+
+fn serve_one(net.Listener listener, net.ServerTls identity) -> result<unit> {
+    let peer = option_ok_or(net.tcp_accept(listener,30000)?,"no client")?;
+    let secure = net.tcp_server_tls(peer,identity,5000)?;
+    defer net.tcp_close(secure);
+    net.tcp_write(secure,b"Ready\n",5000)?;
+    net.tcp_finish(secure,5000)
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 2 { return err("supply certificate and key paths"); }
+    let identity = net.server_tls([fs.read_regular_bounded(files[0],65536)?],
+        fs.read_regular_bounded(files[1],65536)?)?;
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(listener);
+    io.write_line(listener.address)?;
+    serve_one(listener,identity)?;
+    net.replace_tls(identity,[fs.read_regular_bounded(files[0],65536)?],
+        fs.read_regular_bounded(files[1],65536)?)?;
+    serve_one(listener,identity)
+}

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/align_chart.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/align_chart.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">examples/ai/align_chart.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Recover a rotation, scale and translation from four pairs of measured coordinates.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> autodiff <span class="tok-keyword">as</span> ad;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// Average each channel of a 3 by 3 calibration image, then warp it into a 2 by 2 target.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">registration</span>() -&gt; <span class="tok-type">result</span>&lt;ad.<span class="tok-type">Graph</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.graph" title="Start with at least one input."><span class="tok-method">graph</span></a>([<span class="tok-string">&quot;chart&quot;</span>,<span class="tok-string">&quot;blur&quot;</span>,<span class="tok-string">&quot;matrix&quot;</span>,<span class="tok-string">&quot;target&quot;</span>])?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.depthwise2d" title="Name the image and kernel nodes, then supply a stride and symmetric padding."><span class="tok-method">depthwise2d</span></a>(g,<span class="tok-string">&quot;smooth&quot;</span>,<span class="tok-string">&quot;chart&quot;</span>,<span class="tok-string">&quot;blur&quot;</span>,<span class="tok-number">1</span>,<span class="tok-number">0</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.affine_grid2d" title="Name the transform node and give an output height, width and alignment flag."><span class="tok-method">affine_grid2d</span></a>(g,<span class="tok-string">&quot;xy&quot;</span>,<span class="tok-string">&quot;matrix&quot;</span>,<span class="tok-number">2</span>,<span class="tok-number">2</span>,<span class="tok-number">true</span>)?;
+    g = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.grid_sample2d" title="Name the source and grid nodes, followed by the alignment and border flags."><span class="tok-method">grid_sample2d</span></a>(g,<span class="tok-string">&quot;crop&quot;</span>,<span class="tok-string">&quot;smooth&quot;</span>,<span class="tok-string">&quot;xy&quot;</span>,<span class="tok-number">true</span>,<span class="tok-number">true</span>)?;
+    ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.mean_squared_error" title="Return the mean squared difference over every element of two identically shaped tensors."><span class="tok-method">mean_squared_error</span></a>(g,<span class="tok-string">&quot;error&quot;</span>,<span class="tok-string">&quot;crop&quot;</span>,<span class="tok-string">&quot;target&quot;</span>)
+}
+
+<span class="tok-comment">// Only the six matrix entries change. The chart, filter and target stay fixed.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> graph = <span class="tok-method">registration</span>()?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pixels = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(pixels,math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(x)-<span class="tok-number">1f64</span>);
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pixels,math.<a class="code-ref" href="../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(y)-<span class="tok-number">1f64</span>);
+        }
+    }
+    <span class="tok-keyword">let</span> chart = t.<a class="code-ref" href="../../../module-tensor.html#tensor.create" title="Build from a shape and an exact number of flat values."><span class="tok-method">create</span></a>([<span class="tok-number">1</span>,<span class="tok-number">3</span>,<span class="tok-number">3</span>,<span class="tok-number">2</span>],pixels)?;
+    <span class="tok-keyword">let</span> blur = t.<a class="code-ref" href="../../../module-tensor.html#tensor.filled" title="Repeat one finite number throughout the requested shape."><span class="tok-method">filled</span></a>([<span class="tok-number">2</span>,<span class="tok-number">2</span>,<span class="tok-number">2</span>,<span class="tok-number">1</span>],<span class="tok-number">0.25f64</span>)?;
+    <span class="tok-keyword">let</span> target = t.<a class="code-ref" href="../../../module-tensor.html#tensor.create" title="Build from a shape and an exact number of flat values." tabindex="-1"><span class="tok-method">create</span></a>([<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">2</span>,<span class="tok-number">2</span>],[<span class="tok-number">0.375f64</span>,-<span class="tok-number">0.375f64</span>,<span class="tok-number">0.375f64</span>,<span class="tok-number">0.125f64</span>,
+                                      -<span class="tok-number">0.125f64</span>,-<span class="tok-number">0.375f64</span>,-<span class="tok-number">0.125f64</span>,<span class="tok-number">0.125f64</span>])?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> matrix = t.<a class="code-ref" href="../../../module-tensor.html#tensor.filled" title="Repeat one finite number throughout the requested shape." tabindex="-1"><span class="tok-method">filled</span></a>([<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>],<span class="tok-number">0f64</span>)?;
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+        <span class="tok-keyword">let</span> feed = <span class="tok-type">map</span>[<span class="tok-string">&quot;chart&quot;</span>=&gt;chart,<span class="tok-string">&quot;blur&quot;</span>=&gt;blur,<span class="tok-string">&quot;matrix&quot;</span>=&gt;matrix,<span class="tok-string">&quot;target&quot;</span>=&gt;target];
+        <span class="tok-keyword">let</span> pass = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.run" title="Evaluate only the dependencies of the requested target."><span class="tok-method">run</span></a>(graph,feed,<span class="tok-string">&quot;error&quot;</span>)?;
+        <span class="tok-keyword">let</span> loss = t.<a class="code-ref" href="../../../module-tensor.html#tensor.data" title="Return a flat snapshot for a file, a chart or a matrix."><span class="tok-method">data</span></a>(ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.output" title="Read the requested result from a trace."><span class="tok-method">output</span></a>(pass))[<span class="tok-number">0</span>];
+        <span class="tok-keyword">if</span> i == <span class="tok-number">0</span> || i == <span class="tok-number">4</span> { <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;step </span><span class="tok-keyword">{</span>i<span class="tok-keyword">}</span><span class="tok-string"> loss </span><span class="tok-keyword">{</span>loss<span class="tok-number">:.6</span><span class="tok-keyword">}</span><span class="tok-string">&quot;</span>); }
+        <span class="tok-keyword">if</span> i == <span class="tok-number">4</span> {
+            <span class="tok-keyword">if</span> loss &gt; <span class="tok-number">1e-9f64</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;alignment failed&quot;</span>); }
+            <span class="tok-keyword">break</span>;
+        }
+        <span class="tok-keyword">let</span> gradient = ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.gradient" title="Read the accumulated derivative for a recorded name."><span class="tok-method">gradient</span></a>(ad.<a class="code-ref" href="../../../module-autodiff.html#autodiff.gradients" title="Start backpropagation from a scalar with upstream weight one."><span class="tok-method">gradients</span></a>(pass)?,<span class="tok-string">&quot;matrix&quot;</span>)?;
+        <span class="tok-comment">// For this normalized chart this rate leaves one sixteenth of the error per step.</span>
+        matrix = t.<a class="code-ref" href="../../../module-tensor.html#tensor.subtract" title="Subtract the second tensor from the first after broadcasting."><span class="tok-method">subtract</span></a>(matrix,t.<a class="code-ref" href="../../../module-tensor.html#tensor.map_values" title="Apply a scalar function in storage order."><span class="tok-method">map_values</span></a>(gradient,|d| d*<span class="tok-number">3.75f64</span>)?)?;
+    }
+    <span class="tok-keyword">let</span> a = t.<a class="code-ref" href="../../../module-tensor.html#tensor.data" title="Return a flat snapshot for a file, a chart or a matrix." tabindex="-1"><span class="tok-method">data</span></a>(matrix);
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;x samples </span><span class="tok-keyword">{</span>a[<span class="tok-number">1</span>]<span class="tok-number">:.3</span><span class="tok-keyword">}</span><span class="tok-string"> y + </span><span class="tok-keyword">{</span>a[<span class="tok-number">2</span>]<span class="tok-number">:.3</span><span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;y samples </span><span class="tok-keyword">{</span>a[<span class="tok-number">3</span>]<span class="tok-number">:.3</span><span class="tok-keyword">}</span><span class="tok-string"> x + (</span><span class="tok-keyword">{</span>a[<span class="tok-number">5</span>]<span class="tok-number">:.3</span><span class="tok-keyword">}</span><span class="tok-string">)&quot;</span>);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

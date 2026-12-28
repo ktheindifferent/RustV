@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/pipe_queue.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/pipe_queue.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-database-result-limits">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/pipe_queue.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-comment">// Keep the full owned buffer distinct from the transferred prefix.</span>
+<span class="tok-comment">// Completions may arrive out of order, including a cancelled third job.</span>
+host <span class="tok-keyword">fn</span> <span class="tok-method">pipe_buffers</span>(<span class="tok-type">bytes</span> read, <span class="tok-type">bytes</span> write, <span class="tok-type">int</span> received, <span class="tok-type">int</span> sent, <span class="tok-type">bool</span> first)
+    -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">bytes</span>,<span class="tok-type">int</span>,<span class="tok-type">bytes</span>,<span class="tok-type">int</span>)&gt;;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_pipe_queue</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> sizes = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">255</span>,<span class="tok-number">8191</span>,<span class="tok-number">8192</span>,<span class="tok-number">8193</span>,<span class="tok-number">65535</span>,<span class="tok-number">65536</span>,<span class="tok-number">65537</span>];
+        <span class="tok-keyword">let</span> r = sizes[n%<span class="tok-number">10</span>];
+        <span class="tok-keyword">let</span> w = sizes[(n/<span class="tok-number">10</span>)%<span class="tok-number">10</span>];
+        <span class="tok-keyword">let</span> input = <span class="tok-method">sample_bytes</span>(<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>),r);
+        <span class="tok-keyword">let</span> output = <span class="tok-method">sample_bytes</span>(<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>),w);
+        <span class="tok-keyword">let</span> receive = <span class="tok-keyword">if</span> n&amp;<span class="tok-number">1</span>==<span class="tok-number">0</span> { r } <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%(r+<span class="tok-number">1</span>) };
+        <span class="tok-keyword">let</span> send = <span class="tok-keyword">if</span> n&amp;<span class="tok-number">2</span>==<span class="tok-number">0</span> { <span class="tok-method">draw</span>(n,<span class="tok-number">3</span>)%(w+<span class="tok-number">1</span>) } <span class="tok-keyword">else</span> { w };
+        <span class="tok-keyword">let</span> (data,got,payload,sent) = <span class="tok-method">pipe_buffers</span>(input,output,receive,send,n&amp;<span class="tok-number">4</span>!=<span class="tok-number">0</span>)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>((got,sent),(receive,send));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.get_range" title="Select a checked byte range with an optional end."><span class="tok-method">get_range</span></a>(data,<span class="tok-number">0</span>,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(got),<span class="tok-number">false</span>),<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(input[..receive]));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.get_range" title="Select a checked byte range with an optional end." tabindex="-1"><span class="tok-method">get_range</span></a>(payload,<span class="tok-number">0</span>,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(sent),<span class="tok-number">false</span>),<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(output[..send]));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data,input);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(payload,output);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

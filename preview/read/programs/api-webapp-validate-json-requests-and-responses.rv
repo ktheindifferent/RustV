@@ -1,0 +1,29 @@
+use std webapp as w;
+
+fn main() -> result<unit> {
+    let copies = w.Param("copies", w.Location::Json, w.Format::Unsigned, true, 1, 1000);
+    let cents = w.Param("cents", w.Location::Json, w.Format::Unsigned, true, 1, 50000);
+    let reason = w.Param("reason", w.Location::Json, w.Format::String, true, 1, 80);
+    let post = w.Endpoint(w.Route("quote", "POST", "/quote"), [copies], 64);
+    let api = w.responses(w.service([post])?, "quote", [
+        w.Response(200, "Price", [cents], 64),
+        w.Response(422, "Unavailable", [reason], 128)
+    ])?;
+    let mut order = w.arguments();
+    put(order.numbers, "copies", 6);
+    let request = w.client(api, "quote", order)?;
+    print(request.body);
+
+    let call = w.receive(api, request)?;
+    let quantity = option_ok_or(map_get(call.args.numbers, "copies"), "copies")?;
+    let mut price = w.arguments();
+    put(price.numbers, "cents", quantity * 50);
+    let message = w.reply(api, call.name, 200, price)?;
+    let media = w.service_media([("Content-Type", message.media)])?;
+    let data = w.decode_reply(api, "quote", w.Reply(200, media, message.body))?;
+    let amount = option_ok_or(map_get(data.numbers, "cents"), "cents")?;
+    print(f"{amount} cents");
+    let wrong = w.Reply(422, message.media, message.body);
+    if is_err(w.decode_reply(api, "quote", wrong)) { print("wrong fields"); }
+    ok(())
+}

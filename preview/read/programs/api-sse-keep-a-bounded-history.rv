@@ -1,0 +1,18 @@
+use std sse;
+
+fn main() -> result<unit> {
+    let mut log = sse.history("pier",2,1024)?;
+    for value in ["low","rising","high"] {
+        log = sse.publish(log,"tide",value)?;
+    }
+    let window = sse.retention(log);
+    print(f"{window.events} events through {window.latest}");
+    let old = "pier:0";
+    if !sse.valid_cursor(old) { return err("invalid cursor"); }
+    let gap = sse.replay(log,old,2)?;
+    if gap.reset { print("reset at "+gap.cursor); }
+    let page = sse.replay(log,gap.cursor,2)?;
+    let batch = sse.feed(sse.decoder(1024,gap.cursor)?,page.data)?;
+    for event in batch.events { print(event.id+" "+event.data); }
+    ok(())
+}

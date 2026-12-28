@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/qr_payload.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/qr_payload.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-qr-codes">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/qr_payload.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Build payloads directly, without the encoder&#39;s choice of segments,</span>
+<span class="tok-comment">// version, interleaving or error correction.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">qr_field</span>(<span class="tok-type">int</span> value, <span class="tok-type">int</span> width) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; {
+    [<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width { (value&gt;&gt;(width-<span class="tok-number">1</span>-i)) &amp; <span class="tok-number">1</span> }]
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">qr_words</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; bits) -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> words = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> value = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> i,bit <span class="tok-keyword">in</span> bits {
+        value = <span class="tok-number">2</span>*value+bit;
+        <span class="tok-keyword">if</span> i%<span class="tok-number">8</span> == <span class="tok-number">7</span> {
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(words,value);
+            value = <span class="tok-number">0</span>;
+        }
+    }
+    <span class="tok-keyword">let</span> extra = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(bits)%<span class="tok-number">8</span>;
+    <span class="tok-keyword">if</span> extra != <span class="tok-number">0</span> { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(words,value&lt;&lt;(<span class="tok-number">8</span>-extra)); }
+    words
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_qr_bit_ranges</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> bits = [<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">96</span> { <span class="tok-method">draw</span>(n,i)&amp;<span class="tok-number">1</span> }];
+        <span class="tok-keyword">let</span> words = <span class="tok-method">qr_words</span>(bits);
+        <span class="tok-keyword">let</span> width = n%<span class="tok-number">65</span>;
+        <span class="tok-keyword">for</span> start <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">96</span>)%(<span class="tok-number">97</span>-width),<span class="tok-number">96</span>-width] {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <span class="tok-number">0</span>;
+            <span class="tok-keyword">for</span> bit <span class="tok-keyword">in</span> bits[start..start+width] { expected = <span class="tok-number">2</span>*expected+bit; }
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<span class="tok-method">_read_bits</span>(words,start,width),<a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(expected));
+        }
+        <span class="tok-keyword">let</span> short = <span class="tok-string">&quot;DataUnderflow(Expected more bits to decode)&quot;</span>;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_read_bits</span>(words,<span class="tok-number">97</span>-width,width),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(short));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_read_bits</span>(words,<span class="tok-number">96</span>,<span class="tok-number">0</span>),<a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-number">0</span>));
+        <span class="tok-keyword">for</span> version <span class="tok-keyword">in</span> [<span class="tok-number">1</span>,<span class="tok-number">9</span>,<span class="tok-number">10</span>,<span class="tok-number">26</span>,<span class="tok-number">27</span>,<span class="tok-number">40</span>] {
+            <span class="tok-keyword">for</span> (mode,counts) <span class="tok-keyword">in</span> [(<span class="tok-number">1</span>,[<span class="tok-number">10</span>,<span class="tok-number">12</span>,<span class="tok-number">14</span>]),(<span class="tok-number">2</span>,[<span class="tok-number">9</span>,<span class="tok-number">11</span>,<span class="tok-number">13</span>]),(<span class="tok-number">4</span>,[<span class="tok-number">8</span>,<span class="tok-number">16</span>,<span class="tok-number">16</span>]),(<span class="tok-number">8</span>,[<span class="tok-number">8</span>,<span class="tok-number">10</span>,<span class="tok-number">12</span>])] {
+                <span class="tok-keyword">let</span> index = <span class="tok-keyword">if</span> version &lt; <span class="tok-number">10</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> version &lt; <span class="tok-number">27</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> };
+                <span class="tok-keyword">let</span> size = counts[index];
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_count_bits</span>(mode,version),size);
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> header = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+                <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order."><span class="tok-method">list_extend</span></a>(header,<span class="tok-method">qr_field</span>(mode,<span class="tok-number">4</span>));
+                <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(header,<span class="tok-method">qr_field</span>((<span class="tok-number">1</span>&lt;&lt;size)-<span class="tok-number">1</span>,size));
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_payload</span>(<span class="tok-method">qr_words</span>(header),version),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(short));
+            }
+        }
+        <span class="tok-keyword">let</span> mode = [<span class="tok-number">3</span>,<span class="tok-number">5</span>,<span class="tok-number">6</span>,<span class="tok-number">9</span>,<span class="tok-number">10</span>,<span class="tok-number">11</span>,<span class="tok-number">12</span>,<span class="tok-number">13</span>,<span class="tok-number">14</span>,<span class="tok-number">15</span>][n%<span class="tok-number">10</span>];
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_payload</span>([mode&lt;&lt;<span class="tok-number">4</span>],<span class="tok-number">1</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;UnknownDataType(DataType not known or not implemented)&quot;</span>));
+        <span class="tok-keyword">for</span> partial <span class="tok-keyword">in</span> [[<span class="tok-number">0x70</span>],[<span class="tok-number">0x78</span>,<span class="tok-number">0</span>],[<span class="tok-number">0x7c</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>]] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_payload</span>(partial,<span class="tok-number">1</span>),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(short));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_qr_mixed_payload</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> slot = n%<span class="tok-number">6</span>;
+        <span class="tok-keyword">let</span> version = [<span class="tok-number">1</span>,<span class="tok-number">9</span>,<span class="tok-number">10</span>,<span class="tok-number">26</span>,<span class="tok-number">27</span>,<span class="tok-number">40</span>][slot];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bits = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> plain = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-comment">// Numeric mode with leading zeroes and a final group of one,</span>
+        <span class="tok-comment">// two or three digits.</span>
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">1</span>,<span class="tok-number">4</span>));
+        <span class="tok-keyword">let</span> count = <span class="tok-number">4</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">9</span>;
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(count,[<span class="tok-number">10</span>,<span class="tok-number">12</span>,<span class="tok-number">14</span>][slot/<span class="tok-number">2</span>]));
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> group = <span class="tok-number">0</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+            <span class="tok-keyword">let</span> digit = <span class="tok-keyword">if</span> i == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(n,i)%<span class="tok-number">10</span> };
+            group = <span class="tok-number">10</span>*group+digit;
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(plain,<span class="tok-number">48</span>+digit);
+            <span class="tok-keyword">if</span> i%<span class="tok-number">3</span> == <span class="tok-number">2</span> || i+<span class="tok-number">1</span> == count {
+                <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(group,[<span class="tok-number">4</span>,<span class="tok-number">7</span>,<span class="tok-number">10</span>][i%<span class="tok-number">3</span>]));
+                group = <span class="tok-number">0</span>;
+            }
+        }
+        <span class="tok-comment">// Alphanumeric pairs and a final unpaired symbol.</span>
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">2</span>,<span class="tok-number">4</span>));
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">3</span>,[<span class="tok-number">9</span>,<span class="tok-number">11</span>,<span class="tok-number">13</span>][slot/<span class="tok-number">2</span>]));
+        <span class="tok-keyword">let</span> letter = <span class="tok-method">draw</span>(n,<span class="tok-number">20</span>)%<span class="tok-number">26</span>;
+        <span class="tok-keyword">let</span> digit = <span class="tok-method">draw</span>(n,<span class="tok-number">21</span>)%<span class="tok-number">10</span>;
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>((letter+<span class="tok-number">10</span>)*<span class="tok-number">45</span>+digit,<span class="tok-number">11</span>));
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">44</span>,<span class="tok-number">6</span>));
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(plain,[<span class="tok-number">65</span>+letter,<span class="tok-number">48</span>+digit,<span class="tok-number">58</span>]);
+
+        <span class="tok-comment">// Last representable pair of the first Shift JIS range,</span>
+        <span class="tok-comment">// first of the second, and both ends of the 13-bit field.</span>
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">8</span>,<span class="tok-number">4</span>));
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">4</span>,[<span class="tok-number">8</span>,<span class="tok-number">10</span>,<span class="tok-number">12</span>][slot/<span class="tok-number">2</span>]));
+        <span class="tok-keyword">for</span> code <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">30</span>*<span class="tok-number">192</span>+<span class="tok-number">188</span>,<span class="tok-number">31</span>*<span class="tok-number">192</span>,<span class="tok-number">8191</span>] { <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(code,<span class="tok-number">13</span>)); }
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(plain,[<span class="tok-number">0x81</span>,<span class="tok-number">0x40</span>,<span class="tok-number">0x9f</span>,<span class="tok-number">0xfc</span>,<span class="tok-number">0xe0</span>,<span class="tok-number">0x40</span>,<span class="tok-number">0xeb</span>,<span class="tok-number">0xbf</span>]);
+
+        <span class="tok-comment">// ECI designators take one, two or three bytes. The byte-mode</span>
+        <span class="tok-comment">// result preserves every original octet regardless of the tag.</span>
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">7</span>,<span class="tok-number">4</span>));
+        <span class="tok-keyword">match</span> n/<span class="tok-number">6</span>%<span class="tok-number">3</span> {
+            <span class="tok-number">0</span> { <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">26</span>,<span class="tok-number">8</span>)); }
+            <span class="tok-number">1</span> { <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">0x8000</span> | (<span class="tok-number">128</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">22</span>)%<span class="tok-number">16256</span>),<span class="tok-number">16</span>)); }
+            _ { <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">0xc00000</span> | (<span class="tok-number">16384</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">22</span>)%<span class="tok-number">983616</span>),<span class="tok-number">24</span>)); }
+        }
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">4</span>,<span class="tok-number">4</span>));
+        <span class="tok-keyword">let</span> raw = [<span class="tok-number">0</span>,<span class="tok-number">255</span>,..[<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..n%<span class="tok-number">17</span> { <span class="tok-method">draw</span>(n,<span class="tok-number">24</span>+i)&amp;<span class="tok-number">255</span> }]];
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(raw),[<span class="tok-number">8</span>,<span class="tok-number">16</span>,<span class="tok-number">16</span>][slot/<span class="tok-number">2</span>]));
+        <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> raw { <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(item,<span class="tok-number">8</span>)); }
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(plain,raw);
+        <span class="tok-keyword">let</span> words = <span class="tok-method">qr_words</span>(bits);
+        <span class="tok-keyword">let</span> expected = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer."><span class="tok-method">from_octets</span></a>(plain),<span class="tok-string">&quot;expected bytes&quot;</span>)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_payload</span>(words,version)?,expected);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_payload</span>(words[..<span class="tok-method">list_len</span>(words)-<span class="tok-number">1</span>],version),
+                   <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;DataUnderflow(Expected more bits to decode)&quot;</span>));
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">0</span>,<span class="tok-number">4</span>));
+        <a class="code-ref" href="../../../../module-core.html#list_extend" title="Append every item of a second list in order." tabindex="-1"><span class="tok-method">list_extend</span></a>(bits,<span class="tok-method">qr_field</span>(<span class="tok-number">255</span>,<span class="tok-number">8</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_payload</span>(<span class="tok-method">qr_words</span>(bits),version)?,expected);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/parquet_records.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/parquet_records.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-parquet-pages">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/parquet_records.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> parquet;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+
+<span class="tok-comment">// Copy complete records without a JSON round trip. The worker owns the</span>
+<span class="tok-comment">// input and output handles and verifies text-only views before copying.</span>
+host <span class="tok-keyword">fn</span> <span class="tok-method">copy_records</span>(<span class="tok-type">path</span> source, <span class="tok-type">path</span> output, <span class="tok-type">path</span> other, <span class="tok-type">text</span> key) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt;;
+
+<span class="tok-comment">// Reopen an independent group for each row. Projected and incompatible</span>
+<span class="tok-comment">// rows must leave no trace in the result, including its footer totals.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_parquet_records</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> tmp = fs.<a class="code-ref" href="../../../../module-fs.html#fs.temporary" title="Create a uniquely named directory under the system temporary directory and return a shared handle."><span class="tok-method">temporary</span></a>()?;
+    <span class="tok-keyword">let</span> input = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules."><span class="tok-method">join</span></a>(tmp.<span class="tok-type">path</span>,<span class="tok-string">&quot;source.parquet&quot;</span>);
+    <span class="tok-keyword">let</span> output = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules." tabindex="-1"><span class="tok-method">join</span></a>(tmp.<span class="tok-type">path</span>,<span class="tok-string">&quot;copy.parquet&quot;</span>);
+    <span class="tok-keyword">let</span> other = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules." tabindex="-1"><span class="tok-method">join</span></a>(tmp.<span class="tok-type">path</span>,<span class="tok-string">&quot;other.parquet&quot;</span>);
+    <span class="tok-keyword">let</span> fields = [parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.utf8" title="Declare a UTF-8 string field with standard offsets."><span class="tok-method">utf8</span></a>(<span class="tok-string">&quot;key&quot;</span>,<span class="tok-number">false</span>),parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.utf8" title="Declare a UTF-8 string field with standard offsets." tabindex="-1"><span class="tok-method">utf8</span></a>(<span class="tok-string">&quot;note&quot;</span>,<span class="tok-number">true</span>),
+                  parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.int64" title="Declare a signed 64-bit integer column."><span class="tok-method">int64</span></a>(<span class="tok-string">&quot;count&quot;</span>,<span class="tok-number">false</span>),parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.boolean" title="Declare a Boolean column, populated from JSON true or false and optionally null."><span class="tok-method">boolean</span></a>(<span class="tok-string">&quot;enabled&quot;</span>,<span class="tok-number">false</span>)];
+    <span class="tok-keyword">let</span> foreign = [parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.utf8" title="Declare a UTF-8 string field with standard offsets." tabindex="-1"><span class="tok-method">utf8</span></a>(<span class="tok-string">&quot;key&quot;</span>,<span class="tok-number">false</span>),parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.utf8" title="Declare a UTF-8 string field with standard offsets." tabindex="-1"><span class="tok-method">utf8</span></a>(<span class="tok-string">&quot;source&quot;</span>,<span class="tok-number">false</span>)];
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> key = <span class="tok-string">&quot;λ-&quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>));
+        <span class="tok-comment">// Shuffle and repeat the projected columns so a sorted or</span>
+        <span class="tok-comment">// deduplicated result cannot stand in for the requested view.</span>
+        parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.write" title="Write strict JSON rows to a staged Zstandard-compressed Parquet file with default creation mode 0o600."><span class="tok-method">write</span></a>(other,foreign,[<span class="tok-string">&quot;{\&quot;key\&quot;:\&quot;&quot;</span> + key + <span class="tok-string">&quot;\&quot;,\&quot;source\&quot;:\&quot;other\&quot;}&quot;</span>])?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> names = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(<span class="tok-number">3</span> + n%<span class="tok-number">8</span>) {
+            <span class="tok-keyword">let</span> select = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>+i)%<span class="tok-number">2</span> == <span class="tok-number">0</span>;
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(names,<span class="tok-keyword">if</span> select { <span class="tok-string">&quot;key&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;source&quot;</span> });
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(expected,<span class="tok-keyword">if</span> select { key } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;other&quot;</span> });
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.required_text_row" title="Read named columns of a one-row regular Parquet file in request order."><span class="tok-method">required_text_row</span></a>(other,names)?,expected);
+        <span class="tok-keyword">let</span> count = math.<a class="code-ref" href="../../../../module-math.html#math.i64_from_bits" title="Reinterpret an unsigned integer as a signed i64."><span class="tok-method">i64_from_bits</span></a>(n);
+        <span class="tok-keyword">let</span> note = <span class="tok-keyword">if</span> <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">2</span>==<span class="tok-number">1</span> { <span class="tok-string">&quot;☀&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;&quot;</span> };
+        <span class="tok-keyword">let</span> one = <span class="tok-string">&quot;{\&quot;key\&quot;:\&quot;&quot;</span> + key + <span class="tok-string">&quot;\&quot;,\&quot;note\&quot;:null,\&quot;count\&quot;:&quot;</span> +
+                  <span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>count<span class="tok-keyword">}</span><span class="tok-string">&quot;</span> + <span class="tok-string">&quot;,\&quot;enabled\&quot;:false}&quot;</span>;
+        <span class="tok-keyword">let</span> two = <span class="tok-string">&quot;{\&quot;key\&quot;:\&quot;second\&quot;,\&quot;note\&quot;:\&quot;&quot;</span> + note +
+                  <span class="tok-string">&quot;\&quot;,\&quot;count\&quot;:-9223372036854775808,\&quot;enabled\&quot;:true}&quot;</span>;
+        parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.write" title="Write strict JSON rows to a staged Zstandard-compressed Parquet file with default creation mode 0o600." tabindex="-1"><span class="tok-method">write</span></a>(input,fields,[one,two])?;
+        <span class="tok-method">copy_records</span>(input,output,other,key)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.required_text_row" title="Read named columns of a one-row regular Parquet file in request order." tabindex="-1"><span class="tok-method">required_text_row</span></a>(output,[<span class="tok-string">&quot;key&quot;</span>])), <span class="tok-string">&quot;accepted a multi-row projection&quot;</span>);
+        <span class="tok-keyword">let</span> info = parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.inspect" title="Read the footer and schema without decoding rows."><span class="tok-method">inspect</span></a>(output)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(info.rows,<span class="tok-number">2</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(info.groups),<span class="tok-number">2</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(info.groups[<span class="tok-number">0</span>].rows,<span class="tok-number">1</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(info.groups[<span class="tok-number">1</span>].rows,<span class="tok-number">1</span>);
+        <span class="tok-keyword">let</span> page = parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.read_page" title="read_page(file, offset, limit, columns) reads up to limit rows starting at the zero-based offset."><span class="tok-method">read_page</span></a>(output,<span class="tok-number">0</span>,<span class="tok-number">2</span>,<a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;())?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(page.rows,[one,two]);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(parquet.<a class="code-ref" href="../../../../module-parquet.html#parquet.read_page" title="read_page(file, offset, limit, columns) reads up to limit rows starting at the zero-based offset." tabindex="-1"><span class="tok-method">read_page</span></a>(output,<span class="tok-number">1</span>,<span class="tok-number">1</span>,[<span class="tok-string">&quot;note&quot;</span>])?.rows,[<span class="tok-string">&quot;{\&quot;note\&quot;:\&quot;&quot;</span> + note + <span class="tok-string">&quot;\&quot;}&quot;</span>]);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/tls_peer.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/contracts/tls_peer.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-database-result-limits">← Run contract tests</a></div><h1 class="read-file">tests/contracts/tls_peer.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// A local Test Lab peer. rustls owns the complete TLS protocol. Only the</span>
+<span class="tok-comment">// optional TDS envelope and a bounded echo belong to the fixture.</span>
+<span class="tok-keyword">use</span> rustls::{
+    pki_types::{pem::<span class="tok-type">PemObject</span>, <span class="tok-type">CertificateDer</span>, <span class="tok-type">PrivateKeyDer</span>},
+    <span class="tok-type">ServerConfig</span>, <span class="tok-type">ServerConnection</span>, <span class="tok-type">StreamOwned</span>,
+};
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{
+    io::{<span class="tok-keyword">self</span>, <span class="tok-type">Read</span>, <span class="tok-type">Write</span>},
+    net::{<span class="tok-type">TcpListener</span>, <span class="tok-type">TcpStream</span>},
+    sync::<span class="tok-type">Arc</span>,
+    time::<span class="tok-type">Duration</span>,
+};
+
+<span class="tok-comment">// Accept a single PRELOGIN message or one complete client handshake flight.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">receive</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-type">TcpStream</span> socket) -&gt; io::<span class="tok-type">Result</span>&lt;<span class="tok-type">Vec</span>&lt;u8&gt;&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> head = [0u8; <span class="tok-number">8</span>];
+    <span class="tok-keyword">for</span> serial <span class="tok-keyword">in</span> <span class="tok-number">1</span>..=<span class="tok-number">255</span> {
+        socket.<span class="tok-method">read_exact</span>(&amp;<span class="tok-keyword">mut</span> head)?;
+        <span class="tok-keyword">let</span> count = u16::<span class="tok-method">from_be_bytes</span>([head[<span class="tok-number">2</span>], head[<span class="tok-number">3</span>]]) <span class="tok-keyword">as</span> usize;
+        <span class="tok-keyword">if</span> head[<span class="tok-number">0</span>] != <span class="tok-number">18</span> || head[<span class="tok-number">1</span>] &gt; <span class="tok-number">1</span> || head[<span class="tok-number">6</span>] != serial || !(<span class="tok-number">9</span>..=<span class="tok-number">4096</span>).<span class="tok-method">contains</span>(&amp;count) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">InvalidData</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> at = data.<span class="tok-method">len</span>();
+        data.<span class="tok-method">resize</span>(at + count - <span class="tok-number">8</span>, <span class="tok-number">0</span>);
+        socket.<span class="tok-method">read_exact</span>(&amp;<span class="tok-keyword">mut</span> data[at..])?;
+        <span class="tok-keyword">if</span> head[<span class="tok-number">1</span>] == <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(data); }
+    }
+    <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">InvalidData</span>.<span class="tok-method">into</span>())
+}
+
+<span class="tok-comment">// Deliberately fragment certificate flights across many TDS packets.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">transmit</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-type">TcpStream</span> socket, u8 kind, &amp;[u8] data) -&gt; io::<span class="tok-type">Result</span>&lt;()&gt; {
+    <span class="tok-keyword">let</span> parts = data.<span class="tok-method">chunks</span>(<span class="tok-number">173</span>);
+    <span class="tok-keyword">let</span> total = parts.<span class="tok-method">len</span>();
+    <span class="tok-keyword">for</span> (i, part) <span class="tok-keyword">in</span> parts.<span class="tok-method">enumerate</span>() {
+        <span class="tok-keyword">let</span> size = part.<span class="tok-method">len</span>() + <span class="tok-number">8</span>;
+        <span class="tok-keyword">let</span> status = <span class="tok-keyword">if</span> i + <span class="tok-number">1</span> == total { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        socket.<span class="tok-method">write_all</span>(&amp;[kind, status, <span class="tok-number">0</span>, size <span class="tok-keyword">as</span> u8, <span class="tok-number">0</span>, <span class="tok-number">0</span>, (i + <span class="tok-number">1</span>) <span class="tok-keyword">as</span> u8, <span class="tok-number">0</span>])?;
+        socket.<span class="tok-method">write_all</span>(part)?;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-comment">// TYPE 4 carries the server&#39;s PRELOGIN. TYPE 18 wraps only TLS handshake data.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">negotiate</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-type">TcpStream</span> socket, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">ServerConnection</span> tls) -&gt; io::<span class="tok-type">Result</span>&lt;()&gt; {
+    <span class="tok-keyword">let</span> offer = [<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">11</span>,<span class="tok-number">0</span>,<span class="tok-number">6</span>,<span class="tok-number">1</span>,<span class="tok-number">0</span>,<span class="tok-number">17</span>,<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">255</span>,<span class="tok-number">16</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">1</span>];
+    <span class="tok-keyword">if</span> <span class="tok-method">receive</span>(socket)? != offer { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">InvalidData</span>.<span class="tok-method">into</span>()); }
+    <span class="tok-method">transmit</span>(socket, <span class="tok-number">4</span>, &amp;offer)?;
+    <span class="tok-keyword">while</span> tls.<span class="tok-method">is_handshaking</span>() {
+        <span class="tok-keyword">let</span> data = <span class="tok-method">receive</span>(socket)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> rest = data.<span class="tok-method">as_slice</span>();
+        <span class="tok-keyword">while</span> !rest.<span class="tok-method">is_empty</span>() {
+            <span class="tok-keyword">if</span> tls.<span class="tok-method">read_tls</span>(&amp;<span class="tok-keyword">mut</span> rest)? == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">UnexpectedEof</span>.<span class="tok-method">into</span>()); }
+            tls.<span class="tok-method">process_new_packets</span>().<span class="tok-method">map_err</span>(io::<span class="tok-type">Error</span>::other)?;
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> outgoing = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+        <span class="tok-keyword">while</span> tls.<span class="tok-method">wants_write</span>() {
+            <span class="tok-keyword">if</span> tls.<span class="tok-method">write_tls</span>(&amp;<span class="tok-keyword">mut</span> outgoing)? == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">WriteZero</span>.<span class="tok-method">into</span>()); }
+        }
+        <span class="tok-method">transmit</span>(socket, <span class="tok-number">18</span>, &amp;outgoing)?;
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-comment">// Return a single length-delimited record and finish with close_notify.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">serve</span>(<span class="tok-keyword">mut</span> <span class="tok-type">TcpStream</span> socket, <span class="tok-type">Arc</span>&lt;<span class="tok-type">ServerConfig</span>&gt; direct, <span class="tok-type">Arc</span>&lt;<span class="tok-type">ServerConfig</span>&gt; framed) -&gt; io::<span class="tok-type">Result</span>&lt;()&gt; {
+    <span class="tok-keyword">let</span> timeout = <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-type">Duration</span>::<span class="tok-method">from_secs</span>(<span class="tok-number">10</span>));
+    socket.<span class="tok-method">set_read_timeout</span>(timeout)?;
+    socket.<span class="tok-method">set_write_timeout</span>(timeout)?;
+    socket.<span class="tok-method">set_nodelay</span>(<span class="tok-number">true</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> first = [0u8; <span class="tok-number">1</span>];
+    socket.<span class="tok-method">peek</span>(&amp;<span class="tok-keyword">mut</span> first)?;
+    <span class="tok-keyword">let</span> tds = first[<span class="tok-number">0</span>] == <span class="tok-number">18</span>;
+    <span class="tok-keyword">let</span> config = <span class="tok-keyword">if</span> tds { framed } <span class="tok-keyword">else</span> { direct };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> tls = <span class="tok-type">ServerConnection</span>::<span class="tok-method">new</span>(config).<span class="tok-method">map_err</span>(io::<span class="tok-type">Error</span>::other)?;
+    <span class="tok-keyword">if</span> tds { <span class="tok-method">negotiate</span>(&amp;<span class="tok-keyword">mut</span> socket, &amp;<span class="tok-keyword">mut</span> tls)?; }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stream = <span class="tok-type">StreamOwned</span>::<span class="tok-method">new</span>(tls, socket);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> header = [<span class="tok-number">0</span>; <span class="tok-number">4</span>];
+    stream.<span class="tok-method">read_exact</span>(&amp;<span class="tok-keyword">mut</span> header)?;
+    <span class="tok-keyword">let</span> size = u32::<span class="tok-method">from_be_bytes</span>(header) <span class="tok-keyword">as</span> usize;
+    <span class="tok-keyword">if</span> size &gt; <span class="tok-number">65536</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">InvalidData</span>.<span class="tok-method">into</span>()); }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> body = vec![<span class="tok-number">0</span>; size];
+    stream.<span class="tok-method">read_exact</span>(&amp;<span class="tok-keyword">mut</span> body)?;
+    stream.<span class="tok-method">write_all</span>(&amp;header)?;
+    stream.<span class="tok-method">write_all</span>(&amp;body)?;
+    stream.conn.<span class="tok-method">send_close_notify</span>();
+    stream.<span class="tok-method">flush</span>()?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> extra = [<span class="tok-number">0</span>; <span class="tok-number">1</span>];
+    <span class="tok-keyword">if</span> stream.<span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> extra)? != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">InvalidData</span>.<span class="tok-method">into</span>()); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-comment">// Use an ephemeral server certificate valid only for the IPv4 loopback address.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">settings</span>(&amp;&#39;static rustls::<span class="tok-type">SupportedProtocolVersion</span> version) -&gt; <span class="tok-type">Arc</span>&lt;<span class="tok-type">ServerConfig</span>&gt; {
+    <span class="tok-keyword">let</span> cert = <span class="tok-type">CertificateDer</span>::<span class="tok-method">from_pem_file</span>(<span class="tok-string">&quot;server.pem&quot;</span>).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> key = <span class="tok-type">PrivateKeyDer</span>::<span class="tok-method">from_pem_file</span>(<span class="tok-string">&quot;server.key&quot;</span>).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> crypto = rustls::crypto::aws_lc_rs::<span class="tok-method">default_provider</span>();
+    <span class="tok-keyword">let</span> config = <span class="tok-type">ServerConfig</span>::<span class="tok-method">builder_with_provider</span>(<span class="tok-type">Arc</span>::<span class="tok-method">new</span>(crypto))
+        .<span class="tok-method">with_protocol_versions</span>(&amp;[version]).<span class="tok-method">unwrap</span>()
+        .<span class="tok-method">with_no_client_auth</span>()
+        .<span class="tok-method">with_single_cert</span>(vec![cert], key).<span class="tok-method">unwrap</span>();
+    <span class="tok-type">Arc</span>::<span class="tok-method">new</span>(config)
+}
+
+<span class="tok-comment">// A client can reject the certificate. Keep the next trial independent.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> direct = <span class="tok-method">settings</span>(&amp;rustls::version::<span class="tok-type">TLS13</span>);
+    <span class="tok-keyword">let</span> framed = <span class="tok-method">settings</span>(&amp;rustls::version::<span class="tok-type">TLS12</span>);
+    <span class="tok-keyword">let</span> listener = <span class="tok-type">TcpListener</span>::<span class="tok-method">bind</span>(<span class="tok-string">&quot;127.0.0.1:0&quot;</span>).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">std</span>::fs::<span class="tok-method">write</span>(<span class="tok-string">&quot;ready&quot;</span>, listener.<span class="tok-method">local_addr</span>().<span class="tok-method">unwrap</span>().<span class="tok-method">to_string</span>()).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">std</span>::fs::<span class="tok-method">rename</span>(<span class="tok-string">&quot;ready&quot;</span>, <span class="tok-string">&quot;address&quot;</span>).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">std</span>::thread::<span class="tok-keyword">spawn</span>(move || {
+        <span class="tok-keyword">for</span> connection <span class="tok-keyword">in</span> listener.<span class="tok-method">incoming</span>() {
+            <span class="tok-keyword">let</span> _ = <span class="tok-method">serve</span>(connection.<span class="tok-method">unwrap</span>(), direct.<span class="tok-method">clone</span>(), framed.<span class="tok-method">clone</span>());
+        }
+    });
+    <span class="tok-comment">// Closing the runner&#39;s pipe also stops the peer if the runner is killed.</span>
+    <span class="tok-keyword">let</span> _ = io::<span class="tok-method">stdin</span>().<span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> [<span class="tok-number">0</span>]);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -226,6 +226,78 @@
         <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
     })
 }
+
+<span class="tok-comment">// Both parents inherit the same required method and its send bound.</span>
+<span class="tok-comment">// A stored closure must dispatch an override through the child trait.</span>
+<span class="tok-keyword">trait</span> <span class="tok-type">WindowRead</span>: send {
+    <span class="tok-keyword">fn</span> <span class="tok-method">read_at</span>(<span class="tok-keyword">self</span>, <span class="tok-type">int</span> index) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt;;
+}
+<span class="tok-keyword">trait</span> <span class="tok-type">WindowPrimary</span>: <span class="tok-type">WindowRead</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">primary</span>(<span class="tok-keyword">self</span>, <span class="tok-type">int</span> index) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; { <span class="tok-keyword">self</span>.<span class="tok-method">read_at</span>(index) }
+}
+<span class="tok-keyword">trait</span> <span class="tok-type">WindowSecondary</span>: <span class="tok-type">WindowRead</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">secondary</span>(<span class="tok-keyword">self</span>, <span class="tok-type">int</span> index) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; { <span class="tok-keyword">self</span>.<span class="tok-method">read_at</span>(index) }
+}
+<span class="tok-keyword">trait</span> <span class="tok-type">WindowPair</span>: <span class="tok-type">WindowPrimary</span> + <span class="tok-type">WindowSecondary</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">pair</span>(<span class="tok-keyword">self</span>, <span class="tok-type">int</span> first, <span class="tok-type">int</span> last) -&gt; (<span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt;,<span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt;) {
+        (<span class="tok-keyword">self</span>.<span class="tok-method">primary</span>(first),<span class="tok-keyword">self</span>.<span class="tok-method">secondary</span>(last))
+    }
+}
+
+<span class="tok-keyword">struct</span> <span class="tok-type">PlainWindow</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; values);
+<span class="tok-keyword">impl</span> <span class="tok-type">WindowRead</span> <span class="tok-keyword">for</span> <span class="tok-type">PlainWindow</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">read_at</span>(<span class="tok-keyword">self</span>, <span class="tok-type">int</span> index) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; { <a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index." tabindex="-1"><span class="tok-method">list_get</span></a>(<span class="tok-keyword">self</span>.values,index) }
+}
+<span class="tok-keyword">impl</span> <span class="tok-type">WindowPrimary</span> <span class="tok-keyword">for</span> <span class="tok-type">PlainWindow</span> {}
+<span class="tok-keyword">impl</span> <span class="tok-type">WindowSecondary</span> <span class="tok-keyword">for</span> <span class="tok-type">PlainWindow</span> {}
+<span class="tok-keyword">impl</span> <span class="tok-type">WindowPair</span> <span class="tok-keyword">for</span> <span class="tok-type">PlainWindow</span> {}
+
+<span class="tok-keyword">struct</span> <span class="tok-type">MirroredWindow</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt; values);
+<span class="tok-keyword">impl</span> <span class="tok-type">WindowRead</span> <span class="tok-keyword">for</span> <span class="tok-type">MirroredWindow</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">read_at</span>(<span class="tok-keyword">self</span>, <span class="tok-type">int</span> index) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; { <a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index." tabindex="-1"><span class="tok-method">list_get</span></a>(<span class="tok-keyword">self</span>.values,index) }
+}
+<span class="tok-keyword">impl</span> <span class="tok-type">WindowPrimary</span> <span class="tok-keyword">for</span> <span class="tok-type">MirroredWindow</span> {}
+<span class="tok-keyword">impl</span> <span class="tok-type">WindowSecondary</span> <span class="tok-keyword">for</span> <span class="tok-type">MirroredWindow</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">secondary</span>(<span class="tok-keyword">self</span>, <span class="tok-type">int</span> index) -&gt; <span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt; {
+        <span class="tok-keyword">let</span> size = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(<span class="tok-keyword">self</span>.values);
+        <span class="tok-keyword">if</span> index&gt;=size { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() } <span class="tok-keyword">else</span> { <span class="tok-keyword">self</span>.<span class="tok-method">read_at</span>(size-<span class="tok-number">1</span>-index) }
+    }
+}
+<span class="tok-keyword">impl</span> <span class="tok-type">WindowPair</span> <span class="tok-keyword">for</span> <span class="tok-type">MirroredWindow</span> {}
+
+<span class="tok-keyword">fn</span> stored_pair&lt;<span class="tok-type">S</span>: <span class="tok-type">WindowPair</span>&gt;(<span class="tok-type">S</span> source) -&gt; <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>,<span class="tok-type">int</span>) -&gt; (<span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt;,<span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt;) {
+    <span class="tok-keyword">let</span> read: <span class="tok-keyword">fn</span>(<span class="tok-type">int</span>,<span class="tok-type">int</span>) -&gt; (<span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt;,<span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt;) =
+        |a,b| source.<span class="tok-method">pair</span>(last: b, first: a);
+    read
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_language_inherited_reads</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> size = n%<span class="tok-number">13</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = [<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..size { <span class="tok-method">draw</span>(n,i) }];
+        <span class="tok-keyword">let</span> source = <span class="tok-type">MirroredWindow</span>(data);
+        <span class="tok-keyword">let</span> plain = <span class="tok-method">stored_pair</span>(<span class="tok-type">PlainWindow</span>(data));
+        <span class="tok-keyword">let</span> read = <span class="tok-method">stored_pair</span>(source);
+        <span class="tok-keyword">let</span> again = read;
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(data,<span class="tok-type">MAX_INT</span>);
+        <span class="tok-keyword">if</span> size&gt;<span class="tok-number">0</span> { data[<span class="tok-number">0</span>] = data[<span class="tok-number">0</span>]^<span class="tok-number">1</span>; }
+        <span class="tok-keyword">let</span> edge = <span class="tok-keyword">if</span> size==<span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { size-<span class="tok-number">1</span> };
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,size/<span class="tok-number">2</span>,edge,size,size+<span class="tok-number">1</span>,<span class="tok-type">MAX_INT</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">14</span>)] {
+            <span class="tok-keyword">let</span> j = <span class="tok-keyword">if</span> i&lt;size { size-i } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+            <span class="tok-keyword">let</span> first = <span class="tok-keyword">if</span> i&lt;size { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-method">draw</span>(n,i)) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() };
+            <span class="tok-keyword">let</span> last = <span class="tok-keyword">if</span> i&lt;size { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-method">draw</span>(n,size-<span class="tok-number">1</span>-i)) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() };
+            <span class="tok-keyword">let</span> head = <span class="tok-keyword">if</span> j&lt;size { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-method">draw</span>(n,j)) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() };
+            <span class="tok-keyword">let</span> tail = <span class="tok-keyword">if</span> j&lt;size { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-method">draw</span>(n,size-<span class="tok-number">1</span>-j)) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() };
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(source.<span class="tok-method">read_at</span>(i),first);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(source.<span class="tok-method">pair</span>(first: i,last: i),(first,last));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">plain</span>(i,j),(first,head));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">read</span>(i,j),(first,tail));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">again</span>(j,i),(head,last));
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(data),data[size]),(size+<span class="tok-number">1</span>,<span class="tok-type">MAX_INT</span>));
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
 </code></pre></article></main>
 <footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>

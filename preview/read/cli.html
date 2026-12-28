@@ -255,7 +255,7 @@ printf 'draft draft\ndraft' | build/replace
 <li><a href="module-hash.html#hash.read"><code>hash.read(state, reader)?</code></a> reads to EOF without retaining the whole input.</li>
 <li><a href="module-hash.html#hash.pool"><code>hash.pool(threads)?</code></a> creates a reusable worker pool. Zero selects the Rayon default. <a href="module-hash.html#hash.mapped"><code>hash.mapped(state, file, pool)?</code></a> uses BLAKE3's parallel file path when available. Only map files that will stay unchanged during the read.</li>
 <li><a href="module-hash.html#hash.digest"><code>hash.digest(state)</code></a> returns 32 bytes. <a href="module-hash.html#hash.output"><code>hash.output(state, offset, length)?</code></a> returns a slice of the extended output, up to 16 MiB per call. Offsets and lengths count bytes before encoding.</li>
-<li><a href="module-hash.html#hash.equal"><code>hash.equal(left, right)</code></a> compares byte buffers with the SDK's <code>constant_time_eq</code> implementation. <a href="module-encoding.html#encoding.hex"><code>encoding.hex</code></a> and <a href="module-encoding.html#encoding.hex_upper"><code>encoding.hex_upper</code></a> format bytes. <a href="module-encoding.html#encoding.unhex"><code>encoding.unhex</code></a> decodes either case.</li>
+<li><a href="module-hash.html#hash.equal"><code>hash.equal(left, right)</code></a> compares complete byte buffers using AWS-LC on native systems and <code>constant_time_eq</code> on the web. Treat lengths as public. <a href="module-encoding.html#encoding.hex"><code>encoding.hex</code></a> and <a href="module-encoding.html#encoding.hex_upper"><code>encoding.hex_upper</code></a> format bytes. <a href="module-encoding.html#encoding.unhex"><code>encoding.unhex</code></a> decodes either case.</li>
 </ul>
 <h2 id="export-a-console-program">Export a console program</h2>
 <p><code>rustv web --console</code> exports a text program with editable arguments and
@@ -301,6 +301,12 @@ returns <a href="module-core.html#ok"><code>ok(none())</code></a> at the end of 
 A native filesystem, child processes and background tasks require a native
 build. The HTML runner stops a program after ten seconds. Keep output
 within 64 KiB.</p>
+<p>Compiled exports read LF and CRLF as line endings. A lone carriage return
+stays in the line. Standard output and error share 65,536 UTF-8 bytes,
+including line breaks. If the next write exceeds the remaining space,
+the worker skips that whole write, prints <code>[output limit reached]</code> once
+and stops accepting output. Filling the buffer exactly ends output silently.
+A fresh run starts with new input and an empty output buffer.</p>
 <p>For a raw module, the <a href="sources/web/worker.js.html">compiled worker</a> exports
 <code>compiledProgram(binary)</code>. Call the returned function with
 <code>{args: [&quot;two words&quot;], stdin: &quot;line\n&quot;}</code>. It returns <code>stdout</code>, <code>stderr</code>

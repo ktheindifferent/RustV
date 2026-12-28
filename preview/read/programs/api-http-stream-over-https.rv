@@ -1,0 +1,37 @@
+use std fs;
+use std http;
+use std http_stream as wire;
+use std io;
+use std net;
+use std task;
+
+fn uploads(net.Listener room, net.ServerTls identity, wire.UploadHandler sink,
+            option<wire.Rejections> errors) -> result<wire.Summary> {
+    let limits = wire.Limits(2,1048576,10000,10000,30000);
+    let stop = task.cancellation();
+    if let some(rejected) = errors {
+        return http.serve_uploads_with_tls(room,identity,1,limits,stop,sink,rejected);
+    }
+    http.serve_uploads_tls(room,identity,1,limits,stop,sink)
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 2 { return err("supply certificate and key paths"); }
+    let cert = fs.read_regular_bounded(files[0],65536)?;
+    let key = fs.read_regular_bounded(files[1],65536)?;
+    let identity = net.server_tls([cert],key)?;
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    io.write_line("https://" + room.address + "/")?;
+    let limits = wire.Limits(2,4096,10000,10000,30000);
+    let stop = task.cancellation();
+    let messages = wire.Service(|req| wire.stream(200,"text/plain"),
+        |req,i| { if i == 0 { return ok(some(b"Hello\n")); } ok(none()) });
+    let first = http.serve_streams_tls(room,identity,1,limits,stop,messages)?;
+    if first.completed != 1 { return err("first request failed"); }
+    let status = wire.Handler(|req| wire.fixed(wire.reply(200,"text/plain",b"Done")?));
+    let last = http.serve_content_tls(room,identity,1,limits,stop,status)?;
+    if last.completed != 1 { return err("second request failed"); }
+    ok(())
+}

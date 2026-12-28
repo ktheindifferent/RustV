@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/clock_virtual.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/clock_virtual.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-clock-conversions">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/clock_virtual.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> task;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> time;
+
+<span class="tok-keyword">const</span> <span class="tok-type">TIMER_SPAN</span> = <span class="tok-number">0x7fffffff</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_virtual_timer_intervals</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-comment">// Check for a paused scheduler before every wait. A direct run without</span>
+    <span class="tok-comment">// --virtual-time must stop before requesting a multiweek delay.</span>
+    <span class="tok-method">trials</span>(|n| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.event" title="Mark a checkpoint in a virtual test."><span class="tok-method">event</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;timer-</span><span class="tok-keyword">{</span>n<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?;
+        <span class="tok-keyword">let</span> delay = <span class="tok-keyword">match</span> n {
+            <span class="tok-number">0</span> { <span class="tok-number">0</span> }
+            <span class="tok-number">1</span> { <span class="tok-type">TIMER_SPAN</span>-<span class="tok-number">1</span> }
+            <span class="tok-number">2</span> { <span class="tok-type">TIMER_SPAN</span> }
+            <span class="tok-number">7</span> { <span class="tok-type">TIMER_SPAN</span>+<span class="tok-number">1</span> }
+            <span class="tok-number">8</span> { <span class="tok-type">TIMER_SPAN</span>+<span class="tok-number">2</span> }
+            <span class="tok-number">15</span> { <span class="tok-number">2</span>*<span class="tok-type">TIMER_SPAN</span>-<span class="tok-number">1</span> }
+            <span class="tok-number">16</span> { <span class="tok-number">2</span>*<span class="tok-type">TIMER_SPAN</span> }
+            <span class="tok-number">31</span> { <span class="tok-number">2</span>*<span class="tok-type">TIMER_SPAN</span>+<span class="tok-number">1</span> }
+            <span class="tok-number">32</span> { <span class="tok-number">2</span>*<span class="tok-type">TIMER_SPAN</span>+<span class="tok-number">17</span> }
+            <span class="tok-number">0xffffffff</span> { <span class="tok-number">3</span>*<span class="tok-type">TIMER_SPAN</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">1000</span> }
+            _ { <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">3600000</span> }
+        };
+        <span class="tok-keyword">let</span> start = time.<a class="code-ref" href="../../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock."><span class="tok-method">monotonic_ms</span></a>();
+        time.<a class="code-ref" href="../../../../module-time.html#time.sleep" title="Suspend the current task for the requested number of milliseconds."><span class="tok-method">sleep</span></a>(delay);
+        <span class="tok-keyword">let</span> elapsed = time.<a class="code-ref" href="../../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>()-start;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(elapsed,delay);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_virtual_timer_jumps</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.event" title="Mark a checkpoint in a virtual test." tabindex="-1"><span class="tok-method">event</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;jump-</span><span class="tok-keyword">{</span>n<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?;
+        <span class="tok-keyword">let</span> tail = <span class="tok-number">10</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">60000</span>;
+        <span class="tok-keyword">let</span> (delay,jump) = <span class="tok-keyword">match</span> n {
+            <span class="tok-number">0</span> { (<span class="tok-type">TIMER_SPAN</span>+tail,<span class="tok-type">TIMER_SPAN</span>) }
+            <span class="tok-number">1</span> { (<span class="tok-type">TIMER_SPAN</span>+tail,<span class="tok-type">TIMER_SPAN</span>+tail-<span class="tok-number">1</span>) }
+            <span class="tok-number">2</span> { (<span class="tok-type">TIMER_SPAN</span>+tail,<span class="tok-type">TIMER_SPAN</span>+tail) }
+            <span class="tok-number">7</span> { (<span class="tok-type">TIMER_SPAN</span>+tail,<span class="tok-type">TIMER_SPAN</span>+tail+<span class="tok-number">1</span>) }
+            <span class="tok-number">8</span> { (<span class="tok-number">3</span>*<span class="tok-type">TIMER_SPAN</span>+tail,<span class="tok-number">2</span>*<span class="tok-type">TIMER_SPAN</span>+tail) }
+            <span class="tok-number">15</span> { (<span class="tok-number">3</span>*<span class="tok-type">TIMER_SPAN</span>+tail,<span class="tok-number">4</span>*<span class="tok-type">TIMER_SPAN</span>) }
+            _ { (tail,<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">120000</span>) }
+        };
+        <span class="tok-comment">// This job runs when sleep yields. Advancing across the deadline</span>
+        <span class="tok-comment">// must not schedule another interval after we have already woken.</span>
+        <span class="tok-keyword">let</span> jobs: task.<span class="tok-type">Group</span>&lt;<span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt;&gt; = task.<a class="code-ref" href="../../../../module-task.html#task.group" title="Create an empty group for jobs returning a common type."><span class="tok-method">group</span></a>();
+        <span class="tok-keyword">let</span> start = time.<a class="code-ref" href="../../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>();
+        task.<a class="code-ref" href="../../../../module-task.html#task.submit" title="Start a named function, a stored function or a read-only closure on the supplied value."><span class="tok-method">submit</span></a>(jobs,jump,|step| test.<a class="code-ref" href="../../../../module-test.html#test.advance" title="Advance the paused scheduler by a number of milliseconds and yield to other tasks."><span class="tok-method">advance</span></a>(step));
+        time.<a class="code-ref" href="../../../../module-time.html#time.sleep" title="Suspend the current task for the requested number of milliseconds." tabindex="-1"><span class="tok-method">sleep</span></a>(delay);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(task.<a class="code-ref" href="../../../../module-task.html#task.next" title="Wait for the next job to finish."><span class="tok-method">next</span></a>(jobs)?,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())));
+        <span class="tok-keyword">let</span> elapsed = time.<a class="code-ref" href="../../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>()-start;
+        <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> jump &gt; delay { jump } <span class="tok-keyword">else</span> { delay };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(elapsed,expected);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Queue both children before allowing the clock to move. Equal deadlines</span>
+<span class="tok-comment">// must be delivered in registration order with no extra clock tick.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_virtual_timer_order</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.event" title="Mark a checkpoint in a virtual test." tabindex="-1"><span class="tok-method">event</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;order-</span><span class="tok-keyword">{</span>n<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?;
+        <span class="tok-keyword">let</span> delay = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">5000</span>;
+        <span class="tok-keyword">let</span> start = time.<a class="code-ref" href="../../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>();
+        <span class="tok-keyword">let</span> events: task.<span class="tok-type">Channel</span>&lt;<span class="tok-type">int</span>&gt; = task.<a class="code-ref" href="../../../../module-task.html#task.channel_of" title="Make a bounded task.Channel&lt;T&gt; with a task.Sender&lt;T&gt; and a task.Receiver&lt;T&gt;."><span class="tok-method">channel_of</span></a>(<span class="tok-number">2</span>)?;
+        <span class="tok-keyword">let</span> jobs: task.<span class="tok-type">Group</span>&lt;<span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt;&gt; = task.<a class="code-ref" href="../../../../module-task.html#task.group" title="Create an empty group for jobs returning a common type." tabindex="-1"><span class="tok-method">group</span></a>();
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">2</span> {
+            task.<a class="code-ref" href="../../../../module-task.html#task.submit" title="Start a named function, a stored function or a read-only closure on the supplied value." tabindex="-1"><span class="tok-method">submit</span></a>(jobs,i,|id| {
+                time.<a class="code-ref" href="../../../../module-time.html#time.sleep" title="Suspend the current task for the requested number of milliseconds." tabindex="-1"><span class="tok-method">sleep</span></a>(delay);
+                task.<a class="code-ref" href="../../../../module-task.html#task.send" title="Enqueue a message of the channel&#39;s type, waiting for space when the queue is full."><span class="tok-method">send</span></a>(events.sender,id)
+            });
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(task.<a class="code-ref" href="../../../../module-task.html#task.receive" title="Wait for the next queued message."><span class="tok-method">receive</span></a>(events.receiver),<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">0</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(task.<a class="code-ref" href="../../../../module-task.html#task.receive" title="Wait for the next queued message." tabindex="-1"><span class="tok-method">receive</span></a>(events.receiver),<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">1</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(task.<a class="code-ref" href="../../../../module-task.html#task.next" title="Wait for the next job to finish." tabindex="-1"><span class="tok-method">next</span></a>(jobs)?,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(task.<a class="code-ref" href="../../../../module-task.html#task.next" title="Wait for the next job to finish." tabindex="-1"><span class="tok-method">next</span></a>(jobs)?,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(time.<a class="code-ref" href="../../../../module-time.html#time.monotonic_ms" title="Return whole milliseconds since this process first called the monotonic clock." tabindex="-1"><span class="tok-method">monotonic_ms</span></a>()-start,delay);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

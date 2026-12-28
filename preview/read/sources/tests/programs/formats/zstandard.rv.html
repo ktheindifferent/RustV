@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/programs/formats/zstandard.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/programs/formats/zstandard.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-compression-kernels">← Run contract tests</a></div><h1 class="read-file">tests/programs/formats/zstandard.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+#![<span class="tok-method">forbid</span>(unsafe_code)]
+
+mod zstandard {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/zstd.rs&quot;</span>));
+}
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::io::{<span class="tok-keyword">self</span>, <span class="tok-type">Read</span>, <span class="tok-type">Write</span>};
+<span class="tok-keyword">use</span> zstandard::{<span class="tok-type">Decoder</span>, <span class="tok-type">Encoder</span>};
+
+<span class="tok-keyword">fn</span> <span class="tok-method">encode</span>(&amp;[u8] <span class="tok-type">bytes</span>, <span class="tok-type">int</span> level, usize chunk) -&gt; <span class="tok-type">list</span>&lt;u8&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> encoder = <span class="tok-type">Encoder</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>(), level).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">for</span> part <span class="tok-keyword">in</span> <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../../module-bytes.html#bytes.chunks" title="Iterate over consecutive non-overlapping blocks with a possible short block at the end."><span class="tok-method">chunks</span></a>(chunk) {
+        encoder.<span class="tok-method">write_all</span>(part).<span class="tok-method">unwrap</span>();
+    }
+    encoder.<span class="tok-method">finish</span>().<span class="tok-method">unwrap</span>()
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">decode</span>(&amp;[u8] <span class="tok-type">bytes</span>) -&gt; io::<span class="tok-type">Result</span>&lt;<span class="tok-type">list</span>&lt;u8&gt;&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> decoder = <span class="tok-type">Decoder</span>::<span class="tok-method">new</span>(<span class="tok-type">bytes</span>, <span class="tok-number">27</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">result</span> = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    decoder.<span class="tok-method">read_to_end</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-type">result</span>)?;
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<span class="tok-type">result</span>)
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">block_sizes_and_flush</span>() {
+    <span class="tok-keyword">for</span> n <span class="tok-keyword">in</span> [<span class="tok-number">0</span>, <span class="tok-number">1</span>, <span class="tok-number">2</span>, <span class="tok-number">11</span>, <span class="tok-number">32</span>, <span class="tok-number">4095</span>, <span class="tok-number">131071</span>, <span class="tok-number">131072</span>, <span class="tok-number">131073</span>, <span class="tok-number">393216</span>] {
+        <span class="tok-keyword">let</span> <span class="tok-type">bytes</span>: <span class="tok-type">list</span>&lt;u8&gt; = (<span class="tok-number">0</span>..n).<span class="tok-type">map</span>(|i| (i % <span class="tok-number">251</span>) <span class="tok-keyword">as</span> u8).<span class="tok-method">collect</span>();
+        <span class="tok-keyword">for</span> level <span class="tok-keyword">in</span> [<span class="tok-number">1</span>, <span class="tok-number">3</span>] {
+            <span class="tok-keyword">let</span> data = <span class="tok-method">encode</span>(&amp;<span class="tok-type">bytes</span>, level, <span class="tok-number">43</span>);
+            assert_eq!(data, <span class="tok-method">encode</span>(&amp;<span class="tok-type">bytes</span>, level, <span class="tok-number">262144</span>));
+            assert_eq!(<span class="tok-method">decode</span>(&amp;data).<span class="tok-method">unwrap</span>(), <span class="tok-type">bytes</span>);
+            <span class="tok-keyword">if</span> n &gt; <span class="tok-number">4096</span> {
+                assert!(data.<span class="tok-method">len</span>() &lt; n / <span class="tok-number">8</span>);
+            }
+        }
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> writer = <span class="tok-type">Encoder</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>(), <span class="tok-number">3</span>).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">7</span> {
+        writer.<span class="tok-method">write_all</span>(b<span class="tok-string">&quot;partial block&quot;</span>).<span class="tok-method">unwrap</span>();
+        writer.<span class="tok-method">flush</span>().<span class="tok-method">unwrap</span>();
+    }
+    assert_eq!(
+        <span class="tok-method">decode</span>(&amp;writer.<span class="tok-method">finish</span>().<span class="tok-method">unwrap</span>()).<span class="tok-method">unwrap</span>(),
+        b<span class="tok-string">&quot;partial block&quot;</span>.<span class="tok-method">repeat</span>(<span class="tok-number">7</span>)
+    );
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">blocks_and_frame_boundaries</span>() {
+    <span class="tok-keyword">let</span> raw = <span class="tok-method">encode</span>(b<span class="tok-string">&quot;abc&quot;</span>, <span class="tok-number">3</span>, <span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> repeated = <span class="tok-method">encode</span>(&amp;[<span class="tok-number">7</span>; <span class="tok-number">64</span>], <span class="tok-number">3</span>, <span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> coded = <span class="tok-method">encode</span>(&amp;b<span class="tok-string">&quot;data&quot;</span>.<span class="tok-method">repeat</span>(<span class="tok-number">500</span>), <span class="tok-number">3</span>, <span class="tok-number">1</span>);
+    assert_eq!((raw[<span class="tok-number">6</span>] &gt;&gt; <span class="tok-number">1</span>) &amp; <span class="tok-number">3</span>, <span class="tok-number">0</span>);
+    assert_eq!((repeated[<span class="tok-number">6</span>] &gt;&gt; <span class="tok-number">1</span>) &amp; <span class="tok-number">3</span>, <span class="tok-number">1</span>);
+    assert_eq!((coded[<span class="tok-number">6</span>] &gt;&gt; <span class="tok-number">1</span>) &amp; <span class="tok-number">3</span>, <span class="tok-number">2</span>);
+    <span class="tok-keyword">let</span> skip = [<span class="tok-number">0x5f</span>, <span class="tok-number">0x2a</span>, <span class="tok-number">0x4d</span>, <span class="tok-number">0x18</span>, <span class="tok-number">3</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">9</span>, <span class="tok-number">8</span>, <span class="tok-number">7</span>];
+    <span class="tok-keyword">let</span> frames = [&amp;raw[..], &amp;skip, &amp;repeated, &amp;coded, &amp;skip].<span class="tok-method">concat</span>();
+    <span class="tok-keyword">let</span> plain = [&amp;b<span class="tok-string">&quot;abc&quot;</span>[..], &amp;[<span class="tok-number">7</span>; <span class="tok-number">64</span>], &amp;b<span class="tok-string">&quot;data&quot;</span>.<span class="tok-method">repeat</span>(<span class="tok-number">500</span>)].<span class="tok-method">concat</span>();
+    assert_eq!(<span class="tok-method">decode</span>(&amp;frames).<span class="tok-method">unwrap</span>(), plain);
+    assert!(<span class="tok-method">decode</span>(&amp;skip[..<span class="tok-number">10</span>]).<span class="tok-method">is_err</span>());
+    assert!(<span class="tok-method">decode</span>(&amp;frames[..frames.<span class="tok-method">len</span>() - <span class="tok-number">1</span>]).<span class="tok-method">is_err</span>());
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">len</span>(coded) {
+        assert!(<span class="tok-method">decode</span>(&amp;coded[..i]).<span class="tok-method">is_err</span>(), <span class="tok-string">&quot;accepted {i}-byte prefix&quot;</span>);
+    }
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">exact_literal_bit_count</span>() {
+    <span class="tok-comment">// A one-bit code for each of the two symbols, no sequences. Neither</span>
+    <span class="tok-comment">// padding below the codes nor a missing final symbol is permitted.</span>
+    <span class="tok-keyword">let</span> frame = [
+        <span class="tok-number">40</span>, <span class="tok-number">181</span>, <span class="tok-number">47</span>, <span class="tok-number">253</span>, <span class="tok-number">32</span>, <span class="tok-number">16</span>, <span class="tok-number">77</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">2</span>, <span class="tok-number">65</span>, <span class="tok-number">1</span>, <span class="tok-number">128</span>, <span class="tok-number">16</span>, <span class="tok-number">85</span>, <span class="tok-number">85</span>, <span class="tok-number">1</span>, <span class="tok-number">0</span>,
+    ];
+    assert_eq!(<span class="tok-method">decode</span>(&amp;frame).<span class="tok-method">unwrap</span>(), [<span class="tok-number">0</span>, <span class="tok-number">1</span>].<span class="tok-method">repeat</span>(<span class="tok-number">8</span>));
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> extra = frame;
+    extra[<span class="tok-number">16</span>] = <span class="tok-number">2</span>;
+    assert!(<span class="tok-method">decode</span>(&amp;extra).<span class="tok-method">is_err</span>());
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> short = frame;
+    short[<span class="tok-number">5</span>] = <span class="tok-number">17</span>;
+    short[<span class="tok-number">9</span>] = <span class="tok-number">18</span>;
+    assert!(<span class="tok-method">decode</span>(&amp;short).<span class="tok-method">is_err</span>());
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">frame_checks</span>() {
+    <span class="tok-comment">// Empty single-segment frame with the low 32 bits of XXH64(&quot;&quot;).</span>
+    <span class="tok-keyword">let</span> empty = [<span class="tok-number">40</span>, <span class="tok-number">181</span>, <span class="tok-number">47</span>, <span class="tok-number">253</span>, <span class="tok-number">36</span>, <span class="tok-number">0</span>, <span class="tok-number">1</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">153</span>, <span class="tok-number">233</span>, <span class="tok-number">216</span>, <span class="tok-number">81</span>];
+    assert!(<span class="tok-method">decode</span>(&amp;empty).<span class="tok-method">unwrap</span>().<span class="tok-method">is_empty</span>());
+    <span class="tok-keyword">for</span> at <span class="tok-keyword">in</span> [<span class="tok-number">0</span>, <span class="tok-number">5</span>, <span class="tok-number">9</span>, <span class="tok-number">10</span>, <span class="tok-number">11</span>, <span class="tok-number">12</span>] {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> bad = empty;
+        bad[at] ^= <span class="tok-number">1</span>;
+        assert!(<span class="tok-method">decode</span>(&amp;bad).<span class="tok-method">is_err</span>());
+    }
+    <span class="tok-keyword">let</span> invalid = [
+        &amp;[<span class="tok-number">8</span>, <span class="tok-number">0</span>, <span class="tok-number">1</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>][..],            <span class="tok-comment">// reserved bit</span>
+        &amp;[<span class="tok-number">33</span>, <span class="tok-number">1</span>, <span class="tok-number">0</span>, <span class="tok-number">1</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>],            <span class="tok-comment">// external dictionary</span>
+        &amp;[<span class="tok-number">0</span>, <span class="tok-number">137</span>, <span class="tok-number">1</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>],              <span class="tok-comment">// window over 128 MiB</span>
+        &amp;[<span class="tok-number">32</span>, <span class="tok-number">0</span>, <span class="tok-number">7</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>],               <span class="tok-comment">// reserved block type</span>
+        &amp;[<span class="tok-number">32</span>, <span class="tok-number">2</span>, <span class="tok-number">9</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, b&#39;<span class="tok-type">X</span>&#39;],         <span class="tok-comment">// wrong frame size</span>
+        &amp;[<span class="tok-number">32</span>, <span class="tok-number">0</span>, <span class="tok-number">9</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, b&#39;<span class="tok-type">X</span>&#39;],         <span class="tok-comment">// block larger than window</span>
+        &amp;[<span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">21</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">1</span>],         <span class="tok-comment">// missing sequence header</span>
+        &amp;[<span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">37</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">1</span>, <span class="tok-number">252</span>, <span class="tok-number">1</span>], <span class="tok-comment">// repeat without tables</span>
+    ];
+    <span class="tok-keyword">for</span> payload <span class="tok-keyword">in</span> invalid {
+        <span class="tok-keyword">let</span> data = [&amp;empty[..<span class="tok-number">4</span>], payload].<span class="tok-method">concat</span>();
+        assert!(<span class="tok-method">decode</span>(&amp;data).<span class="tok-method">is_err</span>(), <span class="tok-string">&quot;accepted {payload:?}&quot;</span>);
+    }
+}
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Short</span>&lt;<span class="tok-type">T</span>&gt;(<span class="tok-type">T</span>, <span class="tok-type">bool</span>);
+<span class="tok-keyword">impl</span>&lt;<span class="tok-type">T</span>: <span class="tok-type">Read</span>&gt; <span class="tok-type">Read</span> <span class="tok-keyword">for</span> <span class="tok-type">Short</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">fn</span> <span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, &amp;<span class="tok-keyword">mut</span> [u8] dest) -&gt; io::<span class="tok-type">Result</span>&lt;usize&gt; {
+        <span class="tok-keyword">self</span>.<span class="tok-number">1</span> = !<span class="tok-keyword">self</span>.<span class="tok-number">1</span>;
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.<span class="tok-number">1</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">Interrupted</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> n = <span class="tok-method">len</span>(dest).<span class="tok-method">min</span>(<span class="tok-number">3</span>);
+        <span class="tok-keyword">self</span>.<span class="tok-number">0</span>.<span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> dest[..n])
+    }
+}
+
+<span class="tok-keyword">impl</span>&lt;<span class="tok-type">T</span>: <span class="tok-type">Write</span>&gt; <span class="tok-type">Write</span> <span class="tok-keyword">for</span> <span class="tok-type">Short</span>&lt;<span class="tok-type">T</span>&gt; {
+    <span class="tok-keyword">fn</span> <span class="tok-method">write</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, &amp;[u8] data) -&gt; io::<span class="tok-type">Result</span>&lt;usize&gt; {
+        <span class="tok-keyword">self</span>.<span class="tok-number">0</span>.<span class="tok-method">write</span>(&amp;data[..<span class="tok-method">len</span>(data).<span class="tok-method">min</span>(<span class="tok-number">2</span>)])
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">flush</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>) -&gt; io::<span class="tok-type">Result</span>&lt;()&gt; {
+        <span class="tok-keyword">self</span>.<span class="tok-number">0</span>.<span class="tok-method">flush</span>()
+    }
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">short_transfers</span>() {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> writer = <span class="tok-type">Encoder</span>::<span class="tok-method">new</span>(<span class="tok-type">Short</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>(), <span class="tok-number">false</span>), <span class="tok-number">1</span>).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = b<span class="tok-string">&quot;interruptible&quot;</span>.<span class="tok-method">repeat</span>(<span class="tok-number">14000</span>);
+    writer.<span class="tok-method">write_all</span>(&amp;<span class="tok-type">bytes</span>).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> compressed = writer.<span class="tok-method">finish</span>().<span class="tok-method">unwrap</span>().<span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> decoder = <span class="tok-type">Decoder</span>::<span class="tok-method">new</span>(<span class="tok-type">Short</span>(compressed.<span class="tok-method">as_slice</span>(), <span class="tok-number">false</span>), <span class="tok-number">27</span>);
+    assert_eq!(decoder.<span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> []).<span class="tok-method">unwrap</span>(), <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> plain = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    decoder.<span class="tok-method">read_to_end</span>(&amp;<span class="tok-keyword">mut</span> plain).<span class="tok-method">unwrap</span>();
+    assert_eq!(plain, <span class="tok-type">bytes</span>);
+    assert_eq!(decoder.<span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> [<span class="tok-number">0</span>]).<span class="tok-method">unwrap</span>(), <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> small = [<span class="tok-number">0</span>; <span class="tok-number">12</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> limited = <span class="tok-type">Encoder</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> small[..], <span class="tok-number">3</span>).<span class="tok-method">unwrap</span>();
+    limited.<span class="tok-method">write_all</span>(b<span class="tok-string">&quot;refuse partial&quot;</span>).<span class="tok-method">unwrap</span>();
+    assert!(limited.<span class="tok-method">finish</span>().<span class="tok-method">is_err</span>());
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">pack_page</span>(&amp;[u8] data, &amp;<span class="tok-keyword">mut</span> zstandard::bulk::<span class="tok-type">Compressor</span>&lt;&#39;static&gt; encoder) -&gt; <span class="tok-type">list</span>&lt;u8&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> buffer = b<span class="tok-string">&quot;earlier&quot;</span>.<span class="tok-method">to_vec</span>();
+    buffer.<span class="tok-method">reserve</span>(zstandard::zstd_safe::<span class="tok-method">compress_bound</span>(<span class="tok-method">len</span>(data)));
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cursor = io::<span class="tok-type">Cursor</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> buffer);
+    cursor.<span class="tok-method">set_position</span>(<span class="tok-number">7</span>);
+    <span class="tok-keyword">let</span> n = encoder.<span class="tok-method">compress_to_buffer</span>(data, &amp;<span class="tok-keyword">mut</span> cursor).<span class="tok-method">unwrap</span>();
+    assert_eq!(cursor.<span class="tok-method">position</span>(), <span class="tok-number">7</span> + n <span class="tok-keyword">as</span> u64);
+    assert_eq!(&amp;buffer[..<span class="tok-number">7</span>], b<span class="tok-string">&quot;earlier&quot;</span>);
+    assert_eq!(buffer.<span class="tok-method">len</span>(), n + <span class="tok-number">7</span>);
+    <span class="tok-keyword">let</span> page = buffer.<span class="tok-method">split_off</span>(<span class="tok-number">7</span>);
+    assert_eq!(
+        zstandard::zstd_safe::<span class="tok-method">get_frame_content_size</span>(&amp;page).<span class="tok-method">unwrap</span>(),
+        <span class="tok-type">Some</span>(data.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> u64)
+    );
+    page
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">unpack_page</span>(
+    &amp;[u8] data,
+    usize size,
+    &amp;<span class="tok-keyword">mut</span> zstandard::bulk::<span class="tok-type">Decompressor</span>&lt;&#39;static&gt; decoder,
+) -&gt; io::<span class="tok-type">Result</span>&lt;<span class="tok-type">list</span>&lt;u8&gt;&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> buffer = b<span class="tok-string">&quot;earlier&quot;</span>.<span class="tok-method">to_vec</span>();
+    buffer.<span class="tok-method">reserve</span>(size);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cursor = io::<span class="tok-type">Cursor</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> buffer);
+    cursor.<span class="tok-method">set_position</span>(<span class="tok-number">7</span>);
+    <span class="tok-keyword">let</span> <span class="tok-type">result</span> = decoder.<span class="tok-method">decompress_to_buffer</span>(data, &amp;<span class="tok-keyword">mut</span> cursor);
+    assert_eq!(&amp;buffer[..<span class="tok-number">7</span>], b<span class="tok-string">&quot;earlier&quot;</span>);
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(<span class="tok-type">result</span>) {
+        assert_eq!(buffer.<span class="tok-method">len</span>(), <span class="tok-number">7</span>);
+    }
+    <span class="tok-keyword">let</span> n = <span class="tok-type">result</span>?;
+    assert_eq!(buffer.<span class="tok-method">len</span>(), n + <span class="tok-number">7</span>);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(buffer.<span class="tok-method">split_off</span>(<span class="tok-number">7</span>))
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">page_sizes_and_reuse</span>() {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> encoder = zstandard::bulk::<span class="tok-type">Compressor</span>::<span class="tok-method">new</span>(<span class="tok-number">3</span>).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> decoder = zstandard::bulk::<span class="tok-type">Decompressor</span>::<span class="tok-method">new</span>().<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">for</span> n <span class="tok-keyword">in</span> [<span class="tok-number">0</span>, <span class="tok-number">1</span>, <span class="tok-number">255</span>, <span class="tok-number">256</span>, <span class="tok-number">65791</span>, <span class="tok-number">65792</span>, <span class="tok-number">131072</span>, <span class="tok-number">400003</span>] {
+        <span class="tok-keyword">let</span> data: <span class="tok-type">list</span>&lt;u8&gt; = (<span class="tok-number">0</span>..n).<span class="tok-type">map</span>(|i| (i % <span class="tok-number">241</span>) <span class="tok-keyword">as</span> u8).<span class="tok-method">collect</span>();
+        <span class="tok-keyword">let</span> page = <span class="tok-method">pack_page</span>(&amp;data, &amp;<span class="tok-keyword">mut</span> encoder);
+        assert_eq!(<span class="tok-method">decode</span>(&amp;page).<span class="tok-method">unwrap</span>(), data);
+        assert_eq!(<span class="tok-method">unpack_page</span>(&amp;page, n, &amp;<span class="tok-keyword">mut</span> decoder).<span class="tok-method">unwrap</span>(), data);
+        assert!(<span class="tok-method">unpack_page</span>(&amp;page[..page.<span class="tok-method">len</span>() - <span class="tok-number">1</span>], n, &amp;<span class="tok-keyword">mut</span> decoder).<span class="tok-method">is_err</span>());
+        <span class="tok-keyword">if</span> n &gt;= <span class="tok-number">65536</span> {
+            assert!(<span class="tok-method">unpack_page</span>(&amp;page, <span class="tok-number">1</span>, &amp;<span class="tok-keyword">mut</span> decoder).<span class="tok-method">is_err</span>());
+        }
+        <span class="tok-keyword">let</span> stream = <span class="tok-method">encode</span>(&amp;data, <span class="tok-number">1</span>, <span class="tok-number">79</span>);
+        assert_eq!(
+            zstandard::zstd_safe::<span class="tok-method">get_frame_content_size</span>(&amp;stream).<span class="tok-method">unwrap</span>(),
+            <span class="tok-type">None</span>
+        );
+        <span class="tok-keyword">let</span> joined = [page, stream].<span class="tok-method">concat</span>();
+        assert_eq!(
+            <span class="tok-method">unpack_page</span>(&amp;joined, <span class="tok-number">2</span> * n, &amp;<span class="tok-keyword">mut</span> decoder).<span class="tok-method">unwrap</span>(),
+            data.<span class="tok-method">repeat</span>(<span class="tok-number">2</span>)
+        );
+    }
+}
+
+<span class="tok-comment">// Use the system command only for the independent interoperability run.</span>
+<span class="tok-comment">// The RustV codec itself needs neither that command nor a native library.</span>
+#[test]
+#[ignore]
+<span class="tok-keyword">fn</span> <span class="tok-method">reference_frames</span>() {
+    <span class="tok-keyword">let</span> plain = <span class="tok-keyword">std</span>::fs::<span class="tok-method">read</span>(<span class="tok-string">&quot;plain&quot;</span>).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> decoder = zstandard::bulk::<span class="tok-type">Decompressor</span>::<span class="tok-method">new</span>().<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> encoder = zstandard::bulk::<span class="tok-type">Compressor</span>::<span class="tok-method">new</span>(<span class="tok-number">3</span>).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">std</span>::fs::<span class="tok-method">write</span>(<span class="tok-string">&quot;page&quot;</span>, <span class="tok-method">pack_page</span>(&amp;plain, &amp;<span class="tok-keyword">mut</span> encoder)).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">for</span> level <span class="tok-keyword">in</span> [<span class="tok-number">1</span>, <span class="tok-number">3</span>] {
+        <span class="tok-keyword">let</span> data = <span class="tok-method">encode</span>(&amp;plain, level, <span class="tok-number">113</span>);
+        assert_eq!(<span class="tok-method">decode</span>(&amp;data).<span class="tok-method">unwrap</span>(), plain);
+        <span class="tok-keyword">std</span>::fs::<span class="tok-method">write</span>(format!(<span class="tok-string">&quot;written-{level}&quot;</span>), data).<span class="tok-method">unwrap</span>();
+    }
+    <span class="tok-keyword">for</span> level <span class="tok-keyword">in</span> [<span class="tok-number">1</span>, <span class="tok-number">5</span>, <span class="tok-number">12</span>, <span class="tok-number">19</span>] {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = <span class="tok-keyword">std</span>::fs::<span class="tok-method">read</span>(format!(<span class="tok-string">&quot;input-{level}&quot;</span>)).<span class="tok-method">unwrap</span>();
+        assert_eq!(<span class="tok-method">decode</span>(&amp;data).<span class="tok-method">unwrap</span>(), plain);
+        assert_eq!(
+            <span class="tok-method">unpack_page</span>(&amp;data, plain.<span class="tok-method">len</span>(), &amp;<span class="tok-keyword">mut</span> decoder).<span class="tok-method">unwrap</span>(),
+            plain
+        );
+        *data.<span class="tok-method">last_mut</span>().<span class="tok-method">unwrap</span>() ^= <span class="tok-number">1</span>;
+        assert!(<span class="tok-method">decode</span>(&amp;data).<span class="tok-method">is_err</span>());
+    }
+}
+
+#[<span class="tok-method">cfg</span>(test)]
+mod input_tests {
+    <span class="tok-keyword">use</span> super::{<span class="tok-type">Decoder</span>, <span class="tok-type">Encoder</span>};
+    <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::io::{<span class="tok-keyword">self</span>, <span class="tok-type">Read</span>, <span class="tok-type">Write</span>};
+
+    <span class="tok-keyword">struct</span> <span class="tok-type">Fragments</span>&lt;&#39;a&gt;(&amp;&#39;a [u8], <span class="tok-type">bool</span>);
+
+    <span class="tok-keyword">impl</span> <span class="tok-type">Read</span> <span class="tok-keyword">for</span> <span class="tok-type">Fragments</span>&lt;&#39;_&gt; {
+        <span class="tok-keyword">fn</span> <span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, &amp;<span class="tok-keyword">mut</span> [u8] part) -&gt; io::<span class="tok-type">Result</span>&lt;usize&gt; {
+            <span class="tok-keyword">self</span>.<span class="tok-number">1</span> = !<span class="tok-keyword">self</span>.<span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.<span class="tok-number">1</span> {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">Interrupted</span>.<span class="tok-method">into</span>());
+            }
+            <span class="tok-keyword">let</span> count = <span class="tok-method">len</span>(part).<span class="tok-method">min</span>(<span class="tok-number">3</span>);
+            <span class="tok-keyword">self</span>.<span class="tok-number">0</span>.<span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> part[..count])
+        }
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">decode</span>(&amp;[u8] <span class="tok-type">bytes</span>) -&gt; io::<span class="tok-type">Result</span>&lt;<span class="tok-type">list</span>&lt;u8&gt;&gt; {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+        <span class="tok-type">Decoder</span>::<span class="tok-method">new</span>(<span class="tok-type">Fragments</span>(<span class="tok-type">bytes</span>, <span class="tok-number">false</span>), <span class="tok-number">27</span>).<span class="tok-method">read_to_end</span>(&amp;<span class="tok-keyword">mut</span> data)?;
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(data)
+    }
+
+    #[test]
+    <span class="tok-keyword">fn</span> <span class="tok-method">interrupted_output_preserves_each_byte_and_honors_flush</span>() {
+        #[<span class="tok-method">derive</span>(<span class="tok-type">Default</span>)]
+        <span class="tok-keyword">struct</span> <span class="tok-type">Parts</span> {
+            <span class="tok-type">list</span>&lt;u8&gt; sent,
+            <span class="tok-type">bool</span> interrupted,
+            usize flushed,
+        }
+        <span class="tok-keyword">impl</span> <span class="tok-type">Write</span> <span class="tok-keyword">for</span> <span class="tok-type">Parts</span> {
+            <span class="tok-keyword">fn</span> <span class="tok-method">write</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, &amp;[u8] part) -&gt; io::<span class="tok-type">Result</span>&lt;usize&gt; {
+                <span class="tok-keyword">self</span>.interrupted = !<span class="tok-keyword">self</span>.interrupted;
+                <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.interrupted {
+                    <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">Interrupted</span>.<span class="tok-method">into</span>());
+                }
+                <span class="tok-keyword">let</span> n = <span class="tok-method">len</span>(part).<span class="tok-method">min</span>(<span class="tok-number">3</span>);
+                <span class="tok-keyword">self</span>.sent.<span class="tok-method">extend_from_slice</span>(&amp;part[..n]);
+                <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(n)
+            }
+            <span class="tok-keyword">fn</span> <span class="tok-method">flush</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>) -&gt; io::<span class="tok-type">Result</span>&lt;()&gt; {
+                <span class="tok-keyword">self</span>.flushed += <span class="tok-number">1</span>;
+                <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.flushed == <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">Interrupted</span>.<span class="tok-method">into</span>()); }
+                <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+            }
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> enc = <span class="tok-type">Encoder</span>::<span class="tok-method">new</span>(<span class="tok-type">Parts</span>::<span class="tok-method">default</span>(), <span class="tok-number">3</span>).<span class="tok-method">unwrap</span>();
+        enc.<span class="tok-method">write_all</span>(b<span class="tok-string">&quot;contents&quot;</span>).<span class="tok-method">unwrap</span>();
+        enc.<span class="tok-method">flush</span>().<span class="tok-method">unwrap</span>();
+        enc.<span class="tok-method">write_all</span>(b<span class="tok-string">&quot; after flush&quot;</span>).<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> out = enc.<span class="tok-method">finish</span>().<span class="tok-method">unwrap</span>();
+        assert_eq!(out.flushed, <span class="tok-number">2</span>);
+        assert_eq!(<span class="tok-method">decode</span>(&amp;out.sent).<span class="tok-method">unwrap</span>(), b<span class="tok-string">&quot;contents after flush&quot;</span>);
+    }
+
+    #[test]
+    <span class="tok-keyword">fn</span> <span class="tok-method">eof_is_optional_only_between_complete_frames</span>() {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> enc = <span class="tok-type">Encoder</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>(), <span class="tok-number">3</span>).<span class="tok-method">unwrap</span>();
+        enc.<span class="tok-method">write_all</span>(b<span class="tok-string">&quot;contents&quot;</span>).<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> frame = enc.<span class="tok-method">finish</span>().<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> joined = frame.<span class="tok-method">clone</span>();
+        assert_eq!(<span class="tok-method">decode</span>(b<span class="tok-string">&quot;&quot;</span>).<span class="tok-method">unwrap_err</span>().<span class="tok-method">kind</span>(), io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">UnexpectedEof</span>);
+        assert_eq!(<span class="tok-method">decode</span>(&amp;frame).<span class="tok-method">unwrap</span>(), b<span class="tok-string">&quot;contents&quot;</span>);
+        joined.<span class="tok-method">extend_from_slice</span>(&amp;0x184d2a50u32.<span class="tok-method">to_le_bytes</span>());
+        joined.<span class="tok-method">extend_from_slice</span>(&amp;8193u32.<span class="tok-method">to_le_bytes</span>());
+        joined.<span class="tok-method">extend_from_slice</span>(&amp;[<span class="tok-number">0</span>; <span class="tok-number">8193</span>]);
+        assert_eq!(<span class="tok-method">decode</span>(&amp;joined[..joined.<span class="tok-method">len</span>()-<span class="tok-number">1</span>]).<span class="tok-method">unwrap_err</span>().<span class="tok-method">kind</span>(), io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">UnexpectedEof</span>);
+        assert_eq!(<span class="tok-method">decode</span>(&amp;joined).<span class="tok-method">unwrap</span>(), b<span class="tok-string">&quot;contents&quot;</span>);
+        joined.<span class="tok-method">extend_from_slice</span>(&amp;frame);
+        <span class="tok-keyword">for</span> n <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-method">len</span>(frame) {
+            assert_eq!(<span class="tok-method">decode</span>(&amp;joined[..joined.<span class="tok-method">len</span>()-n]).<span class="tok-method">unwrap_err</span>().<span class="tok-method">kind</span>(), io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">UnexpectedEof</span>);
+        }
+        assert_eq!(<span class="tok-method">decode</span>(&amp;joined).<span class="tok-method">unwrap</span>(), b<span class="tok-string">&quot;contentscontents&quot;</span>);
+    }
+}
+
+<span class="tok-comment">// The sink accepts a prefix and reports a permanent error once. If a</span>
+<span class="tok-comment">// failed compressor tries that block again, the sink would now accept it.</span>
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">partial_write_never_replays_a_block</span>() {
+    <span class="tok-keyword">struct</span> <span class="tok-type">Sink</span> { <span class="tok-type">list</span>&lt;u8&gt; data, <span class="tok-type">bool</span> fail, usize left }
+    <span class="tok-keyword">impl</span> <span class="tok-type">Write</span> <span class="tok-keyword">for</span> <span class="tok-type">Sink</span> {
+        <span class="tok-keyword">fn</span> <span class="tok-method">write</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, &amp;[u8] part) -&gt; io::<span class="tok-type">Result</span>&lt;usize&gt; {
+            <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.fail &amp;&amp; <span class="tok-keyword">self</span>.left == <span class="tok-number">0</span> {
+                <span class="tok-keyword">self</span>.fail = <span class="tok-number">false</span>;
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">BrokenPipe</span>.<span class="tok-method">into</span>());
+            }
+            <span class="tok-keyword">let</span> n = <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.fail { <span class="tok-keyword">self</span>.left.<span class="tok-method">min</span>(<span class="tok-method">len</span>(part)) } <span class="tok-keyword">else</span> { <span class="tok-method">len</span>(part) };
+            <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.fail { <span class="tok-keyword">self</span>.left -= n; }
+            <span class="tok-keyword">self</span>.data.<span class="tok-method">extend_from_slice</span>(&amp;part[..n]);
+            <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(n)
+        }
+        <span class="tok-keyword">fn</span> <span class="tok-method">flush</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>) -&gt; io::<span class="tok-type">Result</span>&lt;()&gt; { <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(()) }
+    }
+    <span class="tok-comment">// One initial frame header, then a single byte of the next block.</span>
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> <span class="tok-type">bytes</span> = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> header = <span class="tok-type">Encoder</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-type">bytes</span>, <span class="tok-number">1</span>).<span class="tok-method">unwrap</span>();
+    header.<span class="tok-method">flush</span>().<span class="tok-method">unwrap</span>();
+    <span class="tok-method">drop</span>(header);
+    <span class="tok-keyword">let</span> keep = <span class="tok-method">len</span>(<span class="tok-type">bytes</span>) + <span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sink = <span class="tok-type">Sink</span> { data: <span class="tok-type">Vec</span>::<span class="tok-method">new</span>(), fail: <span class="tok-number">true</span>, left: keep };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> encoder = <span class="tok-type">Encoder</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> sink, <span class="tok-number">1</span>).<span class="tok-method">unwrap</span>();
+    encoder.<span class="tok-method">write_all</span>(b<span class="tok-string">&quot;one interrupted page&quot;</span>).<span class="tok-method">unwrap</span>();
+    assert_eq!(encoder.<span class="tok-method">flush</span>().<span class="tok-method">unwrap_err</span>().<span class="tok-method">kind</span>(), io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">BrokenPipe</span>);
+    assert!(encoder.<span class="tok-method">flush</span>().<span class="tok-method">is_err</span>());
+    assert!(encoder.<span class="tok-method">write</span>(b<span class="tok-string">&quot;other&quot;</span>).<span class="tok-method">is_err</span>());
+    assert!(encoder.<span class="tok-method">finish</span>().<span class="tok-method">is_err</span>());
+    assert_eq!(sink.data.<span class="tok-method">len</span>(), keep);
+}
+
+<span class="tok-comment">// A failed read may have consumed part of a header. Do not turn the</span>
+<span class="tok-comment">// next complete frame into a substitute for the missing prefix.</span>
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">partial_read_keeps_the_next_frame_unread</span>() {
+    <span class="tok-keyword">struct</span> <span class="tok-type">Input</span> { <span class="tok-type">list</span>&lt;u8&gt; next, usize calls }
+    <span class="tok-keyword">impl</span> <span class="tok-type">Read</span> <span class="tok-keyword">for</span> <span class="tok-type">Input</span> {
+        <span class="tok-keyword">fn</span> <span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, &amp;<span class="tok-keyword">mut</span> [u8] dest) -&gt; io::<span class="tok-type">Result</span>&lt;usize&gt; {
+            <span class="tok-keyword">self</span>.calls += <span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.calls == <span class="tok-number">1</span> { dest[<span class="tok-number">0</span>] = <span class="tok-number">40</span>; <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-number">1</span>); }
+            <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.calls == <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">ConnectionReset</span>.<span class="tok-method">into</span>()); }
+            <span class="tok-keyword">self</span>.next.<span class="tok-method">as_slice</span>().<span class="tok-method">read</span>(dest)
+        }
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> input = <span class="tok-type">Input</span> { next: <span class="tok-method">encode</span>(b<span class="tok-string">&quot;remaining&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">4</span>), calls: <span class="tok-number">0</span> };
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> decoder = <span class="tok-type">Decoder</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> input, <span class="tok-number">27</span>);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = [77u8; <span class="tok-number">16</span>];
+    assert_eq!(decoder.<span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> data).<span class="tok-method">unwrap_err</span>().<span class="tok-method">kind</span>(), io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">ConnectionReset</span>);
+    assert!(decoder.<span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> data).<span class="tok-method">is_err</span>());
+    assert_eq!(decoder.<span class="tok-method">read</span>(&amp;<span class="tok-keyword">mut</span> []).<span class="tok-method">unwrap</span>(),<span class="tok-number">0</span>);
+    assert_eq!(data,[<span class="tok-number">77</span>; <span class="tok-number">16</span>]);
+    <span class="tok-method">drop</span>(decoder);
+    assert_eq!(input.calls,<span class="tok-number">2</span>);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

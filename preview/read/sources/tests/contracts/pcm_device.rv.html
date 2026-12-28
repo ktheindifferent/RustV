@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/pcm_device.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/contracts/pcm_device.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-stream-and-filter-bounds">← Run contract tests</a></div><h1 class="read-file">tests/contracts/pcm_device.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Simulated hardware for the native PCM trial. Compile the device wrapper</span>
+<span class="tok-comment">//! and platform drivers independently. The wrapper calls the scripted</span>
+<span class="tok-comment">//! stream, while each real driver calls its own controlled ABI fixture.</span>
+
+extern crate <span class="tok-keyword">self</span> <span class="tok-keyword">as</span> rustv_audio_device;
+mod pcm_alsa;
+mod pcm_callbacks;
+mod pcm_disabled;
+mod pcm_drivers;
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;mock/device.rs&quot;</span>]
+mod device;
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> device::{alternatives, <span class="tok-type">Output</span>};
+
+<span class="tok-keyword">pub</span>(crate) <span class="tok-keyword">const</span> <span class="tok-type">SLOTS</span>: usize = <span class="tok-number">4</span>;
+<span class="tok-keyword">pub</span>(crate) <span class="tok-keyword">const</span> <span class="tok-type">CAPACITY</span>: usize = <span class="tok-number">4104</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::sync::<span class="tok-type">Mutex</span>;
+
+#[<span class="tok-method">derive</span>(<span class="tok-type">Default</span>)]
+<span class="tok-keyword">struct</span> <span class="tok-type">Capture</span> {
+    usize width,
+    u32 rate,
+    usize slot,
+    usize polls,
+    usize drains,
+    <span class="tok-type">list</span>&lt;u8&gt; <span class="tok-type">bytes</span>,
+}
+
+static <span class="tok-type">RECORD</span>: <span class="tok-type">Mutex</span>&lt;<span class="tok-type">option</span>&lt;<span class="tok-type">Capture</span>&gt;&gt; = <span class="tok-type">Mutex</span>::<span class="tok-method">new</span>(<span class="tok-type">None</span>);
+
+<span class="tok-comment">// Check the three hardware boundaries before starting the worker.</span>
+<span class="tok-comment">// Check that the unsupported device path cannot silently claim success.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">begin</span>(<span class="tok-type">int</span> width, <span class="tok-type">int</span> rate, i16 sample) {
+    pcm_drivers::<span class="tok-method">exercise</span>();
+    pcm_callbacks::<span class="tok-method">exercise</span>(sample);
+    assert!(pcm_disabled::<span class="tok-method">alternatives</span>().<span class="tok-method">is_empty</span>());
+    assert!(pcm_disabled::<span class="tok-type">Stream</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">2</span>,<span class="tok-number">48000</span>).<span class="tok-method">is_err</span>());
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> disabled = pcm_disabled::<span class="tok-type">Stream</span>;
+    assert!(disabled.<span class="tok-method">submit</span>(<span class="tok-number">0</span>,&amp;[<span class="tok-number">0</span>,<span class="tok-number">0</span>]).<span class="tok-method">is_err</span>());
+    assert!(disabled.<span class="tok-method">drain</span>().<span class="tok-method">unwrap</span>());
+    <span class="tok-keyword">let</span> record = <span class="tok-type">Capture</span> { width: width <span class="tok-keyword">as</span> usize, rate: rate <span class="tok-keyword">as</span> u32, ..<span class="tok-type">Default</span>::<span class="tok-method">default</span>() };
+    assert!(<span class="tok-type">RECORD</span>.<span class="tok-method">lock</span>().<span class="tok-method">unwrap</span>().<span class="tok-method">replace</span>(record).<span class="tok-method">is_none</span>());
+}
+
+<span class="tok-comment">// Finish exactly once, after the last asynchronous buffer acknowledgement.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">finish</span>() -&gt; <span class="tok-type">list</span>&lt;u8&gt; {
+    <span class="tok-keyword">let</span> record = <span class="tok-type">RECORD</span>.<span class="tok-method">lock</span>().<span class="tok-method">unwrap</span>().<span class="tok-method">take</span>().<span class="tok-method">unwrap</span>();
+    assert_eq!(record.drains,<span class="tok-number">2</span>);
+    assert!(record.polls &gt;= <span class="tok-number">2</span> &amp;&amp; !record.<span class="tok-type">bytes</span>.<span class="tok-method">is_empty</span>());
+    record.<span class="tok-type">bytes</span>
+}
+
+<span class="tok-keyword">pub</span> mod scripted {
+    <span class="tok-keyword">use</span> super::*;
+
+    <span class="tok-comment">// A failed default device should select the named one.</span>
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">alternatives</span>() -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; { vec![<span class="tok-string">&quot;capture&quot;</span>.<span class="tok-method">into</span>()] }
+
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">struct</span> <span class="tok-type">Stream</span>;
+
+    <span class="tok-keyword">impl</span> <span class="tok-type">Stream</span> {
+        <span class="tok-comment">// Preserve the requested format exactly.</span>
+        <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">open</span>(&amp;str name, usize width, u32 rate) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">option</span>&lt;<span class="tok-keyword">Self</span>&gt;, <span class="tok-type">text</span>&gt; {
+            <span class="tok-keyword">if</span> <span class="tok-method">is_empty</span>(name) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;default device closed&quot;</span>.<span class="tok-method">into</span>()); }
+            <span class="tok-keyword">let</span> lock = <span class="tok-type">RECORD</span>.<span class="tok-method">lock</span>().<span class="tok-method">unwrap</span>();
+            <span class="tok-keyword">let</span> capture = lock.<span class="tok-method">as_ref</span>().<span class="tok-method">unwrap</span>();
+            assert_eq!((name,width,rate),(<span class="tok-string">&quot;capture&quot;</span>,capture.width,capture.rate));
+            <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-keyword">Self</span>))
+        }
+
+        <span class="tok-comment">// Yield once and then take at most 127 complete frames per call.</span>
+        <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">submit</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, usize slot, &amp;[i16] data) -&gt; <span class="tok-type">result</span>&lt;usize, <span class="tok-type">text</span>&gt; {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lock = <span class="tok-type">RECORD</span>.<span class="tok-method">lock</span>().<span class="tok-method">unwrap</span>();
+            <span class="tok-keyword">let</span> capture = lock.<span class="tok-method">as_mut</span>().<span class="tok-method">unwrap</span>();
+            assert_eq!(capture.drains,<span class="tok-number">0</span>);
+            assert_eq!(slot,capture.slot);
+            capture.polls += <span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> capture.polls == <span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-number">0</span>); }
+            <span class="tok-keyword">let</span> n = <span class="tok-method">len</span>(data).<span class="tok-method">min</span>(<span class="tok-number">127</span> * capture.width);
+            <span class="tok-keyword">for</span> item <span class="tok-keyword">in</span> &amp;data[..n] {
+                capture.<span class="tok-type">bytes</span>.<span class="tok-method">extend_from_slice</span>(&amp;item.<span class="tok-method">to_le_bytes</span>());
+            }
+            capture.slot = (slot + <span class="tok-number">1</span>) % <span class="tok-type">SLOTS</span>;
+            <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(n)
+        }
+
+        <span class="tok-comment">// Only the second drain poll reports completion.</span>
+        <span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">drain</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bool</span>, <span class="tok-type">text</span>&gt; {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lock = <span class="tok-type">RECORD</span>.<span class="tok-method">lock</span>().<span class="tok-method">unwrap</span>();
+            <span class="tok-keyword">let</span> capture = lock.<span class="tok-method">as_mut</span>().<span class="tok-method">unwrap</span>();
+            capture.drains += <span class="tok-number">1</span>;
+            <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(capture.drains == <span class="tok-number">2</span>)
+        }
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

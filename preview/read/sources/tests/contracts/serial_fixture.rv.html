@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/serial_fixture.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/contracts/serial_fixture.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-task-limits-and-cleanup">← Run contract tests</a></div><h1 class="read-file">tests/contracts/serial_fixture.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> rustv_std::prelude::*;
+
+mod host {
+    <span class="tok-keyword">use</span> super::*;
+
+    <span class="tok-keyword">struct</span> <span class="tok-type">Capture</span>(<span class="tok-keyword">std</span>::sync::<span class="tok-type">Arc</span>&lt;<span class="tok-keyword">std</span>::sync::atomic::<span class="tok-type">AtomicUsize</span>&gt;);
+
+    <span class="tok-keyword">impl</span> <span class="tok-type">Drop</span> <span class="tok-keyword">for</span> <span class="tok-type">Capture</span> {
+        <span class="tok-comment">// A parent must see one release before the join is ready.</span>
+        <span class="tok-keyword">fn</span> <span class="tok-method">drop</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>) {
+            <span class="tok-keyword">self</span>.<span class="tok-number">0</span>.<span class="tok-method">fetch_add</span>(<span class="tok-number">1</span>, <span class="tok-keyword">std</span>::sync::atomic::<span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>);
+        }
+    }
+
+    <span class="tok-comment">// A permanently pending child cannot win a race with either abort.</span>
+    <span class="tok-comment">// Keeping the capture in the future also covers cancellation before</span>
+    <span class="tok-comment">// the first poll, when its body has not executed.</span>
+    <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">check_abort</span>(<span class="tok-type">int</span> turns) {
+        <span class="tok-keyword">use</span> rustv_std::<span class="tok-type">JobError</span>;
+        <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::sync::{<span class="tok-type">Arc</span>, atomic::{<span class="tok-type">AtomicUsize</span>, <span class="tok-type">Ordering</span>}};
+        <span class="tok-keyword">let</span> releases = <span class="tok-type">Arc</span>::<span class="tok-method">new</span>(<span class="tok-type">AtomicUsize</span>::<span class="tok-method">new</span>(<span class="tok-number">0</span>));
+        <span class="tok-keyword">let</span> guard = <span class="tok-type">Capture</span>(releases.<span class="tok-method">clone</span>());
+        <span class="tok-keyword">let</span> child = <span class="tok-method">schedule</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> move {
+            <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(<span class="tok-keyword">std</span>::future::pending::&lt;()&gt;());
+            <span class="tok-method">drop</span>(guard);
+        }));
+        <span class="tok-keyword">let</span> other = child.<span class="tok-method">abort_handle</span>();
+        <span class="tok-keyword">if</span> turns % <span class="tok-number">2</span> == <span class="tok-number">0</span> { child.<span class="tok-method">abort</span>(); }
+        other.<span class="tok-method">abort</span>();
+        <span class="tok-keyword">let</span> error = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(child).<span class="tok-method">unwrap_err</span>();
+        assert_eq!(releases.<span class="tok-method">load</span>(<span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>), <span class="tok-number">1</span>);
+        assert!(error.<span class="tok-method">is_cancelled</span>() &amp;&amp; !error.<span class="tok-method">is_panic</span>());
+        assert_eq!(error.<span class="tok-method">to_string</span>(), <span class="tok-string">&quot;task cancelled&quot;</span>);
+        <span class="tok-keyword">let</span> message = format!(<span class="tok-string">&quot;stopped at turn {turns}&quot;</span>);
+        <span class="tok-keyword">let</span> failure = <span class="tok-type">JobError</span>::<span class="tok-type">Panic</span>(message.<span class="tok-method">clone</span>());
+        assert!(failure.<span class="tok-method">is_panic</span>() &amp;&amp; !failure.<span class="tok-method">is_cancelled</span>());
+        assert_eq!(failure.<span class="tok-method">to_string</span>(), message);
+        assert_eq!(<span class="tok-type">JobError</span>::<span class="tok-type">Stopped</span>.<span class="tok-method">to_string</span>(), <span class="tok-string">&quot;child worker stopped&quot;</span>);
+    }
+
+    <span class="tok-comment">// Give a running poll its own abort handle. Its worker has to</span>
+    <span class="tok-comment">// release either the suspended future or its freshly returned value,</span>
+    <span class="tok-comment">// even if a wake requested another poll before cancellation.</span>
+    <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">check_running_abort</span>(<span class="tok-type">int</span> turns) {
+        <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::sync::{<span class="tok-type">Arc</span>, mpsc, atomic::{<span class="tok-type">AtomicUsize</span>, <span class="tok-type">Ordering</span>}};
+        <span class="tok-keyword">let</span> releases = <span class="tok-type">Arc</span>::<span class="tok-method">new</span>(<span class="tok-type">AtomicUsize</span>::<span class="tok-method">new</span>(<span class="tok-number">0</span>));
+        <span class="tok-keyword">let</span> guard = <span class="tok-type">Capture</span>(releases.<span class="tok-method">clone</span>());
+        <span class="tok-keyword">let</span> (deliver, receive) = mpsc::channel::&lt;rustv_std::<span class="tok-type">JobAbort</span>&lt;<span class="tok-type">Capture</span>&gt;&gt;();
+        <span class="tok-keyword">let</span> (save, late) = mpsc::<span class="tok-method">channel</span>();
+        <span class="tok-keyword">let</span> child = rustv_std::<span class="tok-method">launch_job</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> move {
+            <span class="tok-keyword">let</span> abort = receive.<span class="tok-method">recv</span>().<span class="tok-method">unwrap</span>();
+            <span class="tok-keyword">let</span> wake = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-keyword">std</span>::future::<span class="tok-method">poll_fn</span>(|cx| <span class="tok-keyword">std</span>::task::<span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(cx.<span class="tok-method">waker</span>().<span class="tok-method">clone</span>())));
+            <span class="tok-keyword">if</span> turns % <span class="tok-number">2</span> != <span class="tok-number">0</span> { wake.<span class="tok-method">wake_by_ref</span>(); }
+            abort.<span class="tok-method">abort</span>();
+            wake.<span class="tok-method">wake_by_ref</span>();
+            save.<span class="tok-method">send</span>(wake).<span class="tok-method">unwrap</span>();
+            <span class="tok-keyword">if</span> turns % <span class="tok-number">4</span> &lt; <span class="tok-number">2</span> { <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-keyword">std</span>::future::pending::&lt;()&gt;()); }
+            guard
+        }));
+        assert!(deliver.<span class="tok-method">send</span>(child.<span class="tok-method">abort_handle</span>()).<span class="tok-method">is_ok</span>());
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(issue) = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(child) <span class="tok-keyword">else</span> { panic!(<span class="tok-string">&quot;cancelled result escaped&quot;</span>); };
+        assert!(issue.<span class="tok-method">is_cancelled</span>());
+        assert_eq!(releases.<span class="tok-method">load</span>(<span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>), <span class="tok-number">1</span>);
+        late.<span class="tok-method">try_recv</span>().<span class="tok-method">expect</span>(<span class="tok-string">&quot;missing poll&quot;</span>).<span class="tok-method">wake</span>();
+        assert_eq!(<span class="tok-type">Arc</span>::<span class="tok-method">strong_count</span>(&amp;releases), <span class="tok-number">1</span>);
+    }
+
+    <span class="tok-comment">// Pin a worker result to a paused clock. Even a foreign wake must</span>
+    <span class="tok-comment">// return to the test owner, and a cancelled delay must leave no trace.</span>
+    <span class="tok-keyword">fn</span> <span class="tok-method">verify_virtual</span>(<span class="tok-type">int</span> turns) {
+        <span class="tok-keyword">use</span> rustv_std::{budget, launch_job, test_clock, worker};
+        <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{process::<span class="tok-type">ExitCode</span>, thread, time::<span class="tok-type">Duration</span>};
+        <span class="tok-keyword">let</span> owner = thread::<span class="tok-method">current</span>().<span class="tok-method">id</span>();
+        <span class="tok-keyword">let</span> status = test_clock::<span class="tok-method">run</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> move {
+            assert_eq!(budget::<span class="tok-method">workers</span>(), <span class="tok-number">1</span>);
+            <span class="tok-keyword">let</span> start = budget::<span class="tok-method">now</span>();
+            <span class="tok-keyword">let</span> duration = <span class="tok-type">Duration</span>::<span class="tok-method">from_millis</span>(turns + <span class="tok-number">1</span>);
+            <span class="tok-keyword">let</span> pending = <span class="tok-method">schedule</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> move {
+                <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(rustv_std::<span class="tok-method">rv_sleep</span>(<span class="tok-number">1000</span>));
+                panic!(<span class="tok-string">&quot;cancelled timer ran&quot;</span>);
+            }));
+            <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(rustv_std::<span class="tok-method">rv_sleep</span>(<span class="tok-number">0</span>));
+            <span class="tok-keyword">let</span> child = <span class="tok-method">launch_job</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> move {
+                <span class="tok-keyword">let</span> id = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(|| thread::<span class="tok-method">current</span>().<span class="tok-method">id</span>()));
+                assert_ne!(id, owner);
+                assert_eq!(thread::<span class="tok-method">current</span>().<span class="tok-method">id</span>(), owner);
+                assert_eq!(budget::<span class="tok-method">now</span>(), start);
+                pending.<span class="tok-method">abort</span>();
+                <span class="tok-keyword">let</span> cancelled = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(pending).<span class="tok-method">unwrap_err</span>();
+                assert!(cancelled.<span class="tok-method">is_cancelled</span>());
+                <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(budget::<span class="tok-method">sleep_until</span>(start + duration));
+                thread::<span class="tok-method">current</span>().<span class="tok-method">id</span>()
+            }));
+            <span class="tok-keyword">let</span> observed = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(child).<span class="tok-method">unwrap</span>();
+            assert_eq!(observed, owner);
+            assert_eq!(budget::<span class="tok-method">now</span>().<span class="tok-method">duration_since</span>(start), duration);
+            <span class="tok-type">ExitCode</span>::<span class="tok-type">SUCCESS</span>
+        }));
+        assert_eq!(status, <span class="tok-type">ExitCode</span>::<span class="tok-type">SUCCESS</span>);
+        assert!(test_clock::<span class="tok-method">checkpoint</span>(|_,_,_,_| unreachable!()).<span class="tok-method">unwrap</span>().<span class="tok-method">is_none</span>());
+    }
+
+    <span class="tok-comment">// Exercise the selected scheduler through the same public entry the</span>
+    <span class="tok-comment">// compiler imports. A parent must join nested children before returning.</span>
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_parallel_turns</span>(<span class="tok-type">int</span> turns) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">std</span>::thread::<span class="tok-keyword">spawn</span>(move || {
+            <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{process::<span class="tok-type">ExitCode</span>, sync::{<span class="tok-type">Arc</span>, atomic::{<span class="tok-type">AtomicU64</span>, <span class="tok-type">Ordering</span>}}, task::<span class="tok-type">Poll</span>};
+            <span class="tok-keyword">let</span> completed = <span class="tok-type">Arc</span>::<span class="tok-method">new</span>(<span class="tok-type">AtomicU64</span>::<span class="tok-method">new</span>(<span class="tok-number">0</span>));
+            <span class="tok-keyword">let</span> count = completed.<span class="tok-method">clone</span>();
+            <span class="tok-method">verify_virtual</span>(turns);
+            <span class="tok-keyword">let</span> status = rustv_std::prelude::parallel::<span class="tok-method">run_app</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> move {
+                #[<span class="tok-method">cfg</span>(feature = <span class="tok-string">&quot;shared-runtime&quot;</span>)]
+                <span class="tok-keyword">if</span> tokio::runtime::<span class="tok-type">Handle</span>::<span class="tok-method">try_current</span>().<span class="tok-method">is_ok</span>() { <span class="tok-keyword">return</span> <span class="tok-type">ExitCode</span>::<span class="tok-type">FAILURE</span>; }
+                <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">check_abort</span>(turns));
+                <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">check_running_abort</span>(turns));
+                <span class="tok-keyword">let</span> child = <span class="tok-method">schedule</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> move {
+                    #[<span class="tok-method">cfg</span>(feature = <span class="tok-string">&quot;shared-runtime&quot;</span>)]
+                    assert!(tokio::runtime::<span class="tok-type">Handle</span>::<span class="tok-method">try_current</span>().<span class="tok-method">is_err</span>());
+                    <span class="tok-keyword">let</span> inner = <span class="tok-method">schedule</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> move {
+                        <span class="tok-keyword">let</span> parent = <span class="tok-keyword">std</span>::thread::<span class="tok-method">current</span>().<span class="tok-method">id</span>();
+                        <span class="tok-keyword">let</span> offload = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(rustv_std::<span class="tok-method">worker</span>(move || {
+                            #[<span class="tok-method">cfg</span>(feature = <span class="tok-string">&quot;shared-runtime&quot;</span>)]
+                            assert!(tokio::runtime::<span class="tok-type">Handle</span>::<span class="tok-method">try_current</span>().<span class="tok-method">is_err</span>());
+                            <span class="tok-keyword">std</span>::thread::<span class="tok-method">current</span>().<span class="tok-method">id</span>() != parent
+                        }));
+                        assert!(offload);
+                        <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(rustv_std::<span class="tok-method">rv_sleep</span>(<span class="tok-number">1</span>));
+                        <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-keyword">std</span>::future::<span class="tok-method">poll_fn</span>(|cx| {
+                            <span class="tok-keyword">let</span> value = count.<span class="tok-method">fetch_add</span>(<span class="tok-number">1</span>, <span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>);
+                            <span class="tok-keyword">if</span> value == turns { <span class="tok-keyword">return</span> <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(()); }
+                            cx.<span class="tok-method">waker</span>().<span class="tok-method">wake_by_ref</span>();
+                            cx.<span class="tok-method">waker</span>().<span class="tok-method">clone</span>().<span class="tok-method">wake</span>();
+                            <span class="tok-type">Poll</span>::<span class="tok-type">Pending</span>
+                        }));
+                    }));
+                    <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(rustv_std::<span class="tok-method">rv_sleep</span>(<span class="tok-number">0</span>));
+                    <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(rustv_std::<span class="tok-method">join_tasks</span>(vec![inner]));
+                }));
+                <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(rustv_std::<span class="tok-method">join_tasks</span>(vec![child]));
+                <span class="tok-type">ExitCode</span>::<span class="tok-type">SUCCESS</span>
+            }));
+            <span class="tok-keyword">if</span> status != <span class="tok-type">ExitCode</span>::<span class="tok-type">SUCCESS</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;parallel application entered a host&quot;</span>.<span class="tok-method">into</span>()); }
+            <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(completed.<span class="tok-method">load</span>(<span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>))
+        }).<span class="tok-method">join</span>().<span class="tok-method">map_err</span>(|_| <span class="tok-type">String</span>::<span class="tok-method">from</span>(<span class="tok-string">&quot;parallel driver panicked&quot;</span>))?
+    }
+
+    <span class="tok-comment">// Drive a real standalone program on a fresh thread. Its timer and</span>
+    <span class="tok-comment">// worker both have to succeed without an enclosing runtime.</span>
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_serial_turns</span>(<span class="tok-type">int</span> turns) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">std</span>::thread::<span class="tok-keyword">spawn</span>(move || {
+            <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{
+                process::<span class="tok-type">ExitCode</span>, sync::{<span class="tok-type">Arc</span>, atomic::{<span class="tok-type">AtomicU64</span>, <span class="tok-type">Ordering</span>}},
+                task::<span class="tok-type">Poll</span>, thread,
+            };
+            <span class="tok-keyword">let</span> completed = <span class="tok-type">Arc</span>::<span class="tok-method">new</span>(<span class="tok-type">AtomicU64</span>::<span class="tok-method">new</span>(<span class="tok-number">0</span>));
+            <span class="tok-keyword">let</span> count = completed.<span class="tok-method">clone</span>();
+            <span class="tok-keyword">let</span> status = rustv_std::prelude::serial::<span class="tok-method">run_app</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> move {
+                #[<span class="tok-method">cfg</span>(feature = <span class="tok-string">&quot;shared-runtime&quot;</span>)]
+                <span class="tok-keyword">if</span> tokio::runtime::<span class="tok-type">Handle</span>::<span class="tok-method">try_current</span>().<span class="tok-method">is_ok</span>() { <span class="tok-keyword">return</span> <span class="tok-type">ExitCode</span>::<span class="tok-type">FAILURE</span>; }
+                <span class="tok-keyword">let</span> worker = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(rustv_std::<span class="tok-method">worker</span>(|| thread::<span class="tok-method">current</span>().<span class="tok-method">id</span>()));
+                <span class="tok-keyword">if</span> worker != thread::<span class="tok-method">current</span>().<span class="tok-method">id</span>() { <span class="tok-keyword">return</span> <span class="tok-type">ExitCode</span>::<span class="tok-type">FAILURE</span>; }
+                <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(rustv_std::<span class="tok-method">rv_sleep</span>(<span class="tok-number">0</span>));
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sender = <span class="tok-type">None</span>;
+                <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-keyword">std</span>::future::<span class="tok-method">poll_fn</span>(|cx| {
+                    <span class="tok-keyword">let</span> index = count.<span class="tok-method">fetch_add</span>(<span class="tok-number">1</span>, <span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>);
+                    <span class="tok-keyword">if</span> index == turns { <span class="tok-keyword">return</span> <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(()); }
+                    <span class="tok-keyword">if</span> index == <span class="tok-number">0</span> {
+                        <span class="tok-keyword">let</span> wake = cx.<span class="tok-method">waker</span>().<span class="tok-method">clone</span>();
+                        sender = <span class="tok-type">Some</span>(thread::<span class="tok-keyword">spawn</span>(move || wake.<span class="tok-method">wake</span>()));
+                    } <span class="tok-keyword">else</span> {
+                        cx.<span class="tok-method">waker</span>().<span class="tok-method">wake_by_ref</span>();
+                        cx.<span class="tok-method">waker</span>().<span class="tok-method">wake_by_ref</span>();
+                    }
+                    <span class="tok-type">Poll</span>::<span class="tok-type">Pending</span>
+                }));
+                <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(job) = sender { job.<span class="tok-method">join</span>().<span class="tok-method">unwrap</span>(); }
+                <span class="tok-type">ExitCode</span>::<span class="tok-type">SUCCESS</span>
+            }));
+            <span class="tok-keyword">if</span> status != <span class="tok-type">ExitCode</span>::<span class="tok-type">SUCCESS</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;serial execution left the caller&quot;</span>.<span class="tok-method">into</span>()); }
+            <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(completed.<span class="tok-method">load</span>(<span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>))
+        }).<span class="tok-method">join</span>().<span class="tok-method">map_err</span>(|_| <span class="tok-type">String</span>::<span class="tok-method">from</span>(<span class="tok-string">&quot;serial driver panicked&quot;</span>))?
+    }
+}
+
+include!(<span class="tok-string">&quot;contract.rs&quot;</span>);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-keyword">std</span>::process::<span class="tok-type">ExitCode</span> {
+    #[<span class="tok-method">cfg</span>(feature = <span class="tok-string">&quot;shared-runtime&quot;</span>)]
+    <span class="tok-keyword">let</span> outcome = tokio::runtime::<span class="tok-type">Builder</span>::<span class="tok-method">new_current_thread</span>().<span class="tok-method">build</span>().<span class="tok-method">unwrap</span>()
+        .<span class="tok-method">block_on</span>(<span class="tok-method">rv_test_serial_driver</span>());
+    #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(feature = <span class="tok-string">&quot;shared-runtime&quot;</span>))]
+    <span class="tok-keyword">let</span> outcome = rustv_std::<span class="tok-method">block_on_native</span>(<span class="tok-method">rv_test_serial_driver</span>());
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(issue) = outcome {
+        eprintln!(<span class="tok-string">&quot;{issue}&quot;</span>);
+        eprintln!(<span class="tok-string">&quot;FAILED  test_serial_driver&quot;</span>);
+        <span class="tok-keyword">return</span> <span class="tok-keyword">std</span>::process::<span class="tok-type">ExitCode</span>::<span class="tok-type">FAILURE</span>;
+    }
+    eprintln!(<span class="tok-string">&quot;ok  test_serial_driver&quot;</span>);
+    <span class="tok-keyword">std</span>::process::<span class="tok-type">ExitCode</span>::<span class="tok-type">SUCCESS</span>
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

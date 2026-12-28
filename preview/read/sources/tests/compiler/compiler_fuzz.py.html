@@ -22,6 +22,7 @@
 <main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#read-the-evidence">← Run contract tests</a></div><h1 class="read-file">tests/compiler/compiler_fuzz.py</h1><pre><code tabindex="0"># SPDX-License-Identifier: GPL-3.0-only
 &quot;&quot;&quot;Replayable frontend differential tests on small generated RustV programs.&quot;&quot;&quot;
 import argparse
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -401,6 +402,242 @@ def pattern_partition(rng, family):
                                        &quot;err(false)&quot;, &quot;err(true)&quot;],
     }[family]
     return rows, rng.choice(rows)
+
+
+def generate_callbacks(seed):
+    &quot;&quot;&quot;Compare one valid capture or call with a neighboring invalid form.&quot;&quot;&quot;
+    # Keep identifiers, literals and Unicode column offsets stable across
+    # the pair. All diagnostics describe the program before host lowering.
+    pair = seed // 2
+    rng = random.Random(pair)
+    family = pair % 16
+    state = rng.choice([&quot;cursor&quot;, &quot;prior_&quot;, &quot;total&quot;, &quot;slot&quot;]) + str(rng.randrange(100))
+    cb = rng.choice([&quot;read_&quot;, &quot;next_&quot;, &quot;step_&quot;]) + str(rng.randrange(100))
+    number = str(rng.getrandbits(64))
+    op = rng.choice([&quot;^&quot;, &quot;&amp;&quot;, &quot;|&quot;])
+    lead = (f&quot;// callback seed {seed}\nuse std task;\n&quot;
+            &quot;fn observe(fn(int) -&gt; int f) -&gt; int { f(5) }\n&quot;
+            &quot;fn change(mut fn(int) -&gt; int f) -&gt; int { f(2) }\n&quot;)
+    mark = rng.choice([&#x27;let mark = &quot;雪&quot;; &#x27;, &#x27;let mark = &quot;🪴&quot;;\n    &#x27;, &#x27;let mark = &quot;π 🌱&quot;; &#x27;])
+
+    def case(signature, good, bad, message, code=None):
+        # The marker encloses the offending token, even if that token is
+        # the delimiter where the compiler can first check the captures.
+        source = good if seed % 2 == 0 else bad
+        head = lead + f&quot;fn sample{signature} {{ &quot; + mark
+        return marked_case(head, source, message if seed % 2 else &quot;&quot;, code=code)
+
+    scalar = f&quot;(mut int {state}) -&gt; int&quot;
+    reader = f&quot;(fn(int) -&gt; int {cb}) -&gt; int&quot;
+    writer = f&quot;(mut fn(int) -&gt; int {cb}) -&gt; int&quot;
+    immutable = f&quot;cannot modify immutable binding {state}&quot;
+    borrowed = f&quot;stored function cannot capture borrowed callback {cb}&quot;
+    readonly = f&quot;cannot use mutable callback {cb} inside a read-only callback&quot;
+    if family == 0:
+        return case(reader, f&quot;observe(|x| {cb}(x {op} {number}))&quot;,
+                    f&quot;let saved = |x| {{ {cb}(x {op} {number}) @}}@; saved(5)&quot;, borrowed)
+    if family == 1:
+        return case(reader, f&quot;let value = {cb}({number}); let saved = || value; saved()&quot;,
+                    f&quot;let saved = || {cb}({number}@)@; saved()&quot;, borrowed)
+    if family == 2:
+        return case(reader, f&quot;observe({cb}) {op} {number}&quot;,
+                    f&quot;let saved: fn(int) -&gt; int = @{cb}@; saved({number})&quot;,
+                    f&quot;call {cb} or pass it to a callback parameter&quot;)
+    if family == 3:
+        return case(writer, f&quot;change({cb}) {op} {number}&quot;, f&quot;observe(@{cb}@) {op} {number}&quot;,
+                    f&quot;mutable callback {cb} requires a mut fn parameter&quot;)
+    if family == 4:
+        return case(writer, f&quot;change(|x| {cb}(x {op} {number}))&quot;,
+                    f&quot;observe(|x| @{cb}@(x {op} {number}))&quot;, readonly)
+    if family == 5:
+        return case(writer, f&quot;change(|x| change(|y| {cb}(x {op} y)))&quot;,
+                    f&quot;observe(|x| change(|y| @{cb}@(x {op} y)))&quot;, readonly)
+    if family == 6:
+        return case(scalar, f&quot;change(|x| {{ {state} {op}= x; {state} }})&quot;,
+                    f&quot;observe(|x| {{ @{state}@ {op}= x; {state} }})&quot;, immutable)
+    if family == 7:
+        return case(scalar, f&quot;let saved = || {state}; {state} {op}= {number}; saved()&quot;,
+                    f&quot;let saved = || {{ @{state}@ {op}= {number}; {state} }}; saved()&quot;, immutable)
+    if family == 8:
+        init = f&quot;let mut {state} = [{number}]; &quot;
+        return case(&quot;() -&gt; int&quot;, init + f&quot;change(|x| {{ push({state}, x); x }})&quot;,
+                    init + f&quot;observe(|x| {{ push(@{state}@, x); x }})&quot;, immutable)
+    if family == 9:
+        return case(f&quot;(mut int {state}) -&gt; result&lt;list&lt;int&gt;&gt;&quot;,
+                    f&quot;task.map_limit([{number}], 2, |x| {state} {op} x)&quot;,
+                    f&quot;task.map_limit([{number}], 2, |x| {{ @{state}@ {op}= x; {state} }})&quot;, immutable)
+    if family == 10:
+        return case(f&quot;(fn(int) -&gt; int {cb}) -&gt; result&lt;list&lt;int&gt;&gt;&quot;,
+                    f&quot;let v = {cb}({number}); task.map_limit([v], 2, |x| x {op} v)&quot;,
+                    f&quot;task.map_limit([{number}], 2, |x| {{ {cb}(x) @}}@)&quot;, borrowed)
+    if family == 11:
+        item = rng.choice([&quot;T&quot;, &quot;list&lt;T&gt;&quot;, &quot;option&lt;T&gt;&quot;, &quot;result&lt;T,text&gt;&quot;, &quot;array&lt;T,3&gt;&quot;, &quot;(bool,T)&quot;])
+        decl = f&quot;({item} {state}) -&gt; fn() -&gt; {item} {{ &quot; + mark
+        if seed % 2:
+            return marked_case(lead + &quot;fn sample&lt;T&gt;&quot; + decl, f&quot;|| @{state}@&quot;,
+                               &quot;declare `T: send` in the type parameters&quot;, code=&quot;E0277&quot;)
+        return marked_case(lead + &quot;fn sample&lt;T: send&gt;&quot; + decl, f&quot;|| {state}&quot;)
+    if family == 12:
+        return case(scalar, f&quot;observe(|x| x {op} {state})&quot;, f&quot;observe(|x,y@|@ x {op} y {op} {state})&quot;,
+                    &quot;inline callback must take 1 argument, got 2&quot;)
+    if family == 13:
+        return case(scalar, f&quot;change(|x| x {op} {state})&quot;, f&quot;change(@||@ {state})&quot;,
+                    &quot;inline callback must take 1 argument, got 0&quot;)
+    if family == 14:
+        return case(scalar, f&quot;observe(|x| x {op} {state})&quot;, f&quot;observe(|x| @x@ == {state})&quot;,
+                    &quot;expected `int`, found `bool`&quot;, &quot;E0308&quot;)
+    # Include calls on either side of the eight-field tuple boundary.
+    arity = (pair // 16) % 10
+    given = arity - 1 if arity and rng.getrandbits(1) else arity + 1
+    names = [f&quot;x{i}&quot; for i in range(arity)]
+    types = &quot;,&quot;.join([&quot;int&quot;] * arity)
+    body = f&quot; {op} &quot;.join([state, *names])
+    keep = f&quot;let saved: fn({types}) -&gt; int = |{&#x27;,&#x27;.join(names)}| {body}; &quot;
+    unit = &quot;argument&quot; if arity == 1 else &quot;arguments&quot;
+    return case(scalar, keep + &quot;saved(&quot; + &quot;,&quot;.join([number] * arity) + &quot;)&quot;,
+                keep + &quot;@saved@(&quot; + &quot;,&quot;.join([number] * given) + &quot;)&quot;,
+                f&quot;function value expects {arity} {unit}, got {given}&quot;, &quot;E0057&quot;)
+
+
+def generate_projections(seed):
+    &quot;&quot;&quot;Pair a valid projection with an edit on the same nested tuple.&quot;&quot;&quot;
+    rng = random.Random(seed // 2)
+    width = 2 + seed // 32 % 11
+    index = rng.choice([0, width - 1, rng.randrange(width)])
+    values = &quot;, &quot;.join(str(rng.getrandbits(64)) for _ in range(width))
+    shape = &quot;(&quot; + &quot;, &quot;.join([&quot;int&quot;] * width) + &quot;)&quot;
+    head = (f&quot;// projection seed {seed}\nuse std seq;\n&quot;
+            &quot;struct Packet&lt;T&gt;(T fields);\nfn keep&lt;T&gt;(T value) -&gt; T { value }\n&quot;
+            f&#x27;fn sample() {{ let marker = &quot;雪 🍵&quot;; let data = ({values}); &#x27;
+            &quot;let mut packet = Packet(data); let pair = (false, packet); &quot;)
+    # Consecutive numeric projections must remain distinct from floats.
+    base = rng.choice([&quot;data&quot;, &quot;packet.fields&quot;, &quot;pair.1.fields&quot;])
+    read = f&quot;{base}.{index}&quot;
+    mode = seed // 2 % 16
+    if mode &gt;= 12:
+        # The type arguments must bind to pick, even after another dot.
+        head = (f&quot;// receiver seed {seed}\n&quot;
+                &quot;trait Choose { fn pick&lt;T&gt;(self, T a, T b) -&gt; T; }\n&quot;
+                &quot;struct Switch(bool last);\nstruct Packet&lt;T&gt;(T fields);\n&quot;
+                &quot;impl Choose for Switch { fn pick&lt;U&gt;(self, U a, U b) -&gt; U { &quot;
+                &quot;if self.last { b } else { a } } }\n&quot;
+                f&#x27;fn sample() {{ let marker = &quot;雪 🍵&quot;; let data = ({values}); &#x27;
+                &quot;let item = Packet(Switch(false)); let pair = (false, item); &quot;)
+        receiver = rng.choice([&quot;item&quot;, &quot;pair.1&quot;, &quot;[pair][0].1&quot;]) + &quot;.fields&quot;
+        a, b = f&quot;data.{index}&quot;, f&quot;data.{width - 1}&quot;
+        if seed % 2 == 0:
+            call = f&quot;{receiver}.pick::&lt;(int,int)&gt;(({a},{b}),({b},{a}))&quot;
+            return marked_case(head, f&quot;let value: int = {call}.{mode % 2};&quot;)
+        if mode == 12:
+            return marked_case(head, f&quot;let value = {receiver}.@pick@::&lt;int,int&gt;({a},{b});&quot;,
+                               &quot;method pick expects 1 type argument, got 2&quot;, code=&quot;E0107&quot;)
+        args = {13: [], 14: [a], 15: [a, b, a]}[mode]
+        return marked_case(head, f&quot;let value = {receiver}.@pick@::&lt;int&gt;({&#x27;, &#x27;.join(args)});&quot;,
+                           f&quot;method pick expects 2 arguments, got {len(args)}&quot;, code=&quot;E0061&quot;)
+    if seed % 2 == 0:
+        controls = [
+            f&quot;let value: int = {base}.0;&quot;,
+            f&quot;let value: int = {base}.{width-1};&quot;,
+            f&quot;let value: int = keep::&lt;int&gt;({read});&quot;,
+            f&quot;let value: int = (data, false).0.{index};&quot;,
+            f&quot;let value: int = keep::&lt;{shape}&gt;(data).{index};&quot;,
+            f&quot;let value = f\&quot;雪 {{{read}}}\&quot;;&quot;,
+            f&quot;packet.fields.{index} ^= {read};&quot;,
+            f&quot;let value = seq.map::&lt;int,int&gt;([{read}],|x| x);&quot;,
+            f&quot;let value = ({read}, {read}).1;&quot;,
+            f&quot;let value = f\&quot;{{pair.1.fields.{index}}}\&quot;;&quot;,
+            f&quot;let value: int = {base} . {index};&quot;,
+            f&quot;let value = [data][0].{index};&quot;,
+        ]
+        return marked_case(head, controls[mode])
+    if mode in (0, 1):
+        bad = width if mode == 0 else 2**32 - 1
+        return marked_case(head, f&quot;let value = data.@{bad}@;&quot;,
+                           f&quot;no field `.{bad}` on `{shape}`&quot;, code=&quot;E0609&quot;)
+    if mode &lt; 7:
+        bad = [str(2**32), str(2**64 + rng.randrange(256)), &quot;0&quot; + str(index),
+               &quot;1_&quot; + str(index), &quot;0&quot; * rng.randint(2, 64)][mode - 2]
+        field = f&quot;{base}.@{bad}@&quot;
+        expr = f&#x27;f&quot;雪 {{{field}}}&quot;&#x27; if mode == 5 else field
+        return marked_case(head, f&quot;let value = {expr};&quot;,
+                           f&quot;invalid tuple index {bad}. Use decimal digits without leading zeros&quot;)
+    if mode == 7:
+        return marked_case(head, f&quot;let value = {base}.@-@1;&quot;, &quot;expected identifier, got -&quot;)
+    if mode == 8:
+        return marked_case(head, f&quot;let value = {base}.@[@{index}];&quot;, &quot;expected identifier, got [&quot;)
+    if mode == 9:
+        return marked_case(head, &#x27;let value = f&quot;雪 {&#x27; + base + &#x27;.@}@&quot;;&#x27;,
+                           &quot;expected an identifier before the end of the interpolation field&quot;)
+    if mode == 10:
+        return marked_case(head, f&quot;let value = @keep@::&lt;int, int&gt;({read});&quot;,
+                           &quot;keep expects 1 type argument, got 2&quot;)
+    return marked_case(head, f&quot;let value = {read}.@0@;&quot;, &quot;no field `.0` on `int`&quot;, code=&quot;E0609&quot;)
+
+
+def generate_pattern_bounds(seed):
+    &quot;&quot;&quot;Exercise the same partition with literals, constants and one bad endpoint.&quot;&quot;&quot;
+    group, mode = divmod(seed, 12)
+    kind = (&quot;i8&quot;, &quot;u8&quot;, &quot;i16&quot;, &quot;u16&quot;, &quot;i32&quot;, &quot;u32&quot;, &quot;i64&quot;, &quot;int&quot;)[group % 8]
+    signed = kind.startswith(&quot;i&quot;) and kind != &quot;int&quot;
+    width = 64 if kind == &quot;int&quot; else int(kind[1:])
+    low = -(1 &lt;&lt; (width - 1)) if signed else 0
+    high = (1 &lt;&lt; width) - 1 + low
+    suffix = &quot;&quot; if kind == &quot;int&quot; else kind
+    rng = random.Random(group)
+    point = rng.choice([low, low + 1, 0, high - 1, high, rng.randint(low, high)])
+
+    def literal(value, mark=False):
+        digits = rng.choice([str(abs(value)), hex(abs(value)), f&quot;{abs(value):_}&quot;])
+        word = digits + suffix
+        if mark:
+            word = f&quot;@{word}@&quot;
+        return (&quot;-&quot; if value &lt; 0 else &quot;&quot;) + word
+
+    # Compare alternative spellings of the same complete interval.
+    # Keep the minimum separate so negating HIGH is always representable.
+    declarations = f&quot;const LOW = {low}{suffix}; const HIGH = {high}{suffix};\n&quot;
+    head = (f&quot;// pattern bounds seed {seed}\n{declarations}&quot;
+            f&#x27;fn sample({kind} value) -&gt; int {{ let marker = &quot;雪 β&quot;; &#x27;)
+    rest = []
+    if point &gt; low:
+        rest.append(&quot;LOW..&quot; + literal(point))
+    if point &lt; high:
+        rest.append(literal(point + 1) + &quot;..=HIGH&quot;)
+    middle = literal(point)
+    rows = rest + [middle]
+    rng.shuffle(rows)
+    arms = &quot; &quot;.join(f&quot;{row} {{ {i} }}&quot; for i, row in enumerate(rows))
+    alternatives = &quot; | &quot;.join(rows)
+    if mode == 0:
+        return marked_case(head, &quot;match value { &quot; + arms + &quot; }&quot;)
+    if mode == 1:
+        return marked_case(head, &quot;match value { &quot; + alternatives + &quot; { 1 } }&quot;)
+    if mode == 2:
+        start = &quot;-HIGH&quot; if signed else literal(1)
+        return marked_case(head, f&quot;match value {{ LOW | {start}..=HIGH {{ 2 }} }}&quot;)
+    if mode == 3:
+        return marked_case(head, f&quot;if let {alternatives} = value {{ 3 }} else {{ 4 }}&quot;)
+    if mode == 4:
+        return marked_case(head, f&quot;match value {{ {middle} if false {{ 5 }} &quot; + arms + &quot; }&quot;)
+    if mode == 5:
+        return marked_case(head, f&quot;match value {{ {literal(low)}..={literal(high)} {{ 6 }} }}&quot;)
+    if mode == 6:
+        pattern, reason = middle + &quot;..&quot; + literal(point, True), &quot;empty integer range pattern&quot;
+    elif mode == 7:
+        pattern, reason = &quot;HIGH..=@LOW@&quot;, &quot;empty integer range pattern&quot;
+    elif mode == 8:
+        other = &quot;0u16&quot; if kind == &quot;u8&quot; else &quot;0u8&quot;
+        pattern, reason = f&quot;LOW..=@{other}@&quot;, &quot;range bounds must have the same integer type&quot;
+    elif mode == 9:
+        pattern, reason = &quot;LOW..=&quot; + literal(high + 1, True), f&quot;{kind} exceeds native range&quot;
+    elif mode == 10:
+        pattern, reason = &quot;-@LOW@&quot;, &quot;expected an integer bound, got LOW&quot;
+    else:
+        # A guarded singleton cannot close the one remaining gap.
+        arms = &quot; &quot;.join(f&quot;{row} {{ 7 }}&quot; for row in rest)
+        return marked_case(head, &quot;match value { &quot; + arms + f&quot; {middle} if true {{ 8 }} @}}@&quot;,
+                           &quot;integer match has a gap. Add a final _ arm or cover every value&quot;)
+    return marked_case(head, f&quot;match value {{ {pattern} {{ 9 }} _ {{ 0 }} }}&quot;, reason)
 
 
 def generate_patterns(seed):
@@ -890,14 +1127,10 @@ def generate_shapes(seed):
 
 
 def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
-             shapes=False, constructors=False, calls=False, imports=False, inference=False, collections=False,
-             patterns=False):
+             shapes=False, constructors=False, calls=False, imports=False, generator=None, timeout=10):
     expected = None
-    if patterns:
-        text, expected = generate_patterns(seed)
-        edits = expected is not None
-    elif collections or inference:
-        text, expected = generate_collections(seed) if collections else generate_inference(seed)
+    if generator:
+        text, expected = generator(seed)
         edits = expected is not None
     elif imports:
         text, expected = generate_imports(seed)
@@ -927,13 +1160,13 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
     try:
         for driver in drivers:
             proc = subprocess.run([driver, &quot;check&quot;, &quot;--fast&quot;, &quot;--lib&quot;, &quot;--json&quot;, path, *modules],
-                                  capture_output=True, timeout=10, env=dict(os.environ, PATH=&quot;&quot;))
+                                  capture_output=True, timeout=timeout, env=dict(os.environ, PATH=&quot;&quot;))
             assert proc.returncode in (0, 1) and not proc.stderr, (driver, proc)
             response = json.loads(proc.stdout)
             rows = response[&quot;diagnostics&quot;]
             assert response[&quot;ok&quot;] == (not rows) == (proc.returncode == 0), response
             assert len(rows) &lt;= 64 and (edits or not rows), rows
-            if (constructors or calls or imports or inference or collections or patterns) and expected:
+            if (constructors or calls or imports or generator) and expected:
                 wanted = expected if isinstance(expected, list) else [expected]
                 assert len(rows) == len(wanted), (driver, wanted, response)
                 for issue, target in zip(rows, wanted):
@@ -970,11 +1203,11 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
             assert baseline is None or baseline == response, (driver, baseline, response)
             baseline = response
             if response[&quot;ok&quot;] and (floats or records or arguments or modules or shapes or constructors or calls
-                                   or inference or collections or patterns):
+                                   or generator):
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = [&quot;emit-sync&quot;, &quot;--inline&quot;] if floats else [&quot;emit-module&quot;]
                 subprocess.run([driver, *emit, path, *modules, &quot;-o&quot;, output],
-                               check=True, capture_output=True, timeout=10)
+                               check=True, capture_output=True, timeout=timeout)
                 code = output.read_bytes()
                 output.unlink()
                 assert emitted is None or emitted == code, (driver, emitted[-160:], code[-160:])
@@ -987,35 +1220,57 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
     return text if response[&quot;ok&quot;] else None
 
 
-def check_native(root, driver, seed, text, modules=()):
+def check_native(root, driver, seed, text, modules=(), timeout=60):
     # Never execute a generated program. The native type checker is an
     # independent check on programs accepted by every frontend stage.
     path = root / f&quot;accepted-{seed}.rv&quot;
     path.write_bytes(text.encode())
     try:
         result = subprocess.run([driver, &quot;check&quot;, &quot;--lib&quot;, path, *modules],
-                                encoding=&quot;utf-8&quot;, errors=&quot;replace&quot;, capture_output=True, timeout=60)
+                                encoding=&quot;utf-8&quot;, errors=&quot;replace&quot;, capture_output=True, timeout=timeout)
         if result.returncode:
             raise AssertionError(f&quot;{text}{driver} rejected an accepted case\n{result.stderr}&quot;)
     finally:
         path.unlink()
 
 
-def check_sample_groups(root, driver, programs, modules=()):
+def check_sample_groups(root, driver, programs, modules=(), timeout=60):
     # Only identical imports can be shared. In particular, &quot;api&quot; can
     # stand for different libraries in different generated programs.
     groups = {}
     for seed, source in programs:
         comment, _, rest = source.partition(&quot;\n&quot;)
-        imports, marker, sample = rest.partition(&quot;fn sample(&quot;)
-        assert marker, source
+        imports, marker, sample = rest.partition(&quot;fn sample&quot;)
+        assert marker and sample.startswith((&quot;(&quot;, &quot;&lt;&quot;)), source
         groups.setdefault(imports, []).append((seed, comment, sample))
     for imports, group in groups.items():
         for index in range(0, len(group), 16):
             batch = group[index:index + 16]
-            body = imports + &quot;&quot;.join(f&quot;{comment}\nfn sample_{i}({sample}&quot;
+            body = imports + &quot;&quot;.join(f&quot;{comment}\nfn sample_{i}{sample}&quot;
                                      for i, (_, comment, sample) in enumerate(batch))
-            check_native(root, driver, batch[0][0], body, modules)
+            check_native(root, driver, batch[0][0], body, modules, timeout)
+
+
+def case_results(pool, seeds, run, jobs):
+    &quot;&quot;&quot;Return results in seed order with at most two cases per worker in flight.&quot;&quot;&quot;
+    # Executor.map eagerly submits the entire range on older Python versions.
+    # Keep only one more wave ready, even when a slow first case holds up reporting.
+    pending = deque()
+    seeds = iter(seeds)
+    try:
+        while True:
+            while len(pending) &lt; 2 * jobs:
+                seed = next(seeds, None)
+                if seed is None:
+                    break
+                pending.append((seed, pool.submit(run, seed)))
+            if not pending:
+                return
+            seed, future = pending.popleft()
+            yield seed, future.result()
+    finally:
+        for _, future in pending:
+            future.cancel()
 
 
 def main():
@@ -1030,29 +1285,41 @@ def main():
     corpus.add_argument(&quot;--shapes&quot;, action=&quot;store_true&quot;, help=&quot;check nested generic declarations and bound locations&quot;)
     corpus.add_argument(&quot;--constructors&quot;, action=&quot;store_true&quot;, help=&quot;check variant payloads, field hints and matches&quot;)
     corpus.add_argument(&quot;--calls&quot;, action=&quot;store_true&quot;, help=&quot;check labels, default arguments and call diagnostics&quot;)
-    corpus.add_argument(&quot;--patterns&quot;, action=&quot;store_true&quot;, help=&quot;check product matches and exact missing cases&quot;)
-    corpus.add_argument(&quot;--collections&quot;, action=&quot;store_true&quot;, help=&quot;check collection keys, spreads and comprehensions&quot;)
-    corpus.add_argument(&quot;--inference&quot;, action=&quot;store_true&quot;, help=&quot;check inferred types, holes and diagnostic limits&quot;)
+    for flag, generate, description in [
+        (&quot;--callbacks&quot;, generate_callbacks, &quot;check closure captures, loans and call widths&quot;),
+        (&quot;--projections&quot;, generate_projections, &quot;check tuple fields, record paths and explicit type arguments&quot;),
+        (&quot;--patterns&quot;, generate_patterns, &quot;check product matches and exact missing cases&quot;),
+        (&quot;--pattern-bounds&quot;, generate_pattern_bounds, &quot;check integer endpoints and alternatives at every width&quot;),
+        (&quot;--collections&quot;, generate_collections, &quot;check collection keys, spreads and comprehensions&quot;),
+        (&quot;--inference&quot;, generate_inference, &quot;check inferred types, holes and diagnostic limits&quot;),
+    ]:
+        corpus.add_argument(flag, dest=&quot;generator&quot;, action=&quot;store_const&quot;, const=generate, help=description)
     cli.add_argument(&quot;--native&quot;, action=&quot;store_true&quot;,
                      help=&quot;also type-check each distinct accepted case with the last native driver&quot;)
     cli.add_argument(&quot;--seed&quot;, type=int, default=1000)
     cli.add_argument(&quot;--cases&quot;, type=int, default=192)
     cli.add_argument(&quot;--jobs&quot;, type=int, default=3)
+    cli.add_argument(&quot;--timeout&quot;, type=int, metavar=&quot;SECONDS&quot;,
+                     help=&quot;limit each compiler command to 1–3600 seconds (default 10, native checks 60)&quot;)
     cli.add_argument(&quot;drivers&quot;, type=Path, nargs=&quot;*&quot;, default=DEFAULT_DRIVERS)
     args = cli.parse_args()
     if min(args.cases, args.jobs) &lt; 1:
         cli.error(&quot;cases and jobs must be positive&quot;)
+    if args.timeout is not None and not 1 &lt;= args.timeout &lt;= 3600:
+        cli.error(&quot;timeout must be between 1 and 3600 seconds&quot;)
+    native_timeout = args.timeout or 60
     with TemporaryDirectory(prefix=&quot;RustV compiler cases &quot;) as tmp, ThreadPoolExecutor(args.jobs) as pool:
         seeds = range(args.seed, args.seed + args.cases)
         root = Path(tmp)
         modules = import_modules(root) if args.imports else field_modules(root) if args.fields else ()
-        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
-                                                 args.records, args.arguments, modules, args.shapes, args.constructors,
-                                                 args.calls, args.imports, args.inference, args.collections,
-                                                 args.patterns), seeds)
+        def run(seed):
+            return exercise(root, args.drivers, seed, args.declarations, args.floats, args.records,
+                            args.arguments, modules, args.shapes, args.constructors, args.calls,
+                            args.imports, args.generator, timeout=args.timeout or 10)
+
         total = 0
         distinct = {}
-        for seed, text in zip(seeds, results):
+        for seed, text in case_results(pool, seeds, run, args.jobs):
             if text is None:
                 continue
             total += 1
@@ -1060,9 +1327,8 @@ def main():
                 # The seed comment is the only difference between many
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition(&quot;\n&quot;)[2], (seed, text))
-        if (args.arguments or modules or args.shapes or args.constructors or args.calls or args.inference
-                or args.collections or args.patterns):
-            check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
+        if args.arguments or modules or args.shapes or args.constructors or args.calls or args.generator:
+            check_sample_groups(root, args.drivers[-1], distinct.values(), modules, native_timeout)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within
             # a batch and retain all seed comments for replay.
@@ -1077,10 +1343,10 @@ def main():
                 else:
                     body = &quot;&quot;.join(text.replace(&quot;fn sample(&quot;, f&quot;fn sample_{j}(&quot;, 1)
                                    for j, (_, text) in enumerate(group))
-                check_native(root, args.drivers[-1], group[0][0], body)
+                check_native(root, args.drivers[-1], group[0][0], body, timeout=native_timeout)
         else:
             for seed, text in distinct.values():
-                check_native(root, args.drivers[-1], seed, text)
+                check_native(root, args.drivers[-1], seed, text, timeout=native_timeout)
     cases = &quot;case&quot; if args.cases == 1 else &quot;cases&quot;
     stages = &quot;stage&quot; if len(args.drivers) == 1 else &quot;stages&quot;
     print(f&quot;{args.cases} {cases} from seed {args.seed} across {len(args.drivers)} {stages}, &quot;

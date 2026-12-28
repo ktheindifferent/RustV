@@ -19,8 +19,32 @@
 <nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
 <a href="../index.html#guide/text-models" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
-<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Build text models</div><h1 id="build-text-models">Build text models</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#convert-a-file-to-token-ids" class="depth-2">Convert a file to token IDs</a><a href="#prepare-a-batch" class="depth-2">Prepare a batch</a><a href="#predict-a-class" class="depth-2">Predict a class</a><a href="#try-a-trained-model" class="depth-2">Try a trained model</a><a href="#train-and-check-flagwatch" class="depth-2">Train and check Flagwatch</a><a href="#compare-weight-formats" class="depth-2">Compare weight formats</a></nav></details>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Build text models</div><h1 id="build-text-models">Build text models</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#search-a-local-guide" class="depth-2">Search a local guide</a><a href="#convert-a-file-to-token-ids" class="depth-2">Convert a file to token IDs</a><a href="#prepare-a-batch" class="depth-2">Prepare a batch</a><a href="#predict-a-class" class="depth-2">Predict a class</a><a href="#try-a-trained-model" class="depth-2">Try a trained model</a><a href="#train-and-check-flagwatch" class="depth-2">Train and check Flagwatch</a><a href="#change-the-answer-rule" class="depth-2">Change the answer rule</a><a href="#compare-weight-formats" class="depth-2">Compare weight formats</a></nav></details>
 <p>Text prediction starts with a mapping from bytes to numbers. A <a href="module-tokenizer.html">byte pair tokenizer</a> learns common pieces from representative samples. A model uses the resulting IDs to look up rows in a trainable matrix. Keep your training vocabulary with your weights. Rebuilding the vocabulary on the text you want to predict can change what a row means.</p>
+<h2 id="search-a-local-guide">Search a local guide</h2>
+<p>The <a href="sources/examples/ai/guide_search.rv.html">guide example</a> turns a short description
+into eight word counts. These counts give each place a direction you can
+compare with a query. Start with a snapshot, then open it from a fresh process.</p>
+<pre><code tabindex="0" class="language-sh">rustv build examples/ai/guide_search.rv -o guide
+./guide export trails.safetensors
+./guide search trails.safetensors &quot;forest trail&quot;
+./guide search trails.safetensors &quot;forest trail&quot; walks
+</code></pre>
+<p>Export replaces the named output. Searching with the collection <code>walks</code>
+excludes the matching museum visit. The results are ordered by cosine.</p>
+<pre><code tabindex="0" class="language-text">walks/cedar 0.816
+walks/falls 0.408
+walks/pier 0.000
+</code></pre>
+<p>Try <code>&quot;train coast&quot;</code> in <code>visits</code>. The demo lowercases words, splits on
+whitespace and ignores unknown terms. A query with no known term has
+no direction, so the program reports the vocabulary. The file stores
+vectors and keys. The program supplies the meaning of each component.</p>
+<p>To search learned embeddings, use the same encoder, feature order and
+preprocessing for both documents and queries. Rebuild the index when
+you change the encoder. Equal widths alone cannot identify a model.
+See <a href="module-tensor.html#topic-search-local-embeddings">how to update individual rows</a>
+and <a href="module-safetensors.html#topic-save-a-vector-index">how to inspect the snapshot</a>.</p>
 <h2 id="convert-a-file-to-token-ids">Convert a file to token IDs</h2>
 <p>The <a href="sources/examples/ai/tokens.rv.html">tokens program</a> writes one unsigned little-endian 16-bit ID per token. The data file has no header. Keep the vocabulary beside it. This representation makes it easy to read a batch of IDs by index. It can be larger than the input.</p>
 <pre><code tabindex="0" class="language-sh">make compiler
@@ -77,6 +101,31 @@ build/rustv1 test examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/f
 </code></pre>
 <p>The <a href="sources/examples/ai/learn_flags.rv.html">trainer</a> starts from a fixed seed. It uses three blocks, two heads per block, a width of 16 and a feed-forward width of 32. It scores the sixth position and compares that prediction to the correct flag. It takes 300 Adam steps with 32 examples each, saves the optimizer at step 150 in memory and restores it before continuing. An optional output path writes the final model in F32. The sample applications embed the copy in <code>examples/ai</code> at build time.</p>
 <p>The included model answers 142 of 144 held-out questions correctly after reloading. Try <code>ash jade dune gold ? dune</code>. The correct answer is gold, but the model assigns over 98% to jade. Replace jade with blue and it gives blue over 97%. These are results on a fixed, tiny task. A high score can accompany a wrong answer even with a vocabulary of eleven words.</p>
+<h2 id="change-the-answer-rule">Change the answer rule</h2>
+<p><a href="sources/examples/ai/tune_flags.rv.html">Tune Flags</a> keeps the same questions but
+teaches Flagwatch to give the <strong>next</strong> color in a cycle. Red becomes
+gold, gold becomes jade, jade becomes blue and blue becomes red. For
+<code>pine red reed blue ? pine</code> the new answer is gold.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv1 build examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/tune_flags.rv -o build/tune_flags
+build/tune_flags build/next-flag.safetensors
+</code></pre>
+<p>The <a href="module-transformer.html#topic-fine-tune-a-decoder">adapter</a> changes the output
+projection using just 108 trainable values. A rank of four needs a
+16-by-4 matrix and a 4-by-11 matrix. Their scaled product adjusts the
+scores while the 6,608 original parameters stay fixed. The example uses
+48 batches of 16 training questions. At step 24 it restores both matrices,
+the optimizer moments and the step number. It also uses the step to
+reproduce the next batch.</p>
+<p>On the 144 held-out questions with the new rule, the supplied model
+answered one correctly before training and 142 after reloading the
+896-byte F32 delta. The 28,120-byte base stays separate. The example
+computes its identifier from the original file bytes, verifies the
+merged and separate scores, then writes the delta if a path was supplied.
+Keep the base file if you plan to use the delta again.</p>
+<p>To continue training, save <a href="module-transformer.html#transformer.checkpoint_adapter"><code>transformer.checkpoint_adapter</code></a> instead.
+A weights-only delta starts a fresh Adam optimizer. To deploy with
+a single model file, call <a href="module-transformer.html#transformer.merge_adapter"><code>transformer.merge_adapter</code></a> followed by
+<a href="module-transformer.html#transformer.encode"><code>transformer.encode</code></a>. You can also quantize the merged model.</p>
 <h2 id="compare-weight-formats">Compare weight formats</h2>
 <p><a href="sources/examples/ai/compact_flags.rv.html">Compact Flags</a> packs a trained model, saves it in memory, checks the reloaded weights and scores every held-out question. Run it without arguments to compare four and eight bits with 16 weights per scale.</p>
 <pre><code tabindex="0" class="language-sh">build/rustv1 run examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/compact_flags.rv

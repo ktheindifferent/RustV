@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/system_devices.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/contracts/system_devices.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-filesystem-adapters">← Run contract tests</a></div><h1 class="read-file">tests/contracts/system_devices.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Only this fixture provides the platform functions. The included files</span>
+<span class="tok-comment">// are the complete lowered adapter bodies, with their original probes.</span>
+<span class="tok-comment">// Real layouts are checked against headers and exercised by check-system.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{
+    cell::{<span class="tok-type">Cell</span>, <span class="tok-type">RefCell</span>},
+    ffi::{c_char, c_int, c_void, <span class="tok-type">CStr</span>, <span class="tok-type">CString</span>, <span class="tok-type">OsStr</span>},
+    io,
+    mem::<span class="tok-type">MaybeUninit</span>,
+    <span class="tok-type">path</span>::<span class="tok-type">Path</span>,
+};
+
+thread_local! {
+    static <span class="tok-type">ATTRIBUTE</span>: <span class="tok-type">RefCell</span>&lt;<span class="tok-type">Vec</span>&lt;u8&gt;&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">RefCell</span>::<span class="tok-method">new</span>(<span class="tok-type">Vec</span>::<span class="tok-method">new</span>()) };
+    static <span class="tok-type">WORD</span>: <span class="tok-type">Cell</span>&lt;u64&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-number">0</span>) };
+    static <span class="tok-type">ERROR</span>: <span class="tok-type">Cell</span>&lt;<span class="tok-type">bool</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-number">false</span>) };
+}
+
+<span class="tok-keyword">struct</span> <span class="tok-type">File</span>(i32);
+
+<span class="tok-keyword">impl</span> <span class="tok-type">File</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">as_raw_fd</span>(&amp;<span class="tok-keyword">self</span>) -&gt; i32 {
+        <span class="tok-keyword">self</span>.<span class="tok-number">0</span>
+    }
+
+    <span class="tok-comment">// A test descriptor is a token. It never reaches the host kernel.</span>
+    unsafe <span class="tok-keyword">fn</span> <span class="tok-method">from_raw_fd</span>(i32 value) -&gt; <span class="tok-keyword">Self</span> {
+        <span class="tok-keyword">Self</span>(value)
+    }
+}
+
+<span class="tok-comment">// Script the Unix byte interface even on a Windows build.</span>
+<span class="tok-keyword">trait</span> <span class="tok-type">NameBytes</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">as_bytes</span>(&amp;<span class="tok-keyword">self</span>) -&gt; &amp;[u8];
+}
+
+<span class="tok-keyword">impl</span> <span class="tok-type">NameBytes</span> <span class="tok-keyword">for</span> <span class="tok-type">OsStr</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">as_bytes</span>(&amp;<span class="tok-keyword">self</span>) -&gt; &amp;[u8] {
+        <span class="tok-keyword">self</span>.<span class="tok-method">as_encoded_bytes</span>()
+    }
+}
+
+include!(<span class="tok-string">&quot;rustv_sys_open.rs&quot;</span>);
+include!(<span class="tok-string">&quot;rustv_sys_attributes.rs&quot;</span>);
+include!(<span class="tok-string">&quot;rustv_sys_linux.rs&quot;</span>);
+include!(<span class="tok-string">&quot;rustv_sys_space.rs&quot;</span>);
+
+unsafe <span class="tok-keyword">fn</span> <span class="tok-method">openat</span>(c_int fd, *<span class="tok-keyword">const</span> c_char <span class="tok-type">path</span>, c_int flags, u32 mode) -&gt; c_int {
+    assert_eq!((fd,flags,mode),(<span class="tok-number">41</span>,<span class="tok-number">0x1234</span>,<span class="tok-number">0</span>));
+    <span class="tok-comment">// The adapter owns a live CString for the call.</span>
+    assert_eq!(unsafe { <span class="tok-type">CStr</span>::<span class="tok-method">from_ptr</span>(<span class="tok-type">path</span>) }.<span class="tok-method">to_bytes</span>(), <span class="tok-string">&quot;été&quot;</span>.<span class="tok-method">as_bytes</span>());
+    <span class="tok-keyword">if</span> <span class="tok-type">ERROR</span>.<span class="tok-method">get</span>() { -<span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">42</span> }
+}
+
+unsafe <span class="tok-keyword">fn</span> <span class="tok-method">fsetxattr</span>(c_int fd, *<span class="tok-keyword">const</span> c_char key, *<span class="tok-keyword">const</span> c_void data, usize size, c_int flags) -&gt; c_int {
+    assert_eq!((fd,flags),(<span class="tok-number">42</span>,<span class="tok-number">0</span>));
+    assert_eq!(unsafe { <span class="tok-type">CStr</span>::<span class="tok-method">from_ptr</span>(key) }, c<span class="tok-string">&quot;user.test&quot;</span>);
+    <span class="tok-keyword">if</span> <span class="tok-type">ERROR</span>.<span class="tok-method">get</span>() { <span class="tok-keyword">return</span> -<span class="tok-number">1</span>; }
+    <span class="tok-comment">// The input slice stays live for the entire synchronous write.</span>
+    <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = unsafe { ::<span class="tok-keyword">std</span>::slice::<span class="tok-method">from_raw_parts</span>(data.cast::&lt;u8&gt;(), size) };
+    <span class="tok-type">ATTRIBUTE</span>.<span class="tok-method">with</span>(|current| {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stored = current.<span class="tok-method">borrow_mut</span>();
+        stored.<span class="tok-method">clear</span>();
+        stored.<span class="tok-method">extend_from_slice</span>(<span class="tok-type">bytes</span>);
+    });
+    <span class="tok-number">0</span>
+}
+
+unsafe <span class="tok-keyword">fn</span> <span class="tok-method">fgetxattr</span>(c_int fd, *<span class="tok-keyword">const</span> c_char key, *<span class="tok-keyword">mut</span> c_void data, usize size) -&gt; isize {
+    assert_eq!(fd,<span class="tok-number">42</span>);
+    assert_eq!(unsafe { <span class="tok-type">CStr</span>::<span class="tok-method">from_ptr</span>(key) }, c<span class="tok-string">&quot;user.test&quot;</span>);
+    <span class="tok-keyword">if</span> <span class="tok-type">ERROR</span>.<span class="tok-method">get</span>() { <span class="tok-keyword">return</span> -<span class="tok-number">1</span>; }
+    <span class="tok-type">ATTRIBUTE</span>.<span class="tok-method">with</span>(|current| {
+        <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = current.<span class="tok-method">borrow</span>();
+        <span class="tok-keyword">if</span> size != <span class="tok-number">0</span> {
+            <span class="tok-keyword">if</span> size &lt; <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>() { <span class="tok-keyword">return</span> -<span class="tok-number">1</span>; }
+            <span class="tok-comment">// The output slice has at least the stored number of bytes</span>
+            <span class="tok-comment">// and never aliases the thread-local input.</span>
+            unsafe { ::<span class="tok-keyword">std</span>::ptr::<span class="tok-method">copy_nonoverlapping</span>(<span class="tok-type">bytes</span>.<span class="tok-method">as_ptr</span>(), data.<span class="tok-method">cast</span>(), <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>()); }
+        }
+        <span class="tok-type">bytes</span>.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>() <span class="tok-keyword">as</span> isize
+    })
+}
+
+<span class="tok-keyword">type</span> <span class="tok-type">FsWord</span> = u64;
+#[<span class="tok-method">repr</span>(<span class="tok-type">C</span>, <span class="tok-method">align</span>(<span class="tok-number">16</span>))]
+<span class="tok-keyword">struct</span> <span class="tok-type">StatFs</span>([u8;<span class="tok-number">256</span>]);
+
+unsafe <span class="tok-keyword">fn</span> <span class="tok-method">fstatfs</span>(c_int fd, *<span class="tok-keyword">mut</span> <span class="tok-type">StatFs</span> out) -&gt; c_int {
+    assert_eq!(fd,<span class="tok-number">42</span>);
+    <span class="tok-keyword">if</span> <span class="tok-type">ERROR</span>.<span class="tok-method">get</span>() { <span class="tok-keyword">return</span> -<span class="tok-number">1</span>; }
+    <span class="tok-comment">// Initialize just the first word. A successful adapter never reads the tail.</span>
+    unsafe { out.cast::&lt;<span class="tok-type">FsWord</span>&gt;().<span class="tok-method">write</span>(<span class="tok-type">WORD</span>.<span class="tok-method">get</span>()); }
+    <span class="tok-number">0</span>
+}
+
+#[<span class="tok-method">repr</span>(<span class="tok-type">C</span>)]
+<span class="tok-keyword">struct</span> <span class="tok-type">Capacity</span> {
+    <span class="tok-type">int</span> block,
+    <span class="tok-type">int</span> fragment,
+    [<span class="tok-type">int</span>;<span class="tok-number">6</span>] counts,
+}
+
+unsafe <span class="tok-keyword">fn</span> <span class="tok-method">statvfs</span>(*<span class="tok-keyword">const</span> c_char <span class="tok-type">path</span>, *<span class="tok-keyword">mut</span> <span class="tok-type">Capacity</span> out) -&gt; c_int {
+    assert_eq!(unsafe { <span class="tok-type">CStr</span>::<span class="tok-method">from_ptr</span>(<span class="tok-type">path</span>) }.<span class="tok-method">to_bytes</span>(), <span class="tok-string">&quot;été&quot;</span>.<span class="tok-method">as_bytes</span>());
+    <span class="tok-keyword">if</span> <span class="tok-type">ERROR</span>.<span class="tok-method">get</span>() { <span class="tok-keyword">return</span> -<span class="tok-number">1</span>; }
+    <span class="tok-keyword">let</span> x = <span class="tok-type">WORD</span>.<span class="tok-method">get</span>();
+    <span class="tok-comment">// Supply distinct values so transposed fields cannot pass by coincidence.</span>
+    unsafe { out.<span class="tok-method">write</span>(<span class="tok-type">Capacity</span> { block: <span class="tok-number">8192</span>, fragment: <span class="tok-number">4096</span>, counts: [x+<span class="tok-number">6</span>,x+<span class="tok-number">5</span>,x+<span class="tok-number">4</span>,x+<span class="tok-number">3</span>,x+<span class="tok-number">2</span>,x+<span class="tok-number">1</span>] }); }
+    <span class="tok-number">0</span>
+}
+
+mod volume {
+    <span class="tok-keyword">use</span> ::<span class="tok-keyword">std</span>::{io, <span class="tok-type">path</span>::<span class="tok-type">Path</span>};
+    <span class="tok-keyword">use</span> super::{<span class="tok-type">ERROR</span>, <span class="tok-type">WORD</span>};
+
+    <span class="tok-comment">// Use the host filesystem for canonicalization and file-to-parent</span>
+    <span class="tok-comment">// selection. Supply the wide-string trait on non-Windows hosts.</span>
+    mod <span class="tok-keyword">std</span> {
+        <span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> ::<span class="tok-keyword">std</span>::fs;
+        <span class="tok-keyword">pub</span> mod os {
+            <span class="tok-keyword">pub</span> mod windows {
+                <span class="tok-keyword">pub</span> mod ffi {
+                    #[<span class="tok-method">cfg</span>(windows)]
+                    <span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> ::<span class="tok-keyword">std</span>::os::windows::ffi::<span class="tok-type">OsStrExt</span>;
+                    #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(windows))]
+                    <span class="tok-keyword">pub</span> <span class="tok-keyword">trait</span> <span class="tok-type">OsStrExt</span> {
+                        <span class="tok-keyword">fn</span> <span class="tok-method">encode_wide</span>(&amp;<span class="tok-keyword">self</span>) -&gt; ::<span class="tok-keyword">std</span>::vec::<span class="tok-type">IntoIter</span>&lt;u16&gt;;
+                    }
+                    #[<span class="tok-method">cfg</span>(<span class="tok-method">not</span>(windows))]
+                    <span class="tok-keyword">impl</span> <span class="tok-type">OsStrExt</span> <span class="tok-keyword">for</span> ::<span class="tok-keyword">std</span>::ffi::<span class="tok-type">OsStr</span> {
+                        <span class="tok-keyword">fn</span> <span class="tok-method">encode_wide</span>(&amp;<span class="tok-keyword">self</span>) -&gt; ::<span class="tok-keyword">std</span>::vec::<span class="tok-type">IntoIter</span>&lt;u16&gt; {
+                            <span class="tok-keyword">self</span>.<span class="tok-method">to_string_lossy</span>().<span class="tok-method">encode_utf16</span>().collect::&lt;<span class="tok-type">list</span>&lt;_&gt;&gt;().<span class="tok-method">into_iter</span>()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    include!(<span class="tok-string">&quot;rustv_sys.rs&quot;</span>);
+
+    #[<span class="tok-method">allow</span>(non_snake_case)]
+    unsafe <span class="tok-keyword">fn</span> <span class="tok-type">GetDiskFreeSpaceExW</span>(*<span class="tok-keyword">const</span> u16 <span class="tok-type">path</span>, *<span class="tok-keyword">mut</span> <span class="tok-type">int</span> available, *<span class="tok-keyword">mut</span> <span class="tok-type">int</span> total, *<span class="tok-keyword">mut</span> <span class="tok-type">int</span> free) -&gt; i32 {
+        <span class="tok-keyword">use</span> <span class="tok-keyword">self</span>::<span class="tok-keyword">std</span>::os::windows::ffi::<span class="tok-type">OsStrExt</span>;
+        <span class="tok-keyword">let</span> exe = ::<span class="tok-keyword">std</span>::env::<span class="tok-method">current_exe</span>().<span class="tok-method">unwrap</span>().<span class="tok-method">canonicalize</span>().<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> want: <span class="tok-type">list</span>&lt;u16&gt; = exe.<span class="tok-method">parent</span>().<span class="tok-method">unwrap</span>().<span class="tok-method">as_os_str</span>().<span class="tok-method">encode_wide</span>().<span class="tok-method">collect</span>();
+        <span class="tok-keyword">if</span> want.<span class="tok-method">last</span>() != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(&amp;(b&#39;\\&#39; <span class="tok-keyword">as</span> u16)) {
+            <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(want, b&#39;\\&#39; <span class="tok-keyword">as</span> u16);
+        }
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(want,<span class="tok-number">0</span>);
+        <span class="tok-comment">// The adapter guarantees a terminated string. Compare each unit</span>
+        <span class="tok-comment">// before advancing so an early terminator stops the test.</span>
+        <span class="tok-keyword">for</span> (i,<span class="tok-type">unit</span>) <span class="tok-keyword">in</span> want.<span class="tok-method">iter</span>().<span class="tok-method">enumerate</span>() {
+            assert_eq!(unsafe { <span class="tok-type">path</span>.<span class="tok-method">add</span>(i).<span class="tok-method">read</span>() }, *<span class="tok-type">unit</span>);
+        }
+        <span class="tok-keyword">if</span> <span class="tok-type">ERROR</span>.<span class="tok-method">get</span>() { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+        <span class="tok-keyword">let</span> x = <span class="tok-type">WORD</span>.<span class="tok-method">get</span>();
+        <span class="tok-comment">// The three outputs are distinct caller-owned initialized words.</span>
+        unsafe {
+            available.<span class="tok-method">write</span>(x);
+            total.<span class="tok-method">write</span>(x + <span class="tok-number">16</span>);
+            free.<span class="tok-method">write</span>(x + <span class="tok-number">4</span>);
+        }
+        <span class="tok-number">1</span>
+    }
+}
+
+<span class="tok-comment">// Exercise each failure before a second successful read. No native</span>
+<span class="tok-comment">// descriptor, directory or volume is mutated by these scripted calls.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">roundtrip</span>(&amp;[u8] payload, <span class="tok-type">int</span> seed) -&gt; io::<span class="tok-type">Result</span>&lt;<span class="tok-type">list</span>&lt;u8&gt;&gt; {
+    <span class="tok-keyword">let</span> value = seed &amp; (u64::<span class="tok-type">MAX</span> &gt;&gt; <span class="tok-number">1</span>);
+    <span class="tok-type">WORD</span>.<span class="tok-type">set</span>(value);
+    <span class="tok-type">ERROR</span>.<span class="tok-type">set</span>(<span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> file = <span class="tok-method">open_at</span>(&amp;<span class="tok-type">File</span>(<span class="tok-number">41</span>), <span class="tok-type">OsStr</span>::<span class="tok-method">new</span>(<span class="tok-string">&quot;été&quot;</span>), <span class="tok-number">0x1234</span>)?;
+    <span class="tok-keyword">let</span> key = c<span class="tok-string">&quot;user.test&quot;</span>;
+    <span class="tok-method">write</span>(&amp;file, key, payload)?;
+    assert_eq!(<span class="tok-method">read</span>(&amp;file, key, &amp;<span class="tok-keyword">mut</span> [])?, payload.<span class="tok-method">len</span>());
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = vec![<span class="tok-number">0xab</span>;payload.<span class="tok-method">len</span>() + <span class="tok-number">2</span>];
+    <span class="tok-keyword">if</span> payload.<span class="tok-method">len</span>() &gt; <span class="tok-number">1</span> {
+        assert!(<span class="tok-method">read</span>(&amp;file, key, &amp;<span class="tok-keyword">mut</span> data[<span class="tok-number">1</span>..payload.<span class="tok-method">len</span>()]).<span class="tok-method">is_err</span>());
+    }
+    <span class="tok-keyword">let</span> <span class="tok-type">path</span> = <span class="tok-type">Path</span>::<span class="tok-method">new</span>(<span class="tok-string">&quot;été&quot;</span>);
+    <span class="tok-keyword">let</span> exe = ::<span class="tok-keyword">std</span>::env::<span class="tok-method">current_exe</span>()?;
+    <span class="tok-keyword">let</span> directory = exe.<span class="tok-method">parent</span>().<span class="tok-method">unwrap</span>();
+    assert_eq!(<span class="tok-method">filesystem_type</span>(&amp;file)?, value);
+    assert_eq!(<span class="tok-method">query</span>(<span class="tok-type">path</span>)?, (<span class="tok-number">8192</span>,<span class="tok-number">4096</span>,[value+<span class="tok-number">6</span>,value+<span class="tok-number">5</span>,value+<span class="tok-number">4</span>,value+<span class="tok-number">3</span>,value+<span class="tok-number">2</span>,value+<span class="tok-number">1</span>]));
+    <span class="tok-keyword">let</span> expected = (value,value + <span class="tok-number">16</span>,value + <span class="tok-number">4</span>);
+    assert_eq!(volume::<span class="tok-method">disk_free_space</span>(&amp;exe)?, expected);
+    assert_eq!(volume::<span class="tok-method">disk_free_space</span>(directory)?, expected);
+    assert!(<span class="tok-method">open_at</span>(&amp;file, <span class="tok-type">OsStr</span>::<span class="tok-method">new</span>(<span class="tok-string">&quot;été\0child&quot;</span>), <span class="tok-number">0</span>).<span class="tok-method">is_err</span>());
+    assert!(<span class="tok-method">query</span>(<span class="tok-type">Path</span>::<span class="tok-method">new</span>(<span class="tok-string">&quot;été\0child&quot;</span>)).<span class="tok-method">is_err</span>());
+
+    <span class="tok-type">ERROR</span>.<span class="tok-type">set</span>(<span class="tok-number">true</span>);
+    assert!(<span class="tok-method">open_at</span>(&amp;<span class="tok-type">File</span>(<span class="tok-number">41</span>), <span class="tok-type">OsStr</span>::<span class="tok-method">new</span>(<span class="tok-string">&quot;été&quot;</span>), <span class="tok-number">0x1234</span>).<span class="tok-method">is_err</span>());
+    assert!(<span class="tok-method">write</span>(&amp;file, key, b<span class="tok-string">&quot;ignored&quot;</span>).<span class="tok-method">is_err</span>());
+    assert!(<span class="tok-method">read</span>(&amp;file, key, &amp;<span class="tok-keyword">mut</span> data).<span class="tok-method">is_err</span>());
+    assert!(<span class="tok-method">filesystem_type</span>(&amp;file).<span class="tok-method">is_err</span>());
+    assert!(<span class="tok-method">query</span>(<span class="tok-type">path</span>).<span class="tok-method">is_err</span>());
+    assert!(volume::<span class="tok-method">disk_free_space</span>(&amp;exe).<span class="tok-method">is_err</span>());
+    <span class="tok-type">ERROR</span>.<span class="tok-type">set</span>(<span class="tok-number">false</span>);
+
+    <span class="tok-keyword">let</span> end = payload.<span class="tok-method">len</span>() + <span class="tok-number">1</span>;
+    assert_eq!(<span class="tok-method">read</span>(&amp;file, key, &amp;<span class="tok-keyword">mut</span> data[<span class="tok-number">1</span>..end])?, payload.<span class="tok-method">len</span>());
+    assert_eq!((data[<span class="tok-number">0</span>],data[end]), (<span class="tok-number">0xab</span>,<span class="tok-number">0xab</span>));
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(data[<span class="tok-number">1</span>..end].<span class="tok-method">to_vec</span>())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

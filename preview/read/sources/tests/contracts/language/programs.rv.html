@@ -56,6 +56,66 @@
     <a class="code-ref" href="../../../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>(tokens, <span class="tok-string">&quot; &quot;</span>)
 }
 
+<span class="tok-comment">// Test partially folded trees. The two halves of a rotation are</span>
+<span class="tok-comment">// constant, but the final XOR and the Boolean trace use the input.</span>
+<span class="tok-keyword">struct</span> <span class="tok-type">FoldSample</span>(<span class="tok-type">int</span> width, <span class="tok-type">int</span> a, <span class="tok-type">int</span> b, <span class="tok-type">int</span> count);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">fold_sample</span>(<span class="tok-type">int</span> id) -&gt; <span class="tok-type">FoldSample</span> {
+    <span class="tok-keyword">let</span> width = [<span class="tok-number">8</span>,<span class="tok-number">16</span>,<span class="tok-number">32</span>,<span class="tok-number">64</span>][id%<span class="tok-number">4</span>];
+    <span class="tok-keyword">let</span> limit = <span class="tok-type">MAX_INT</span> &gt;&gt; (<span class="tok-number">64</span>-width);
+    <span class="tok-keyword">let</span> slot = id/<span class="tok-number">4</span>;
+    <span class="tok-keyword">let</span> count = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,width-<span class="tok-number">1</span>,width,width+<span class="tok-number">1</span>,<span class="tok-type">MAX_INT</span>][slot%<span class="tok-number">6</span>];
+    <span class="tok-keyword">let</span> a = <span class="tok-keyword">if</span> slot == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> slot == <span class="tok-number">1</span> { limit } <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(id,<span class="tok-number">31</span>)&amp;limit };
+    <span class="tok-keyword">let</span> b = <span class="tok-keyword">if</span> slot == <span class="tok-number">2</span> { a } <span class="tok-keyword">else</span> { <span class="tok-method">draw</span>(id,<span class="tok-number">32</span>)&amp;limit };
+    <span class="tok-type">FoldSample</span>(width,a,<span class="tok-keyword">if</span> b == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { b },count)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">fold_program</span>() -&gt; <span class="tok-type">text</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> source = <span class="tok-string">&quot;fn arm(int id, int n) -&gt; bool {\n&quot;</span>+
+        <span class="tok-string">&quot;    print(\&quot;arm\&quot;+int_text(id)); (n/48)%2 == id\n}\n&quot;</span>+
+        <span class="tok-string">&quot;fn rotated(int n) -&gt; result&lt;unit&gt; {\n    match n%48 {\n&quot;</span>;
+    <span class="tok-keyword">for</span> id <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">48</span> {
+        <span class="tok-keyword">let</span> item = <span class="tok-method">fold_sample</span>(id);
+        <span class="tok-keyword">let</span> width = item.width;
+        <span class="tok-keyword">let</span> suffix = <span class="tok-keyword">if</span> width == <span class="tok-number">64</span> { <span class="tok-string">&quot;&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;u&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(width) };
+        <span class="tok-keyword">let</span> a = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(item.a)+suffix;
+        <span class="tok-keyword">let</span> b = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(item.b)+suffix;
+        <span class="tok-keyword">let</span> shift = item.count;
+        <span class="tok-keyword">let</span> back = width-shift%width;
+        <span class="tok-keyword">let</span> limit = <span class="tok-type">MAX_INT</span> &gt;&gt; (<span class="tok-number">64</span>-width);
+        <span class="tok-keyword">let</span> input = <span class="tok-keyword">if</span> width == <span class="tok-number">64</span> { <span class="tok-string">&quot;n&quot;</span> } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">f</span><span class="tok-string">&quot;option_ok_or(to_</span><span class="tok-keyword">{</span>suffix<span class="tok-keyword">}</span><span class="tok-string">(n &amp; </span><span class="tok-keyword">{</span>limit<span class="tok-keyword">}</span><span class="tok-string">),\&quot;narrowing\&quot;)?&quot;</span>
+        };
+        <span class="tok-comment">// Quotient and remainder recover the original numerator. All</span>
+        <span class="tok-comment">// intermediate values fit even with the largest numerator.</span>
+        <span class="tok-keyword">let</span> value = <span class="tok-keyword">f</span><span class="tok-string">&quot;((</span><span class="tok-keyword">{</span>a<span class="tok-keyword">}</span><span class="tok-string">/</span><span class="tok-keyword">{</span>b<span class="tok-keyword">}</span><span class="tok-string">*</span><span class="tok-keyword">{</span>b<span class="tok-keyword">}</span><span class="tok-string">+</span><span class="tok-keyword">{</span>a<span class="tok-keyword">}</span><span class="tok-string">%</span><span class="tok-keyword">{</span>b<span class="tok-keyword">}</span><span class="tok-string">) &lt;&lt; </span><span class="tok-keyword">{</span>shift<span class="tok-keyword">}</span><span class="tok-string">) | (</span><span class="tok-keyword">{</span>a<span class="tok-keyword">}</span><span class="tok-string"> &gt;&gt; </span><span class="tok-keyword">{</span>back<span class="tok-keyword">}</span><span class="tok-string">)&quot;</span>;
+        <span class="tok-keyword">let</span> truth = <span class="tok-keyword">f</span><span class="tok-string">&quot;(</span><span class="tok-keyword">{</span>a<span class="tok-keyword">}</span><span class="tok-string"> &lt; </span><span class="tok-keyword">{</span>b<span class="tok-keyword">}</span><span class="tok-string"> &amp;&amp; arm(0,n)) || (</span><span class="tok-keyword">{</span>a<span class="tok-keyword">}</span><span class="tok-string"> &gt;= </span><span class="tok-keyword">{</span>b<span class="tok-keyword">}</span><span class="tok-string"> &amp;&amp; arm(1,n))&quot;</span>;
+        source += <span class="tok-string">&quot;        &quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(id)+<span class="tok-string">&quot; {\n&quot;</span>+
+            <span class="tok-keyword">f</span><span class="tok-string">&quot;            let value = (</span><span class="tok-keyword">{</span>value<span class="tok-keyword">}</span><span class="tok-string">) ^ </span><span class="tok-keyword">{</span>input<span class="tok-keyword">}</span><span class="tok-string">;\n&quot;</span>+
+            <span class="tok-keyword">f</span><span class="tok-string">&quot;            let checked = </span><span class="tok-keyword">{</span>truth<span class="tok-keyword">}</span><span class="tok-string">;\n&quot;</span>+
+            <span class="tok-string">&quot;            print(f\&quot;{value} {checked}\&quot;);\n        }\n&quot;</span>;
+    }
+    source+<span class="tok-string">&quot;        _ { return err(\&quot;rotation selector\&quot;); }\n    }\n    ok(())\n}\n&quot;</span>
+}
+
+<span class="tok-comment">// Move each set bit independently, without reconstructing the</span>
+<span class="tok-comment">// child&#39;s shifts, divisions or comparison expression.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">check_fold_trace</span>(<span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; lines, <span class="tok-type">int</span> pos, <span class="tok-type">int</span> n) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> item = <span class="tok-method">fold_sample</span>(n%<span class="tok-number">48</span>);
+    <span class="tok-keyword">let</span> width = item.width;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = n &amp; (<span class="tok-type">MAX_INT</span> &gt;&gt; (<span class="tok-number">64</span>-width));
+    <span class="tok-keyword">for</span> bit <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width {
+        <span class="tok-keyword">if</span> (item.a &amp; (<span class="tok-number">1</span>&lt;&lt;bit)) != <span class="tok-number">0</span> {
+            expected ^= <span class="tok-number">1</span>&lt;&lt;((bit+item.count%width)%width);
+        }
+    }
+    <span class="tok-keyword">let</span> branch = <span class="tok-keyword">if</span> item.a &lt; item.b { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+    <span class="tok-keyword">let</span> truth = <span class="tok-keyword">if</span> (n/<span class="tok-number">48</span>)%<span class="tok-number">2</span> == branch { <span class="tok-string">&quot;true&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;false&quot;</span> };
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index."><span class="tok-method">list_get</span></a>(lines,pos),<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-string">&quot;arm&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(branch)));
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index." tabindex="-1"><span class="tok-method">list_get</span></a>(lines,pos+<span class="tok-number">1</span>),<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(expected)+<span class="tok-string">&quot; &quot;</span>+truth));
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+
 <span class="tok-keyword">fn</span> <span class="tok-method">program_source</span>() -&gt; <span class="tok-type">text</span> {
     <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> source = <span class="tok-string">&quot;fn observe(int i, int v) -&gt; int { print(int_text(i)); v }\n&quot;</span> +
                      <span class="tok-string">&quot;fn evaluate(int n) -&gt; int {\n    match n % &quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-type">EXPRESSION_COUNT</span>) + <span class="tok-string">&quot; {\n&quot;</span>;
@@ -65,7 +125,7 @@
     source += <span class="tok-string">&quot;        _ { 0 }\n    }\n}\n&quot;</span> +
               <span class="tok-string">&quot;fn main() -&gt; result&lt;unit&gt; {\n    for arg in args() {\n&quot;</span> +
               <span class="tok-string">&quot;        let n = parse_int(path_text(arg)?)?;\n&quot;</span> +
-              <span class="tok-string">&quot;        print(\&quot;=\&quot; + int_text(evaluate(n)));\n    }\n    ok(())\n}\n&quot;</span>;
+              <span class="tok-string">&quot;        print(\&quot;=\&quot; + int_text(evaluate(n)));\n        rotated(n)?;\n    }\n    ok(())\n}\n&quot;</span>;
     source
 }
 
@@ -108,7 +168,7 @@
         values = out;
         ops = retained;
     }
-    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(values), <span class="tok-number">1</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(values), <span class="tok-number">1</span>);
     values[<span class="tok-number">0</span>]
 }
 
@@ -119,7 +179,9 @@
     <span class="tok-keyword">let</span> binary = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules." tabindex="-1"><span class="tok-method">join</span></a>(dir.<span class="tok-type">path</span>, <span class="tok-string">&quot;expressions.exe&quot;</span>);
     <span class="tok-keyword">let</span> code = <span class="tok-method">program_source</span>();
     test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(code) &lt; <span class="tok-number">16384</span>, <span class="tok-string">&quot;generated program size&quot;</span>);
-    fs.<a class="code-ref" href="../../../../module-fs.html#fs.replace_text" title="Publish a complete UTF-8 replacement with a default creation mode of 0o600."><span class="tok-method">replace_text</span></a>(source, code)?;
+    <span class="tok-keyword">let</span> folds = <span class="tok-method">fold_program</span>();
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(folds) &lt; <span class="tok-number">32768</span>, <span class="tok-string">&quot;folded program size&quot;</span>);
+    fs.<a class="code-ref" href="../../../../module-fs.html#fs.replace_text" title="Publish a complete UTF-8 replacement with a default creation mode of 0o600."><span class="tok-method">replace_text</span></a>(source, folds+code)?;
     <span class="tok-keyword">let</span> build = process.<a class="code-ref" href="../../../../module-process.html#process.capture_command" title="Collect separate stdout and stderr strings plus a success flag."><span class="tok-method">capture_command</span></a>(<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(driver),
         [<span class="tok-string">&quot;build&quot;</span>, <span class="tok-string">&quot;--sdk-only&quot;</span>, <a class="code-ref" href="../../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(source)?, <span class="tok-string">&quot;-o&quot;</span>, <a class="code-ref" href="../../../../module-core.html#path_text" title="Convert a native path to UTF-8 text." tabindex="-1"><span class="tok-method">path_text</span></a>(binary)?])?;
     <span class="tok-keyword">if</span> !build.success { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;compiling expressions: &quot;</span> + build.stderr); }
@@ -136,7 +198,7 @@
             <span class="tok-keyword">let</span> pattern = <span class="tok-method">formula</span>(n % <span class="tok-type">EXPRESSION_COUNT</span>);
             <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-method">list_len</span>(pattern.octets) {
                 <span class="tok-keyword">if</span> i % <span class="tok-number">2</span> == <span class="tok-number">0</span> {
-                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index."><span class="tok-method">list_get</span></a>(lines, pos), <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(i)));
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index." tabindex="-1"><span class="tok-method">list_get</span></a>(lines, pos), <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(i)));
                     pos += <span class="tok-number">1</span>;
                 }
             }
@@ -145,8 +207,9 @@
                 <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-method">formula_source</span>(pattern) + <span class="tok-string">&quot; expected &quot;</span> + want +
                            <span class="tok-string">&quot; received &quot;</span> + <a class="code-ref" href="../../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(<a class="code-ref" href="../../../../module-core.html#list_get" title="Read an element at a zero-based index." tabindex="-1"><span class="tok-method">list_get</span></a>(lines, pos), <span class="tok-string">&quot;no value&quot;</span>));
             }
-            pos += <span class="tok-number">1</span>;
-            <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+            <span class="tok-method">check_fold_trace</span>(lines,pos+<span class="tok-number">1</span>,n)?;
+            pos += <span class="tok-number">3</span>;
+            <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
         })?;
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(pos, <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(lines));
         <span class="tok-keyword">if</span> !run.success { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;evaluating expressions: &quot;</span> + run.stderr); }

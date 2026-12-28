@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/pcm_drivers.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/contracts/pcm_drivers.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-stream-and-filter-bounds">← Run contract tests</a></div><h1 class="read-file">tests/contracts/pcm_drivers.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Link the current host&#39;s PCM driver without opening a sound device.</span>
+<span class="tok-comment">//! Simulate the asynchronous interfaces on their other build hosts.</span>
+<span class="tok-keyword">const</span> <span class="tok-type">SLOTS</span>: usize = <span class="tok-number">4</span>;
+<span class="tok-keyword">const</span> <span class="tok-type">CAPACITY</span>: usize = <span class="tok-number">4104</span>;
+
+<span class="tok-comment">// Run the same ownership and disposal assertions for generated trials.</span>
+<span class="tok-comment">// This build uses local ABI fixtures on every host.</span>
+#[<span class="tok-method">cfg</span>(rustv_pcm_fixture)]
+<span class="tok-keyword">pub</span>(crate) <span class="tok-keyword">fn</span> <span class="tok-method">exercise</span>() {
+    <span class="tok-method">reject_bad_formats_before_opening</span>();
+    win_tests::<span class="tok-method">busy_buffer_stays_owned_until_released</span>();
+    win_tests::<span class="tok-method">failed_windows_write_returns_its_prepared_buffer</span>();
+    mac_tests::<span class="tok-method">incomplete_queues_return_all_previously_allocated_buffers</span>();
+    mac_tests::<span class="tok-method">failed_enqueue_and_incomplete_stop_status_can_be_retried</span>();
+    mac_tests::<span class="tok-method">callback_and_hardware_drain_are_separate</span>();
+}
+
+#[<span class="tok-method">cfg_attr</span>(test, test)]
+<span class="tok-keyword">fn</span> <span class="tok-method">reject_bad_formats_before_opening</span>() {
+    <span class="tok-keyword">use</span> rustv_audio_device::<span class="tok-type">Output</span>;
+    <span class="tok-keyword">for</span> (channels, rate) <span class="tok-keyword">in</span> [(<span class="tok-number">0</span>, <span class="tok-number">48000</span>), (<span class="tok-number">9</span>, <span class="tok-number">48000</span>), (<span class="tok-number">1</span>, <span class="tok-number">0</span>), (<span class="tok-number">2</span>, u64::<span class="tok-type">MAX</span>)] {
+        assert!(<span class="tok-type">Output</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;&quot;</span>, channels, rate).<span class="tok-method">is_err</span>());
+    }
+}
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">any</span>(rustv_pcm_fixture, <span class="tok-method">not</span>(windows)))]
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;pcm_wave_out.rs&quot;</span>]
+mod win;
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">any</span>(rustv_pcm_fixture, <span class="tok-method">not</span>(windows)))]
+mod win_tests {
+    <span class="tok-keyword">use</span> super::win;
+    <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{cell::<span class="tok-type">Cell</span>, ffi::c_void, ptr};
+
+    <span class="tok-keyword">type</span> <span class="tok-type">Handle</span> = *<span class="tok-keyword">mut</span> c_void;
+
+    #[<span class="tok-method">repr</span>(<span class="tok-type">C</span>, packed)]
+    <span class="tok-keyword">struct</span> <span class="tok-type">Header</span> {
+        *<span class="tok-keyword">const</span> i16 samples,
+        u32 <span class="tok-type">bytes</span>,
+        u32 recorded,
+        usize user,
+        u32 flags,
+        u32 loops,
+        <span class="tok-type">Handle</span> next,
+        usize reserved,
+    }
+
+    thread_local! {
+        static <span class="tok-type">IN_USE</span>: <span class="tok-type">Cell</span>&lt;*<span class="tok-keyword">mut</span> <span class="tok-type">Header</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(ptr::<span class="tok-method">null_mut</span>()) };
+        static <span class="tok-type">BUSY</span>: <span class="tok-type">Cell</span>&lt;<span class="tok-type">bool</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-number">false</span>) };
+        static <span class="tok-type">FAIL_WRITE</span>: <span class="tok-type">Cell</span>&lt;<span class="tok-type">bool</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-number">false</span>) };
+    }
+
+    #[no_mangle]
+    extern <span class="tok-string">&quot;system&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">waveOutGetNumDevs</span>() -&gt; u32 {
+        <span class="tok-number">2</span>
+    }
+
+    #[no_mangle]
+    unsafe extern <span class="tok-string">&quot;system&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">waveOutOpen</span>(
+        *<span class="tok-keyword">mut</span> <span class="tok-type">Handle</span> handle,
+        u32 id,
+        *<span class="tok-keyword">const</span> u8 format,
+        usize callback,
+        usize context,
+        u32 flags,
+    ) -&gt; u32 {
+        assert_eq!(id, u32::<span class="tok-type">MAX</span>);
+        assert_eq!((callback, context, flags), (<span class="tok-number">0</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>));
+        <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = <span class="tok-keyword">std</span>::slice::<span class="tok-method">from_raw_parts</span>(format, <span class="tok-number">18</span>);
+        assert_eq!(u16::<span class="tok-method">from_ne_bytes</span>(<span class="tok-type">bytes</span>[<span class="tok-number">0</span>..<span class="tok-number">2</span>].<span class="tok-method">try_into</span>().<span class="tok-method">unwrap</span>()), <span class="tok-number">1</span>);
+        <span class="tok-keyword">if</span> u16::<span class="tok-method">from_ne_bytes</span>(<span class="tok-type">bytes</span>[<span class="tok-number">2</span>..<span class="tok-number">4</span>].<span class="tok-method">try_into</span>().<span class="tok-method">unwrap</span>()) != <span class="tok-number">2</span> {
+            <span class="tok-keyword">return</span> <span class="tok-number">32</span>;
+        }
+        assert_eq!(u32::<span class="tok-method">from_ne_bytes</span>(<span class="tok-type">bytes</span>[<span class="tok-number">8</span>..<span class="tok-number">12</span>].<span class="tok-method">try_into</span>().<span class="tok-method">unwrap</span>()), <span class="tok-number">192000</span>);
+        *handle = ptr::<span class="tok-method">dangling_mut</span>();
+        <span class="tok-number">0</span>
+    }
+
+    #[no_mangle]
+    unsafe extern <span class="tok-string">&quot;system&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">waveOutPrepareHeader</span>(
+        <span class="tok-type">Handle</span> _,
+        *<span class="tok-keyword">mut</span> <span class="tok-type">Header</span> header,
+        u32 size,
+    ) -&gt; u32 {
+        assert_eq!(size <span class="tok-keyword">as</span> usize, size_of::&lt;<span class="tok-type">Header</span>&gt;());
+        assert!(<span class="tok-type">IN_USE</span>.<span class="tok-method">replace</span>(header).<span class="tok-method">is_null</span>());
+        <span class="tok-keyword">let</span> flags = (*header).flags;
+        assert_eq!(flags, <span class="tok-number">0</span>);
+        <span class="tok-number">0</span>
+    }
+
+    #[no_mangle]
+    extern <span class="tok-string">&quot;system&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">waveOutWrite</span>(<span class="tok-type">Handle</span> _, *<span class="tok-keyword">mut</span> <span class="tok-type">Header</span> header, u32 _) -&gt; u32 {
+        assert_eq!(<span class="tok-type">IN_USE</span>.<span class="tok-method">get</span>(), header);
+        <span class="tok-keyword">if</span> <span class="tok-type">FAIL_WRITE</span>.<span class="tok-method">replace</span>(<span class="tok-number">false</span>) { <span class="tok-keyword">return</span> <span class="tok-number">5</span>; }
+        <span class="tok-type">BUSY</span>.<span class="tok-type">set</span>(<span class="tok-number">true</span>);
+        <span class="tok-number">0</span>
+    }
+
+    #[no_mangle]
+    unsafe extern <span class="tok-string">&quot;system&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">waveOutUnprepareHeader</span>(
+        <span class="tok-type">Handle</span> _,
+        *<span class="tok-keyword">mut</span> <span class="tok-type">Header</span> header,
+        u32 _,
+    ) -&gt; u32 {
+        assert_eq!(<span class="tok-type">IN_USE</span>.<span class="tok-method">get</span>(), header);
+        <span class="tok-keyword">if</span> <span class="tok-type">BUSY</span>.<span class="tok-method">replace</span>(<span class="tok-number">false</span>) {
+            <span class="tok-keyword">return</span> <span class="tok-number">33</span>;
+        }
+        <span class="tok-keyword">let</span> len = (*header).<span class="tok-type">bytes</span>;
+        assert_eq!(len, <span class="tok-number">8</span>);
+        assert_eq!(
+            <span class="tok-keyword">std</span>::slice::<span class="tok-method">from_raw_parts</span>((*header).samples, <span class="tok-number">4</span>),
+            [-<span class="tok-number">5</span>, <span class="tok-number">2</span>, <span class="tok-number">3</span>, <span class="tok-number">4</span>]
+        );
+        <span class="tok-type">IN_USE</span>.<span class="tok-type">set</span>(ptr::<span class="tok-method">null_mut</span>());
+        <span class="tok-number">0</span>
+    }
+
+    #[no_mangle]
+    extern <span class="tok-string">&quot;system&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">waveOutReset</span>(<span class="tok-type">Handle</span> _) -&gt; u32 {
+        <span class="tok-type">BUSY</span>.<span class="tok-type">set</span>(<span class="tok-number">false</span>);
+        <span class="tok-number">0</span>
+    }
+    #[no_mangle]
+    extern <span class="tok-string">&quot;system&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">waveOutClose</span>(<span class="tok-type">Handle</span> _) -&gt; u32 {
+        assert!(<span class="tok-type">IN_USE</span>.<span class="tok-method">get</span>().<span class="tok-method">is_null</span>());
+        <span class="tok-number">0</span>
+    }
+
+    <span class="tok-comment">// A prepared header must remain owned on a failed submission. Dropping</span>
+    <span class="tok-comment">// the stream must unprepare it before closing the device.</span>
+    #[<span class="tok-method">cfg_attr</span>(test, test)]
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">failed_windows_write_returns_its_prepared_buffer</span>() {
+        assert!(win::<span class="tok-type">Stream</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;invalid&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">48000</span>).<span class="tok-method">is_err</span>());
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = win::<span class="tok-type">Stream</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">48000</span>).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+        <span class="tok-type">FAIL_WRITE</span>.<span class="tok-type">set</span>(<span class="tok-number">true</span>);
+        assert!(output.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;[-<span class="tok-number">5</span>, <span class="tok-number">2</span>, <span class="tok-number">3</span>, <span class="tok-number">4</span>]).<span class="tok-method">is_err</span>());
+        assert!(!<span class="tok-type">IN_USE</span>.<span class="tok-method">get</span>().<span class="tok-method">is_null</span>());
+        <span class="tok-method">drop</span>(output);
+        assert!(<span class="tok-type">IN_USE</span>.<span class="tok-method">get</span>().<span class="tok-method">is_null</span>());
+    }
+
+    #[<span class="tok-method">cfg_attr</span>(test, test)]
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">busy_buffer_stays_owned_until_released</span>() {
+        assert_eq!(win::<span class="tok-method">alternatives</span>(), [<span class="tok-string">&quot;0&quot;</span>, <span class="tok-string">&quot;1&quot;</span>]);
+        assert!(win::<span class="tok-type">Stream</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">48000</span>).<span class="tok-method">unwrap</span>().<span class="tok-method">is_none</span>());
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = win::<span class="tok-type">Stream</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">48000</span>).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> samples = [-<span class="tok-number">5</span>, <span class="tok-number">2</span>, <span class="tok-number">3</span>, <span class="tok-number">4</span>];
+        assert_eq!(output.<span class="tok-method">submit</span>(<span class="tok-number">3</span>, &amp;samples).<span class="tok-method">unwrap</span>(), <span class="tok-number">4</span>);
+        samples.<span class="tok-method">fill</span>(<span class="tok-number">0</span>);
+        assert_eq!(output.<span class="tok-method">submit</span>(<span class="tok-number">3</span>, &amp;samples).<span class="tok-method">unwrap</span>(), <span class="tok-number">0</span>);
+        assert!(output.<span class="tok-method">drain</span>().<span class="tok-method">unwrap</span>());
+        output.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;[-<span class="tok-number">5</span>, <span class="tok-number">2</span>, <span class="tok-number">3</span>, <span class="tok-number">4</span>]).<span class="tok-method">unwrap</span>();
+        <span class="tok-method">drop</span>(output);
+    }
+}
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">any</span>(rustv_pcm_fixture, <span class="tok-method">not</span>(target_vendor = <span class="tok-string">&quot;apple&quot;</span>)))]
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;pcm_audio_queue.rs&quot;</span>]
+mod mac;
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">any</span>(rustv_pcm_fixture, <span class="tok-method">not</span>(target_vendor = <span class="tok-string">&quot;apple&quot;</span>)))]
+mod mac_tests {
+    <span class="tok-keyword">use</span> super::{mac, <span class="tok-type">CAPACITY</span>, <span class="tok-type">SLOTS</span>};
+    <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{cell::<span class="tok-type">Cell</span>, ffi::c_void, ptr};
+
+    <span class="tok-comment">// The C buffer prefix includes a user pointer after the data size.</span>
+    #[<span class="tok-method">repr</span>(<span class="tok-type">C</span>)]
+    <span class="tok-keyword">struct</span> <span class="tok-type">Header</span> {
+        u32 capacity,
+        *<span class="tok-keyword">mut</span> u8 data,
+        u32 length,
+        *<span class="tok-keyword">mut</span> c_void user,
+    }
+
+    <span class="tok-keyword">type</span> <span class="tok-type">Queue</span> = *<span class="tok-keyword">mut</span> c_void;
+    <span class="tok-keyword">type</span> <span class="tok-type">Callback</span> = unsafe extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span>(*<span class="tok-keyword">mut</span> c_void, <span class="tok-type">Queue</span>, *<span class="tok-keyword">mut</span> <span class="tok-type">Header</span>);
+    <span class="tok-keyword">struct</span> <span class="tok-type">State</span> {
+        <span class="tok-type">list</span>&lt;(*<span class="tok-keyword">mut</span> <span class="tok-type">Header</span>, <span class="tok-type">list</span>&lt;u8&gt;)&gt; buffers,
+        <span class="tok-type">Callback</span> callback,
+        <span class="tok-type">bool</span> running,
+        <span class="tok-type">bool</span> stop_requested,
+    }
+
+    thread_local! {
+        static <span class="tok-type">DEVICE</span>: <span class="tok-type">Cell</span>&lt;*<span class="tok-keyword">mut</span> <span class="tok-type">State</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(ptr::<span class="tok-method">null_mut</span>()) };
+        static <span class="tok-type">LAST</span>: <span class="tok-type">Cell</span>&lt;*<span class="tok-keyword">mut</span> <span class="tok-type">Header</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(ptr::<span class="tok-method">null_mut</span>()) };
+        static <span class="tok-type">REJECT</span>: <span class="tok-type">Cell</span>&lt;<span class="tok-type">bool</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-number">false</span>) };
+        static <span class="tok-type">SHORT</span>: <span class="tok-type">Cell</span>&lt;<span class="tok-type">bool</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-number">false</span>) };
+        static <span class="tok-type">ALLOCATIONS</span>: <span class="tok-type">Cell</span>&lt;usize&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-type">SLOTS</span>) };
+    }
+
+    #[no_mangle]
+    unsafe extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-type">AudioQueueNewOutput</span>(
+        *<span class="tok-keyword">const</span> <span class="tok-type">f64</span> spec,
+        <span class="tok-type">Callback</span> callback,
+        <span class="tok-type">Queue</span> _,
+        <span class="tok-type">Queue</span> _,
+        <span class="tok-type">Queue</span> _,
+        u32 _,
+        *<span class="tok-keyword">mut</span> <span class="tok-type">Queue</span> output,
+    ) -&gt; i32 {
+        assert_eq!(*spec, <span class="tok-number">44100.0</span>);
+        <span class="tok-keyword">let</span> fields = <span class="tok-keyword">std</span>::slice::<span class="tok-method">from_raw_parts</span>(spec.<span class="tok-method">add</span>(<span class="tok-number">1</span>).cast::&lt;u32&gt;(), <span class="tok-number">8</span>);
+        assert_eq!(fields[<span class="tok-number">0</span>], u32::<span class="tok-method">from_be_bytes</span>(*b<span class="tok-string">&quot;lpcm&quot;</span>));
+        assert_eq!(fields[<span class="tok-number">2</span>..], [<span class="tok-number">4</span>, <span class="tok-number">1</span>, <span class="tok-number">4</span>, <span class="tok-number">2</span>, <span class="tok-number">16</span>, <span class="tok-number">0</span>]);
+        <span class="tok-keyword">let</span> state = <span class="tok-type">Box</span>::<span class="tok-method">into_raw</span>(<span class="tok-type">Box</span>::<span class="tok-method">new</span>(<span class="tok-type">State</span> {
+            buffers: <span class="tok-type">list</span>![],
+            callback,
+            running: <span class="tok-number">false</span>,
+            stop_requested: <span class="tok-number">false</span>,
+        }));
+        <span class="tok-type">DEVICE</span>.<span class="tok-type">set</span>(state);
+        *output = state.<span class="tok-method">cast</span>();
+        <span class="tok-number">0</span>
+    }
+
+    #[no_mangle]
+    unsafe extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-type">AudioQueueAllocateBuffer</span>(
+        <span class="tok-type">Queue</span> q,
+        u32 capacity,
+        *<span class="tok-keyword">mut</span> *<span class="tok-keyword">mut</span> <span class="tok-type">Header</span> out,
+    ) -&gt; i32 {
+        <span class="tok-keyword">let</span> state = &amp;<span class="tok-keyword">mut</span> *q.cast::&lt;<span class="tok-type">State</span>&gt;();
+        assert_eq!(capacity <span class="tok-keyword">as</span> usize, <span class="tok-type">CAPACITY</span> * <span class="tok-number">2</span>);
+        <span class="tok-keyword">if</span> <span class="tok-method">len</span>(state.buffers) == <span class="tok-type">ALLOCATIONS</span>.<span class="tok-method">get</span>() {
+            *out = ptr::<span class="tok-method">null_mut</span>();
+            <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = <span class="tok-type">list</span>![<span class="tok-number">0</span>; capacity <span class="tok-keyword">as</span> usize];
+        *out = <span class="tok-type">Box</span>::<span class="tok-method">into_raw</span>(<span class="tok-type">Box</span>::<span class="tok-method">new</span>(<span class="tok-type">Header</span> {
+            capacity,
+            data: data.<span class="tok-method">as_mut_ptr</span>(),
+            length: <span class="tok-number">0</span>,
+            user: ptr::<span class="tok-method">null_mut</span>(),
+        }));
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(state.buffers, (*out, data));
+        <span class="tok-number">0</span>
+    }
+
+    #[no_mangle]
+    unsafe extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-type">AudioQueueEnqueueBuffer</span>(
+        <span class="tok-type">Queue</span> _,
+        *<span class="tok-keyword">mut</span> <span class="tok-type">Header</span> header,
+        u32 _,
+        <span class="tok-type">Queue</span> _,
+    ) -&gt; i32 {
+        assert!(!(*header).user.<span class="tok-method">is_null</span>());
+        assert_eq!((*header).length, <span class="tok-number">4</span>);
+        <span class="tok-keyword">if</span> <span class="tok-type">REJECT</span>.<span class="tok-method">replace</span>(<span class="tok-number">false</span>) { <span class="tok-keyword">return</span> -<span class="tok-number">1</span>; }
+        assert!(<span class="tok-type">LAST</span>.<span class="tok-method">replace</span>(header).<span class="tok-method">is_null</span>());
+        <span class="tok-number">0</span>
+    }
+
+    #[no_mangle]
+    unsafe extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-type">AudioQueueStart</span>(<span class="tok-type">Queue</span> q, <span class="tok-type">Queue</span> _) -&gt; i32 {
+        <span class="tok-keyword">let</span> state = &amp;<span class="tok-keyword">mut</span> *q.cast::&lt;<span class="tok-type">State</span>&gt;();
+        assert!(!state.running);
+        state.running = <span class="tok-number">true</span>;
+        <span class="tok-number">0</span>
+    }
+
+    #[no_mangle]
+    unsafe extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-type">AudioQueueStop</span>(<span class="tok-type">Queue</span> q, u8 now) -&gt; i32 {
+        <span class="tok-keyword">let</span> state = &amp;<span class="tok-keyword">mut</span> *q.cast::&lt;<span class="tok-type">State</span>&gt;();
+        assert!(!state.stop_requested &amp;&amp; state.running &amp;&amp; now == <span class="tok-number">0</span>);
+        state.stop_requested = <span class="tok-number">true</span>;
+        <span class="tok-number">0</span>
+    }
+
+    #[no_mangle]
+    unsafe extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-type">AudioQueueGetProperty</span>(
+        <span class="tok-type">Queue</span> q,
+        u32 id,
+        *<span class="tok-keyword">mut</span> u32 value,
+        *<span class="tok-keyword">mut</span> u32 length,
+    ) -&gt; i32 {
+        <span class="tok-keyword">let</span> state = &amp;<span class="tok-keyword">mut</span> *q.cast::&lt;<span class="tok-type">State</span>&gt;();
+        assert_eq!(id, u32::<span class="tok-method">from_be_bytes</span>(*b<span class="tok-string">&quot;aqrn&quot;</span>));
+        assert_eq!(*length, <span class="tok-number">4</span>);
+        assert!(state.stop_requested);
+        <span class="tok-keyword">if</span> <span class="tok-type">SHORT</span>.<span class="tok-method">replace</span>(<span class="tok-number">false</span>) {
+            *length = <span class="tok-number">2</span>;
+            *value = <span class="tok-number">0</span>;
+            <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+        }
+        *value = u32::<span class="tok-method">from</span>(state.running);
+        state.running = <span class="tok-number">false</span>;
+        <span class="tok-number">0</span>
+    }
+
+    #[no_mangle]
+    unsafe extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-type">AudioQueueDispose</span>(<span class="tok-type">Queue</span> q, u8 now) -&gt; i32 {
+        <span class="tok-keyword">let</span> state = <span class="tok-type">Box</span>::<span class="tok-method">from_raw</span>(q.cast::&lt;<span class="tok-type">State</span>&gt;());
+        assert_eq!(now, <span class="tok-number">1</span>);
+        assert_eq!(state.buffers.<span class="tok-method">len</span>(), <span class="tok-type">ALLOCATIONS</span>.<span class="tok-method">get</span>());
+        <span class="tok-keyword">for</span> (buffer, _) <span class="tok-keyword">in</span> state.buffers {
+            <span class="tok-method">drop</span>(<span class="tok-type">Box</span>::<span class="tok-method">from_raw</span>(buffer));
+        }
+        <span class="tok-type">DEVICE</span>.<span class="tok-type">set</span>(ptr::<span class="tok-method">null_mut</span>());
+        <span class="tok-number">0</span>
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">acknowledge</span>() {
+        <span class="tok-keyword">let</span> state = <span class="tok-type">DEVICE</span>.<span class="tok-method">get</span>();
+        <span class="tok-keyword">let</span> header = <span class="tok-type">LAST</span>.<span class="tok-method">replace</span>(ptr::<span class="tok-method">null_mut</span>());
+        assert!(!state.<span class="tok-method">is_null</span>() &amp;&amp; !header.<span class="tok-method">is_null</span>());
+        unsafe {
+            assert_eq!(ptr::<span class="tok-method">read_unaligned</span>((*header).data.cast::&lt;i16&gt;()), -<span class="tok-number">32768</span>);
+            ((*state).callback)(ptr::<span class="tok-method">null_mut</span>(), state.<span class="tok-method">cast</span>(), header);
+        }
+    }
+
+    <span class="tok-comment">// A partially constructed queue still owns every allocation it made.</span>
+    <span class="tok-comment">// Simulate each point at which the platform can return no storage.</span>
+    #[<span class="tok-method">cfg_attr</span>(test, test)]
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">incomplete_queues_return_all_previously_allocated_buffers</span>() {
+        <span class="tok-keyword">for</span> count <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-type">SLOTS</span> {
+            <span class="tok-type">ALLOCATIONS</span>.<span class="tok-type">set</span>(count);
+            assert!(mac::<span class="tok-type">Stream</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">44100</span>).<span class="tok-method">is_err</span>());
+            assert!(<span class="tok-type">DEVICE</span>.<span class="tok-method">get</span>().<span class="tok-method">is_null</span>());
+        }
+        <span class="tok-type">ALLOCATIONS</span>.<span class="tok-type">set</span>(<span class="tok-type">SLOTS</span>);
+    }
+
+    <span class="tok-comment">// Neither a local capacity error nor a failed enqueue can trigger a callback.</span>
+    <span class="tok-comment">// A short property reply must never count as a hardware acknowledgement.</span>
+    #[<span class="tok-method">cfg_attr</span>(test, test)]
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">failed_enqueue_and_incomplete_stop_status_can_be_retried</span>() {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = mac::<span class="tok-type">Stream</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">44100</span>).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+        assert!(output.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;[<span class="tok-number">0</span>; <span class="tok-type">CAPACITY</span> + <span class="tok-number">2</span>]).<span class="tok-method">is_err</span>());
+        <span class="tok-type">REJECT</span>.<span class="tok-type">set</span>(<span class="tok-number">true</span>);
+        assert!(output.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;[-<span class="tok-number">32768</span>, <span class="tok-number">32767</span>]).<span class="tok-method">is_err</span>());
+        assert!(<span class="tok-type">LAST</span>.<span class="tok-method">get</span>().<span class="tok-method">is_null</span>());
+        assert_eq!(output.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;[-<span class="tok-number">32768</span>, <span class="tok-number">0</span>]).<span class="tok-method">unwrap</span>(), <span class="tok-number">2</span>);
+        <span class="tok-method">acknowledge</span>();
+        <span class="tok-type">SHORT</span>.<span class="tok-type">set</span>(<span class="tok-number">true</span>);
+        assert!(output.<span class="tok-method">drain</span>().<span class="tok-method">is_err</span>());
+        assert!(!output.<span class="tok-method">drain</span>().<span class="tok-method">unwrap</span>());
+        assert!(output.<span class="tok-method">drain</span>().<span class="tok-method">unwrap</span>());
+        <span class="tok-method">drop</span>(output);
+        assert!(<span class="tok-type">DEVICE</span>.<span class="tok-method">get</span>().<span class="tok-method">is_null</span>());
+    }
+
+    #[<span class="tok-method">cfg_attr</span>(test, test)]
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">callback_and_hardware_drain_are_separate</span>() {
+        assert!(mac::<span class="tok-method">alternatives</span>().<span class="tok-method">is_empty</span>());
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = mac::<span class="tok-type">Stream</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">44100</span>).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+        assert_eq!(output.<span class="tok-method">submit</span>(<span class="tok-number">1</span>, &amp;[-<span class="tok-number">32768</span>, <span class="tok-number">32767</span>]).<span class="tok-method">unwrap</span>(), <span class="tok-number">2</span>);
+        assert_eq!(output.<span class="tok-method">submit</span>(<span class="tok-number">1</span>, &amp;[<span class="tok-number">0</span>, <span class="tok-number">0</span>]).<span class="tok-method">unwrap</span>(), <span class="tok-number">0</span>);
+        <span class="tok-method">acknowledge</span>();
+        assert_eq!(output.<span class="tok-method">submit</span>(<span class="tok-number">1</span>, &amp;[-<span class="tok-number">32768</span>, <span class="tok-number">0</span>]).<span class="tok-method">unwrap</span>(), <span class="tok-number">2</span>);
+        assert!(!output.<span class="tok-method">drain</span>().<span class="tok-method">unwrap</span>());
+        <span class="tok-method">acknowledge</span>();
+        assert!(!output.<span class="tok-method">drain</span>().<span class="tok-method">unwrap</span>());
+        assert!(output.<span class="tok-method">drain</span>().<span class="tok-method">unwrap</span>());
+        <span class="tok-method">drop</span>(output);
+        assert!(<span class="tok-type">DEVICE</span>.<span class="tok-method">get</span>().<span class="tok-method">is_null</span>());
+    }
+}
+
+<span class="tok-comment">// Exercise both rate limits with every supported channel count. Invalid</span>
+<span class="tok-comment">// buffer sizes and large slot IDs must fail before the next valid write.</span>
+#[<span class="tok-method">cfg</span>(<span class="tok-method">all</span>(test, target_os = <span class="tok-string">&quot;linux&quot;</span>))]
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">null_pcm_covers_every_frame_width_at_both_rate_limits</span>() {
+    <span class="tok-keyword">use</span> rustv_audio_device::<span class="tok-type">Output</span>;
+    assert!(<span class="tok-type">Output</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;bad\0name&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">8000</span>).<span class="tok-method">is_err</span>());
+    <span class="tok-keyword">for</span> width <span class="tok-keyword">in</span> <span class="tok-number">1</span>..=8usize {
+        <span class="tok-keyword">for</span> rate <span class="tok-keyword">in</span> [<span class="tok-number">8000</span>, <span class="tok-number">192000</span>] {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pcm = <span class="tok-type">Output</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;rustv_test_sink&quot;</span>, width <span class="tok-keyword">as</span> <span class="tok-type">int</span>, rate).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+            <span class="tok-keyword">let</span> data = [0i16; <span class="tok-type">CAPACITY</span> + <span class="tok-number">8</span>];
+            <span class="tok-keyword">let</span> size = <span class="tok-type">CAPACITY</span> - <span class="tok-type">CAPACITY</span> % width;
+            assert!(pcm.<span class="tok-method">submit</span>(u64::<span class="tok-type">MAX</span>, &amp;data[..width]).<span class="tok-method">is_err</span>());
+            assert!(pcm.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;data[..size + width]).<span class="tok-method">is_err</span>());
+            <span class="tok-keyword">if</span> width &gt; <span class="tok-number">1</span> { assert!(pcm.<span class="tok-method">submit</span>(<span class="tok-number">1</span>, &amp;data[..size - <span class="tok-number">1</span>]).<span class="tok-method">is_err</span>()); }
+            <span class="tok-keyword">for</span> slot <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-type">SLOTS</span> {
+                <span class="tok-keyword">let</span> written = pcm.<span class="tok-method">submit</span>(slot <span class="tok-keyword">as</span> <span class="tok-type">int</span>, &amp;data[..size]).<span class="tok-method">unwrap</span>();
+                assert_eq!(written, size <span class="tok-keyword">as</span> u64);
+            }
+            assert!(pcm.<span class="tok-method">drain</span>().<span class="tok-method">unwrap</span>());
+            assert!(pcm.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;data[..width]).<span class="tok-method">is_err</span>());
+        }
+    }
+}
+
+#[<span class="tok-method">cfg</span>(<span class="tok-method">all</span>(test, target_os = <span class="tok-string">&quot;linux&quot;</span>))]
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">null_pcm_requires_complete_frames_and_a_final_drain</span>() {
+    <span class="tok-keyword">use</span> rustv_audio_device::<span class="tok-type">Output</span>;
+    <span class="tok-comment">// The test runner supplies a private ALSA configuration with only</span>
+    <span class="tok-comment">// a named null sink. Never fall through to the default sound card.</span>
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pcm = <span class="tok-type">Output</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;rustv_test_sink&quot;</span>, <span class="tok-number">3</span>, <span class="tok-number">8000</span>).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+    assert!(pcm.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;[<span class="tok-number">1</span>]).<span class="tok-method">is_err</span>());
+    assert!(pcm.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;[]).<span class="tok-method">is_err</span>());
+    assert!(pcm.<span class="tok-method">submit</span>(<span class="tok-number">4</span>, &amp;[<span class="tok-number">1</span>, <span class="tok-number">2</span>, <span class="tok-number">3</span>]).<span class="tok-method">is_err</span>());
+    assert!(pcm.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;[<span class="tok-number">0</span>; <span class="tok-type">CAPACITY</span> + <span class="tok-number">3</span>]).<span class="tok-method">is_err</span>());
+    assert_eq!(pcm.<span class="tok-method">submit</span>(<span class="tok-number">2</span>, &amp;[<span class="tok-number">1</span>, <span class="tok-number">2</span>, <span class="tok-number">3</span>]).<span class="tok-method">unwrap</span>(), <span class="tok-number">3</span>);
+    assert_eq!(pcm.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;[<span class="tok-number">0</span>; <span class="tok-type">CAPACITY</span>]).<span class="tok-method">unwrap</span>(), <span class="tok-type">CAPACITY</span> <span class="tok-keyword">as</span> u64);
+    assert!(pcm.<span class="tok-method">drain</span>().<span class="tok-method">unwrap</span>());
+    assert!(pcm.<span class="tok-method">submit</span>(<span class="tok-number">0</span>, &amp;[<span class="tok-number">1</span>, <span class="tok-number">2</span>, <span class="tok-number">3</span>]).<span class="tok-method">is_err</span>());
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

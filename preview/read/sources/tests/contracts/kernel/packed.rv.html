@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/kernel/packed.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/kernel/packed.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-sdl-inputs-and-wave-streams">← Run contract tests</a></div><h1 class="read-file">tests/contracts/kernel/packed.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> native;
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_packed_rows</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> w = <span class="tok-number">1</span> + n % <span class="tok-number">13</span>;
+    <span class="tok-keyword">let</span> rows = <span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(w, <span class="tok-number">1</span>, <span class="tok-number">4</span> * w), <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> short = <span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(w, <span class="tok-number">1</span>, <span class="tok-number">2</span> * w), <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> triple = <span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(w, <span class="tok-number">1</span>, <span class="tok-number">3</span> * w), <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> argb = <span class="tok-method">pixel_format</span>(work, <span class="tok-number">0</span>, <span class="tok-number">0x16362004</span>);
+    <span class="tok-keyword">let</span> abgr = <span class="tok-method">pixel_format</span>(work, <span class="tok-number">32</span>, <span class="tok-number">0x16762004</span>);
+    <span class="tok-keyword">let</span> rgb565 = <span class="tok-method">pixel_format</span>(work, <span class="tok-number">64</span>, <span class="tok-number">0x15151002</span>);
+    <span class="tok-keyword">let</span> rgb24 = <span class="tok-method">pixel_format</span>(work, <span class="tok-number">96</span>, <span class="tok-number">0x17101803</span>);
+    <span class="tok-keyword">let</span> color = n &amp; <span class="tok-number">0xffffffff</span>;
+    <span class="tok-keyword">let</span> storage = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer."><span class="tok-method">region</span></a>(work, <span class="tok-number">128</span>, <span class="tok-number">4</span> * w);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w { native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order."><span class="tok-method">put_u32</span></a>(storage, i * <span class="tok-number">4</span>, <span class="tok-method">_draw</span>(n, i)); }
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(storage, <span class="tok-number">0</span>, color);
+    <span class="tok-keyword">let</span> pixels = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer."><span class="tok-method">view</span></a>(storage);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">copy</span> = <span class="tok-type">SdlCopy</span>(<span class="tok-number">0</span>, <span class="tok-number">0xffffffff</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> key = <span class="tok-type">SdlCopy</span>(<span class="tok-number">1024</span>, <span class="tok-number">0xffffffff</span>, color ^ <span class="tok-number">0xff000000</span>);
+    <span class="tok-keyword">if</span> !<span class="tok-method">sdl_packed_mode</span>(<span class="tok-number">32</span>, <span class="tok-number">0</span>) || <span class="tok-method">sdl_packed_mode</span>(<span class="tok-number">8</span>, <span class="tok-number">0</span>) || <span class="tok-method">sdl_packed_mode</span>(<span class="tok-number">16</span>, <span class="tok-number">16</span>) ||
+        <span class="tok-method">sdl_blit_packed</span>(pixels, rows, argb, native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out, <span class="tok-number">0</span>, <span class="tok-number">4</span> * w - <span class="tok-number">1</span>), rows, abgr, <span class="tok-keyword">copy</span>, <span class="tok-number">false</span>) ||
+        <span class="tok-method">sdl_blit_packed</span>(pixels, rows, argb, out, rows, b<span class="tok-string">&quot;&quot;</span>, <span class="tok-keyword">copy</span>, <span class="tok-number">true</span>) || !<span class="tok-method">guard</span>(out, <span class="tok-number">0</span>) ||
+        !<span class="tok-method">sdl_blit_packed</span>(pixels, rows, argb, out, rows, abgr, key, <span class="tok-number">false</span>) ||
+        native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int."><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), <span class="tok-number">0</span>) != <span class="tok-number">0xa5a5a5a5</span> || !<span class="tok-method">guard</span>(out, <span class="tok-number">4</span> * w) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;packed extent or key ignores alpha&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> !<span class="tok-method">sdl_blit_packed</span>(pixels, rows, argb, out, rows, abgr, <span class="tok-keyword">copy</span>, n % <span class="tok-number">2</span> == <span class="tok-number">0</span>) ||
+        !<span class="tok-method">sdl_blit_packed</span>(pixels, rows, argb, native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out, <span class="tok-number">64</span>, <span class="tok-number">2</span> * w), short, rgb565, <span class="tok-keyword">copy</span>, <span class="tok-number">false</span>) ||
+        !<span class="tok-method">sdl_blit_packed</span>(pixels, rows, argb, native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out, <span class="tok-number">128</span>, <span class="tok-number">3</span> * w), triple, rgb24, <span class="tok-keyword">copy</span>, <span class="tok-number">false</span>) ||
+        !<span class="tok-method">guard</span>(out, <span class="tok-number">128</span> + <span class="tok-number">3</span> * w) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;packed RGB conversion&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> reduced = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size."><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), <span class="tok-number">64</span>, <span class="tok-number">2</span> * w);
+    <span class="tok-keyword">let</span> rgb = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), <span class="tok-number">128</span>, <span class="tok-number">3</span> * w);
+    <span class="tok-keyword">if</span> !<span class="tok-method">sdl_blit_packed</span>(reduced, short, rgb565, native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out, <span class="tok-number">192</span>, <span class="tok-number">4</span> * w), rows, argb, <span class="tok-keyword">copy</span>, <span class="tok-number">false</span>) ||
+        !<span class="tok-method">sdl_blit_packed</span>(rgb, triple, rgb24, native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out, <span class="tok-number">256</span>, <span class="tok-number">4</span> * w), rows, argb, <span class="tok-keyword">copy</span>, <span class="tok-number">true</span>) ||
+        !<span class="tok-method">guard</span>(out, <span class="tok-number">256</span> + <span class="tok-number">4</span> * w) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;RGB expansion&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w {
+        <span class="tok-keyword">let</span> word = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(pixels, <span class="tok-number">4</span> * i);
+        <span class="tok-keyword">let</span> r = (word &gt;&gt; <span class="tok-number">16</span>) &amp; <span class="tok-number">255</span>;
+        <span class="tok-keyword">let</span> g = (word &gt;&gt; <span class="tok-number">8</span>) &amp; <span class="tok-number">255</span>;
+        <span class="tok-keyword">let</span> b = word &amp; <span class="tok-number">255</span>;
+        <span class="tok-keyword">let</span> want = (word &amp; <span class="tok-number">0xff00ff00</span>) | (b &lt;&lt; <span class="tok-number">16</span>) | r;
+        <span class="tok-keyword">let</span> bits = ((r &gt;&gt; <span class="tok-number">3</span>) &lt;&lt; <span class="tok-number">11</span>) | ((g &gt;&gt; <span class="tok-number">2</span>) &lt;&lt; <span class="tok-number">5</span>) | (b &gt;&gt; <span class="tok-number">3</span>);
+        <span class="tok-keyword">let</span> expanded = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), <span class="tok-number">192</span> + <span class="tok-number">4</span> * i);
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), i * <span class="tok-number">4</span>) != want || native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int."><span class="tok-method">u16</span></a>(reduced, <span class="tok-number">2</span> * i) != bits ||
+            native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255."><span class="tok-method">u8</span></a>(rgb, <span class="tok-number">3</span> * i) != r || native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(rgb, <span class="tok-number">3</span> * i + <span class="tok-number">1</span>) != g || native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(rgb, <span class="tok-number">3</span> * i + <span class="tok-number">2</span>) != b ||
+            (expanded &amp; <span class="tok-number">0xf8fcf8</span>) != (word &amp; <span class="tok-number">0xf8fcf8</span>) || expanded &gt;&gt; <span class="tok-number">24</span> != <span class="tok-number">255</span> ||
+            native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), <span class="tok-number">256</span> + <span class="tok-number">4</span> * i) != (word | <span class="tok-number">0xff000000</span>) {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;swizzle, RGB565 quantization or RGB24 order&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_generated_rows</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> argb = <span class="tok-number">0x16362004</span>;
+    <span class="tok-keyword">let</span> abgr = <span class="tok-number">0x16762004</span>;
+    <span class="tok-keyword">let</span> src = <span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(<span class="tok-number">1</span>, <span class="tok-number">1</span>, <span class="tok-number">4</span>), <span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> dst = <span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(<span class="tok-number">3</span>, <span class="tok-number">2</span>, <span class="tok-number">12</span>), <span class="tok-number">true</span>);
+    <span class="tok-keyword">let</span> rgba = n &amp; <span class="tok-number">0xffffffff</span>;
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(work, <span class="tok-number">0</span>, rgba);
+    <span class="tok-keyword">let</span> pixel = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(work), <span class="tok-number">0</span>, <span class="tok-number">4</span>);
+    <span class="tok-keyword">let</span> op = <span class="tok-type">SdlCopy</span>(<span class="tok-number">2048</span>, <span class="tok-number">0xffffffff</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_generated_mode</span>(argb, abgr, <span class="tok-number">0</span>) != <span class="tok-number">1</span> || <span class="tok-method">sdl_generated_mode</span>(argb, abgr, <span class="tok-number">1024</span>) != <span class="tok-number">0</span> ||
+        <span class="tok-method">sdl_generated_mode</span>(argb, argb, <span class="tok-number">19</span>) != <span class="tok-number">6</span> ||
+        <span class="tok-method">sdl_blit_generated</span>(pixel, src, argb, native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out, <span class="tok-number">0</span>, <span class="tok-number">23</span>), dst, argb, op) ||
+        <span class="tok-method">sdl_blit_generated</span>(pixel, src, argb, out, dst, argb, <span class="tok-type">SdlCopy</span>(<span class="tok-number">1</span>, <span class="tok-number">0</span>, <span class="tok-number">0</span>)) ||
+        !<span class="tok-method">guard</span>(out, <span class="tok-number">0</span>) || !<span class="tok-method">sdl_blit_generated</span>(pixel, src, <span class="tok-number">0x16462004</span>, out, dst, abgr, op) ||
+        !<span class="tok-method">guard</span>(out, <span class="tok-number">24</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;generated copy modes or extent&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> alpha = rgba &amp; <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> word = (alpha &lt;&lt; <span class="tok-number">24</span>) | (((rgba &gt;&gt; <span class="tok-number">8</span>) &amp; <span class="tok-number">255</span>) &lt;&lt; <span class="tok-number">16</span>) | (((rgba &gt;&gt; <span class="tok-number">16</span>) &amp; <span class="tok-number">255</span>) &lt;&lt; <span class="tok-number">8</span>) | (rgba &gt;&gt; <span class="tok-number">24</span>);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">6</span> {
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), <span class="tok-number">4</span> * i) != word {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;scaled RGBA to ABGR&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">let</span> opaque = <span class="tok-type">SdlCopy</span>(<span class="tok-number">0</span>, <span class="tok-number">0xffffffff</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> blend = <span class="tok-type">SdlCopy</span>(<span class="tok-number">16</span>, <span class="tok-number">0xffffffff</span>, <span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> !<span class="tok-method">sdl_blit_generated</span>(pixel, src, argb, out, src, argb, opaque) ||
+        native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), <span class="tok-number">0</span>) != rgba ||
+        !<span class="tok-method">sdl_blit_generated</span>(pixel, src, argb, out, src, argb, blend) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;generated direct copy or blend&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> a = rgba &gt;&gt; <span class="tok-number">24</span>;
+    <span class="tok-keyword">let</span> mixed = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out), <span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> mixed &gt;&gt; <span class="tok-number">24</span> != a + (<span class="tok-number">255</span> - a) * a / <span class="tok-number">255</span> {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;blended alpha&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> c <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+        <span class="tok-keyword">let</span> old = (rgba &gt;&gt; (<span class="tok-number">8</span> * c)) &amp; <span class="tok-number">255</span>;
+        <span class="tok-keyword">if</span> ((mixed &gt;&gt; (<span class="tok-number">8</span> * c)) &amp; <span class="tok-number">255</span>) != old * a / <span class="tok-number">255</span> + old * (<span class="tok-number">255</span> - a) / <span class="tok-number">255</span> {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report, b<span class="tok-string">&quot;independent product rounding&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+<span class="tok-comment">// Keyed 16-bit copies use the scalar pixel loop. The first pixel of</span>
+<span class="tok-comment">// every row matches the key and the second differs by exactly one bit.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_packed_keyed</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> w = <span class="tok-number">2</span>+<span class="tok-method">_draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">13</span>;
+    <span class="tok-keyword">let</span> h = <span class="tok-number">2</span>+<span class="tok-method">_draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">5</span>;
+    <span class="tok-keyword">let</span> sp = <span class="tok-number">2</span>*w+<span class="tok-method">_draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">5</span>;
+    <span class="tok-keyword">let</span> dp = <span class="tok-number">2</span>*w+<span class="tok-number">1</span>+<span class="tok-method">_draw</span>(n,<span class="tok-number">3</span>)%<span class="tok-number">5</span>;
+    <span class="tok-keyword">let</span> size = sp*(h-<span class="tok-number">1</span>)+<span class="tok-number">2</span>*w;
+    <span class="tok-keyword">let</span> total = dp*(h-<span class="tok-number">1</span>)+<span class="tok-number">2</span>*w;
+    <span class="tok-keyword">let</span> from = <span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(w,h,sp),n%<span class="tok-number">2</span> == <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> to = <span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(w,h,dp),n%<span class="tok-number">2</span> != <span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> rgb = <span class="tok-method">pixel_format</span>(work,<span class="tok-number">0</span>,<span class="tok-number">0x15151002</span>);
+    <span class="tok-keyword">let</span> bgr = <span class="tok-method">pixel_format</span>(work,<span class="tok-number">32</span>,<span class="tok-number">0x15551002</span>);
+    <span class="tok-keyword">let</span> key = n&amp;<span class="tok-number">0xffff</span>;
+    <span class="tok-keyword">let</span> op = <span class="tok-type">SdlCopy</span>(<span class="tok-number">1024</span>,<span class="tok-number">0xffffffff</span>,key);
+    <span class="tok-keyword">let</span> pixels = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work,<span class="tok-number">64</span>,size);
+    <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..h {
+        <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w {
+            <span class="tok-keyword">let</span> word = <span class="tok-keyword">if</span> x == <span class="tok-number">0</span> { key } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> x == <span class="tok-number">1</span> { key^<span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-method">_draw</span>(n,<span class="tok-number">4</span>+y*w+x)&amp;<span class="tok-number">0xffff</span> };
+            native.<a class="code-ref" href="../../../../module-native.html#native.put_u16" title="Store the low 16 bits of an integer in two bytes in host order."><span class="tok-method">put_u16</span></a>(pixels,y*sp+<span class="tok-number">2</span>*x,word);
+        }
+    }
+    <span class="tok-keyword">let</span> src = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(pixels);
+    <span class="tok-keyword">let</span> dst = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,<span class="tok-number">0</span>,total);
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_blit_packed</span>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(src,<span class="tok-number">0</span>,size-<span class="tok-number">1</span>),from,rgb,dst,to,bgr,op,<span class="tok-number">false</span>) ||
+       <span class="tok-method">sdl_blit_packed</span>(src,from,rgb,native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(dst,<span class="tok-number">0</span>,total-<span class="tok-number">1</span>),to,bgr,op,<span class="tok-number">true</span>) ||
+       <span class="tok-method">sdl_blit_packed</span>(src,from,native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(rgb,<span class="tok-number">0</span>,<span class="tok-number">31</span>),dst,to,bgr,op,<span class="tok-number">true</span>) ||
+       !<span class="tok-method">guard</span>(out,<span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;short keyed input, destination or pixel format&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> pass <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">2</span> {
+        <span class="tok-keyword">let</span> format = <span class="tok-keyword">if</span> pass == <span class="tok-number">0</span> { rgb } <span class="tok-keyword">else</span> { bgr };
+        native.<a class="code-ref" href="../../../../module-native.html#native.fill_u8" title="Repeat the low byte of value for count bytes starting at offset."><span class="tok-method">fill_u8</span></a>(out,<span class="tok-number">0</span>,total,<span class="tok-number">0xa5</span>);
+        <span class="tok-keyword">if</span> !<span class="tok-method">sdl_blit_packed</span>(src,from,rgb,dst,to,format,op,n%<span class="tok-number">3</span> == <span class="tok-number">0</span>) || !<span class="tok-method">guard</span>(out,total) {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;keyed copy with exact final row&quot;</span>);
+        }
+        <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..h {
+            <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w {
+                <span class="tok-keyword">let</span> word = native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int." tabindex="-1"><span class="tok-method">u16</span></a>(src,(h-<span class="tok-number">1</span>-y)*sp+<span class="tok-number">2</span>*x);
+                <span class="tok-keyword">let</span> swap = ((word&amp;<span class="tok-number">31</span>)&lt;&lt;<span class="tok-number">11</span>)|(word&amp;<span class="tok-number">0x07e0</span>)|(word&gt;&gt;<span class="tok-number">11</span>);
+                <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> word == key { <span class="tok-number">0xa5a5</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> pass == <span class="tok-number">0</span> { word } <span class="tok-keyword">else</span> { swap };
+                <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u16" title="Read an unsigned 16-bit value in host order and widen it to int." tabindex="-1"><span class="tok-method">u16</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(dst),y*dp+<span class="tok-number">2</span>*x) != expected {
+                    <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;keyed RGB565 preservation, channel order or row direction&quot;</span>);
+                }
+            }
+            <span class="tok-keyword">if</span> y+<span class="tok-number">1</span> &lt; h {
+                <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">2</span>*w..dp {
+                    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u8" title="Read a single unsigned byte as an int from 0 through 255." tabindex="-1"><span class="tok-method">u8</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(dst),y*dp+i) != <span class="tok-number">0xa5</span> {
+                        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;keyed copy changed row padding&quot;</span>);
+                    }
+                }
+            }
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+<span class="tok-comment">// A moved alpha byte, a new opaque alpha byte and a reserved byte obey</span>
+<span class="tok-comment">// different rules. Check independent lanes on odd and even row widths.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_swizzle_lanes</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> w = <span class="tok-number">1</span>+n%<span class="tok-number">127</span>;
+    <span class="tok-keyword">let</span> size = <span class="tok-number">4</span>*w;
+    <span class="tok-keyword">let</span> rows = <span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(w,<span class="tok-number">1</span>,size),<span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> argb = <span class="tok-method">pixel_format</span>(work,<span class="tok-number">0</span>,<span class="tok-number">0x16362004</span>);
+    <span class="tok-keyword">let</span> rgba = <span class="tok-method">pixel_format</span>(work,<span class="tok-number">32</span>,<span class="tok-number">0x16462004</span>);
+    <span class="tok-keyword">let</span> xrgb = <span class="tok-method">pixel_format</span>(work,<span class="tok-number">64</span>,<span class="tok-number">0x16161804</span>);
+    <span class="tok-keyword">let</span> xbgr = <span class="tok-method">pixel_format</span>(work,<span class="tok-number">96</span>,<span class="tok-number">0x16561804</span>);
+    <span class="tok-keyword">let</span> op = <span class="tok-type">SdlCopy</span>(<span class="tok-number">0</span>,<span class="tok-number">0xffffffff</span>,<span class="tok-number">0</span>);
+    <span class="tok-keyword">let</span> input = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work,<span class="tok-number">128</span>,size);
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w { native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(input,<span class="tok-number">4</span>*i,<span class="tok-method">_draw</span>(n,i)&amp;<span class="tok-number">0xffffffff</span>); }
+    <span class="tok-keyword">let</span> src = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(input);
+    <span class="tok-keyword">let</span> moved = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,<span class="tok-number">0</span>,size);
+    <span class="tok-keyword">let</span> opaque = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,size,size);
+    <span class="tok-keyword">let</span> saved = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,<span class="tok-number">2</span>*size,size);
+    <span class="tok-keyword">let</span> filled = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,<span class="tok-number">3</span>*size,size);
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_blit_packed</span>(native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(src,<span class="tok-number">0</span>,size-<span class="tok-number">1</span>),rows,argb,moved,rows,rgba,op,<span class="tok-number">false</span>) ||
+       <span class="tok-method">sdl_blit_packed</span>(src,rows,xrgb,native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,<span class="tok-number">0</span>,size-<span class="tok-number">1</span>),rows,xbgr,op,<span class="tok-number">true</span>) ||
+       !<span class="tok-method">guard</span>(out,<span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;short packed row changed the destination&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> !<span class="tok-method">sdl_blit_packed</span>(src,rows,argb,moved,rows,rgba,op,<span class="tok-number">false</span>) || !<span class="tok-method">guard</span>(out,size) ||
+       !<span class="tok-method">sdl_blit_packed</span>(src,rows,xrgb,opaque,rows,rgba,op,<span class="tok-number">false</span>) || !<span class="tok-method">guard</span>(out,<span class="tok-number">2</span>*size) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;relocating the alpha lane changed the span&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w { native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(saved,<span class="tok-number">4</span>*i,<span class="tok-method">_draw</span>(n,w+i)&amp;<span class="tok-number">0xffffffff</span>); }
+    <span class="tok-keyword">if</span> !<span class="tok-method">sdl_blit_packed</span>(src,rows,xrgb,saved,rows,xbgr,op,<span class="tok-number">false</span>) || !<span class="tok-method">guard</span>(out,<span class="tok-number">3</span>*size) ||
+       !<span class="tok-method">sdl_blit_packed</span>(src,rows,xrgb,filled,rows,xbgr,op,<span class="tok-number">true</span>) || !<span class="tok-method">guard</span>(out,<span class="tok-number">4</span>*size) ||
+       !<span class="tok-method">guard</span>(work,<span class="tok-number">128</span>+size) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;red and blue exchange changed the row span&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> same = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,<span class="tok-number">4</span>*size,size);
+    <span class="tok-keyword">if</span> !<span class="tok-method">sdl_blit_packed</span>(src,rows,argb,same,rows,argb,op,<span class="tok-number">true</span>) ||
+       !native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents."><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(same),src) || !<span class="tok-method">guard</span>(out,<span class="tok-number">5</span>*size) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;identity swizzle changed packed data or padding&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..w {
+        <span class="tok-keyword">let</span> word = <span class="tok-method">_draw</span>(n,i)&amp;<span class="tok-number">0xffffffff</span>;
+        <span class="tok-keyword">let</span> rgb = (word&amp;<span class="tok-number">0xffffff</span>)&lt;&lt;<span class="tok-number">8</span>;
+        <span class="tok-keyword">let</span> bgr = ((word&amp;<span class="tok-number">255</span>)&lt;&lt;<span class="tok-number">16</span>) | (word&amp;<span class="tok-number">0xff00</span>) | ((word&gt;&gt;<span class="tok-number">16</span>)&amp;<span class="tok-number">255</span>);
+        <span class="tok-keyword">let</span> pad = <span class="tok-method">_draw</span>(n,w+i)&amp;<span class="tok-number">0xff000000</span>;
+        <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(src,<span class="tok-number">4</span>*i) != word ||
+           native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(moved),<span class="tok-number">4</span>*i) != (rgb | (word&gt;&gt;<span class="tok-number">24</span>)) ||
+           native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(opaque),<span class="tok-number">4</span>*i) != (rgb | <span class="tok-number">255</span>) ||
+           native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(saved),<span class="tok-number">4</span>*i) != (bgr | pad) ||
+           native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(filled),<span class="tok-number">4</span>*i) != (bgr | <span class="tok-number">0xff000000</span>) {
+            <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;wrong color, alpha or reserved byte in packed pixel&quot;</span>);
+        }
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+
+<span class="tok-comment">// Reference the four ARGB bytes by channel. Tint is RGBA. SDL&#39;s generated</span>
+<span class="tok-comment">// multiply rounds each product down, while the general blit divides once.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">packed_blend_expected</span>(<span class="tok-type">int</span> src, <span class="tok-type">int</span> dst, <span class="tok-type">int</span> tint, <span class="tok-type">int</span> mode, <span class="tok-type">bool</span> generated) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> alpha = (src&gt;&gt;<span class="tok-number">24</span>)*(tint&amp;<span class="tok-number">255</span>)/<span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> old = dst&gt;&gt;<span class="tok-number">24</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <span class="tok-keyword">if</span> mode==<span class="tok-number">0</span> { alpha } <span class="tok-keyword">else</span> { old };
+    <span class="tok-keyword">if</span> mode==<span class="tok-number">16</span> || mode==<span class="tok-number">32</span> { out = (alpha*<span class="tok-number">255</span>+(<span class="tok-number">255</span>-alpha)*old)/<span class="tok-number">255</span>; }
+    out = out&lt;&lt;<span class="tok-number">24</span>;
+    <span class="tok-keyword">for</span> lane <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">3</span> {
+        <span class="tok-keyword">let</span> shift = <span class="tok-number">8</span>*lane;
+        <span class="tok-keyword">let</span> s = ((src&gt;&gt;shift)&amp;<span class="tok-number">255</span>)*((tint&gt;&gt;(shift+<span class="tok-number">8</span>))&amp;<span class="tok-number">255</span>)/<span class="tok-number">255</span>;
+        <span class="tok-keyword">let</span> d = (dst&gt;&gt;shift)&amp;<span class="tok-number">255</span>;
+        <span class="tok-comment">// Straight, premultiplied and product blends differ in the</span>
+        <span class="tok-comment">// factors applied to the two colors before saturation.</span>
+        <span class="tok-keyword">let</span> left = <span class="tok-keyword">if</span> mode==<span class="tok-number">16</span> || mode==<span class="tok-number">64</span> { alpha }
+            <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> mode==<span class="tok-number">256</span> || mode==<span class="tok-number">512</span> { d } <span class="tok-keyword">else</span> { <span class="tok-number">255</span> };
+        <span class="tok-keyword">let</span> right = <span class="tok-keyword">if</span> mode==<span class="tok-number">16</span> || mode==<span class="tok-number">32</span> || mode==<span class="tok-number">512</span> { <span class="tok-number">255</span>-alpha }
+            <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> mode==<span class="tok-number">64</span> || mode==<span class="tok-number">128</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+        <span class="tok-keyword">let</span> value = <span class="tok-keyword">if</span> mode==<span class="tok-number">512</span> &amp;&amp; !generated { (s*left+d*right)/<span class="tok-number">255</span> }
+            <span class="tok-keyword">else</span> { s*left/<span class="tok-number">255</span> + d*right/<span class="tok-number">255</span> };
+        <span class="tok-keyword">let</span> bounded = <span class="tok-keyword">if</span> value&gt;<span class="tok-number">255</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { value };
+        out = out | (bounded&lt;&lt;shift);
+    }
+    <span class="tok-keyword">return</span> out;
+}
+
+export <span class="tok-keyword">fn</span> <span class="tok-method">test_kernel_integer_blends</span>(<span class="tok-type">int</span> n, native.<span class="tok-type">View</span> data, native.<span class="tok-type">Buffer</span> out,
+    native.<span class="tok-type">Buffer</span> work, native.<span class="tok-type">Buffer</span> report) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> argb = <span class="tok-number">0x16362004</span>;
+    <span class="tok-keyword">let</span> format = <span class="tok-method">pixel_format</span>(work,<span class="tok-number">0</span>,argb);
+    <span class="tok-keyword">let</span> row = <span class="tok-type">SdlRows</span>(<span class="tok-type">SdlPlane</span>(<span class="tok-number">4</span>,<span class="tok-number">1</span>,<span class="tok-number">16</span>),<span class="tok-number">false</span>);
+    <span class="tok-keyword">let</span> pixels = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work,<span class="tok-number">32</span>,<span class="tok-number">16</span>);
+    <span class="tok-keyword">let</span> previous = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work,<span class="tok-number">48</span>,<span class="tok-number">16</span>);
+    <span class="tok-keyword">let</span> cache = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work,<span class="tok-number">64</span>,<span class="tok-number">0</span>);
+    <span class="tok-comment">// In the first pixel the two multiply terms are 2/255 and 254/255.</span>
+    <span class="tok-comment">// The second pixel forces saturation even with zero source alpha.</span>
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(pixels,<span class="tok-number">0</span>,<span class="tok-number">0x80010101</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(pixels,<span class="tok-number">4</span>,<span class="tok-number">0x00ffffff</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(pixels,<span class="tok-number">8</span>,n&amp;<span class="tok-number">0xffffffff</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(pixels,<span class="tok-number">12</span>,<span class="tok-method">_draw</span>(n,<span class="tok-number">0</span>)&amp;<span class="tok-number">0xffffffff</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(previous,<span class="tok-number">0</span>,<span class="tok-number">0x7f020202</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(previous,<span class="tok-number">4</span>,<span class="tok-number">0xffffffff</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(previous,<span class="tok-number">8</span>,<span class="tok-method">_draw</span>(n,<span class="tok-number">4</span>)&amp;<span class="tok-number">0xffffffff</span>);
+    native.<a class="code-ref" href="../../../../module-native.html#native.put_u32" title="Store the low 32 bits in four bytes using host order." tabindex="-1"><span class="tok-method">put_u32</span></a>(previous,<span class="tok-number">12</span>,<span class="tok-method">_draw</span>(n,<span class="tok-number">5</span>)&amp;<span class="tok-number">0xffffffff</span>);
+    <span class="tok-keyword">let</span> before = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(previous);
+    <span class="tok-keyword">let</span> src = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(pixels);
+    <span class="tok-keyword">let</span> short = native.<a class="code-ref" href="../../../../module-native.html#native.slice" title="Borrow a read-only window at a byte offset and size." tabindex="-1"><span class="tok-method">slice</span></a>(src,<span class="tok-number">0</span>,<span class="tok-number">15</span>);
+    <span class="tok-keyword">let</span> tiny = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,<span class="tok-number">4</span>,<span class="tok-number">15</span>);
+    <span class="tok-keyword">let</span> fast = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,<span class="tok-number">4</span>,<span class="tok-number">16</span>);
+    <span class="tok-keyword">let</span> slow = native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(out,<span class="tok-number">24</span>,<span class="tok-number">16</span>);
+    <span class="tok-keyword">let</span> op = <span class="tok-type">SdlCopy</span>(<span class="tok-number">512</span>,<span class="tok-number">0xffffffff</span>,<span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> <span class="tok-method">sdl_blit_generated</span>(short,row,argb,fast,row,argb,op) ||
+       <span class="tok-method">sdl_blit_generated</span>(src,row,argb,tiny,row,argb,op) ||
+       <span class="tok-method">sdl_blit_pixels</span>(short,row,format,b<span class="tok-string">&quot;&quot;</span>,slow,row,format,b<span class="tok-string">&quot;&quot;</span>,op,cache) ||
+       <span class="tok-method">sdl_blit_pixels</span>(src,row,format,b<span class="tok-string">&quot;&quot;</span>,tiny,row,format,b<span class="tok-string">&quot;&quot;</span>,op,cache) || !<span class="tok-method">guard</span>(out,<span class="tok-number">0</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;integer blend accepted short storage or wrote before validation&quot;</span>);
+    }
+    <span class="tok-keyword">for</span> kind <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">7</span> {
+        <span class="tok-keyword">let</span> mode = <span class="tok-keyword">if</span> kind==<span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">8</span>&lt;&lt;kind };
+        <span class="tok-keyword">for</span> mask <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4</span> {
+            <span class="tok-keyword">let</span> raw = <span class="tok-method">_draw</span>(n,<span class="tok-number">1</span>)&amp;<span class="tok-number">0xffffffff</span>;
+            <span class="tok-keyword">let</span> blend = <span class="tok-type">SdlCopy</span>(mode|mask,raw,<span class="tok-number">0</span>);
+            <span class="tok-comment">// Inactive factors are one, regardless of their stored byte.</span>
+            <span class="tok-keyword">let</span> rgb = <span class="tok-keyword">if</span> mask&amp;<span class="tok-number">1</span>==<span class="tok-number">0</span> { <span class="tok-number">0xffffff00</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+            <span class="tok-keyword">let</span> alpha = <span class="tok-keyword">if</span> mask&amp;<span class="tok-number">2</span>==<span class="tok-number">0</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+            <span class="tok-keyword">let</span> tint = raw|rgb|alpha;
+            <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges."><span class="tok-keyword">copy</span></a>(fast,<span class="tok-number">0</span>,before,<span class="tok-number">0</span>,<span class="tok-number">16</span>) || !native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(slow,<span class="tok-number">0</span>,before,<span class="tok-number">0</span>,<span class="tok-number">16</span>) {
+                <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;integer blend destination setup&quot;</span>);
+            }
+            <span class="tok-keyword">if</span> !<span class="tok-method">sdl_blit_generated</span>(src,row,argb,fast,row,argb,blend) ||
+               !<span class="tok-method">sdl_blit_pixels</span>(src,row,format,b<span class="tok-string">&quot;&quot;</span>,slow,row,format,b<span class="tok-string">&quot;&quot;</span>,blend,cache) {
+                <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;integer blend rejected exact storage&quot;</span>);
+            }
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4</span> {
+                <span class="tok-keyword">let</span> old = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(before,<span class="tok-number">4</span>*i);
+                <span class="tok-keyword">let</span> word = native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(src,<span class="tok-number">4</span>*i);
+                <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(fast),<span class="tok-number">4</span>*i)!=<span class="tok-method">packed_blend_expected</span>(word,old,tint,mode,<span class="tok-number">true</span>) ||
+                   native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(slow),<span class="tok-number">4</span>*i)!=<span class="tok-method">packed_blend_expected</span>(word,old,tint,mode,<span class="tok-number">false</span>) {
+                    <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;integer blend color, alpha or rounding&quot;</span>);
+                }
+            }
+        }
+    }
+    <span class="tok-comment">// Conflicting blend bits have no defined color operation. The</span>
+    <span class="tok-comment">// generated path must leave the destination intact in this case.</span>
+    <span class="tok-keyword">let</span> conflict = <span class="tok-type">SdlCopy</span>(<span class="tok-number">16</span> | (<span class="tok-number">32</span>&lt;&lt;(n%<span class="tok-number">5</span>)),<span class="tok-number">0xffffffff</span>,<span class="tok-number">0</span>);
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../../module-native.html#native.copy" title="Move size bytes from source offset from to destination offset to, including overlapping ranges." tabindex="-1"><span class="tok-keyword">copy</span></a>(fast,<span class="tok-number">0</span>,before,<span class="tok-number">0</span>,<span class="tok-number">16</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;conflicting blend destination setup&quot;</span>);
+    }
+    <span class="tok-method">sdl_blit_generated</span>(src,row,argb,fast,row,argb,conflict);
+    <span class="tok-keyword">if</span> !native.<a class="code-ref" href="../../../../module-native.html#native.equal" title="Compare two views for the same length and identical byte contents." tabindex="-1"><span class="tok-method">equal</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(fast),before) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;conflicting blend flags changed the destination&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out),<span class="tok-number">0</span>)!=<span class="tok-number">0xa5a5a5a5</span> || native.<a class="code-ref" href="../../../../module-native.html#native.u32" title="Load four bytes in host order and widen the unsigned value to int." tabindex="-1"><span class="tok-method">u32</span></a>(native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(out),<span class="tok-number">20</span>)!=<span class="tok-number">0xa5a5a5a5</span> ||
+       !<span class="tok-method">guard</span>(out,<span class="tok-number">40</span>) || !<span class="tok-method">guard</span>(work,<span class="tok-number">64</span>) {
+        <span class="tok-keyword">return</span> <span class="tok-method">violation</span>(report,b<span class="tok-string">&quot;integer blend changed padding&quot;</span>);
+    }
+    <span class="tok-keyword">return</span> <span class="tok-number">0</span>;
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

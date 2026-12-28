@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/web/shared_notes.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/web/shared_notes.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../web-forms.html#reconnect-a-second-editor">← Build a local CSV dashboard</a></div><h1 class="read-file">examples/web/shared_notes.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Two real loopback WebSocket clients edit a shared line of text. Hold</span>
+<span class="tok-comment">// back one acknowledgment, reconnect and rebuild the same document.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> json;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> net;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> task;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> webapp <span class="tok-keyword">as</span> w;
+
+<span class="tok-keyword">const</span> <span class="tok-type">IO_WAIT</span> = <span class="tok-number">15000</span>;
+json <span class="tok-keyword">struct</span> <span class="tok-type">Edit</span>(<span class="tok-type">text</span> stream, <span class="tok-type">int</span> sequence, <span class="tok-type">text</span> insert);
+json <span class="tok-keyword">struct</span> <span class="tok-type">Applied</span>(<span class="tok-type">text</span> stream, <span class="tok-type">int</span> sequence);
+<span class="tok-keyword">struct</span> <span class="tok-type">Link</span>(net.<span class="tok-type">WebSocket</span> server, net.<span class="tok-type">WebSocket</span> client);
+<span class="tok-keyword">eq</span> <span class="tok-keyword">struct</span> <span class="tok-type">Notes</span>(w.<span class="tok-type">RoomCursor</span> cursor, <span class="tok-type">text</span> line);
+
+<span class="tok-comment">// Connect and accept concurrently since each waits for the handshake.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">open_link</span>(net.<span class="tok-type">Listener</span> listener) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Link</span>&gt; {
+    <span class="tok-keyword">let</span> jobs = task.<a class="code-ref" href="../../../module-task.html#task.group" title="Create an empty group for jobs returning a common type."><span class="tok-method">group</span></a>();
+    task.<a class="code-ref" href="../../../module-task.html#task.submit" title="Start a named function, a stored function or a read-only closure on the supplied value."><span class="tok-method">submit</span></a>(jobs,listener,|room| net.<a class="code-ref" href="../../../module-net.html#net.ws_accept" title="Accept one plain WebSocket on a TCP listener."><span class="tok-method">ws_accept</span></a>(room,<span class="tok-type">IO_WAIT</span>));
+    <span class="tok-keyword">let</span> client = net.<a class="code-ref" href="../../../module-net.html#net.ws_connect" title="Open a ws:// or wss:// URL."><span class="tok-method">ws_connect</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;ws://</span><span class="tok-keyword">{</span>listener.address<span class="tok-keyword">}</span><span class="tok-string">/notes&quot;</span>,<span class="tok-type">IO_WAIT</span>)?;
+    <span class="tok-keyword">let</span> answer = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(task.<a class="code-ref" href="../../../module-task.html#task.next" title="Wait for the next job to finish."><span class="tok-method">next</span></a>(jobs)?,<span class="tok-string">&quot;missing subscription task&quot;</span>)?;
+    <span class="tok-keyword">let</span> server = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(answer?,<span class="tok-string">&quot;no WebSocket connection&quot;</span>)?;
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(<span class="tok-type">Link</span>(server,client))
+}
+
+<span class="tok-comment">// Only an explicit text message can commit a change or acknowledge it.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">receive_text</span>(net.<span class="tok-type">WebSocket</span> socket) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">let</span> item = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(net.<a class="code-ref" href="../../../module-net.html#net.ws_receive" title="Receive one net.Message with kind text, binary or close."><span class="tok-method">ws_receive</span></a>(socket,<span class="tok-type">IO_WAIT</span>)?,<span class="tok-string">&quot;WebSocket timeout&quot;</span>)?;
+    <span class="tok-keyword">if</span> item.kind != <span class="tok-string">&quot;text&quot;</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a text message&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(item.<span class="tok-type">text</span>)
+}
+
+<span class="tok-comment">// The client advances only when the edit follows the accepted version.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">apply_edit</span>(<span class="tok-type">Notes</span> notes, <span class="tok-type">Edit</span> edit) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Notes</span>&gt; {
+    <span class="tok-keyword">if</span> notes.cursor.stream != edit.stream || notes.cursor.sequence == ~<span class="tok-number">0</span> ||
+       edit.sequence != notes.cursor.sequence+<span class="tok-number">1</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;refresh the document&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">Notes</span>(w.<a class="code-ref" href="../../../module-webapp.html#webapp.RoomCursor" title="A cursor pairs a stream name with the last applied sequence."><span class="tok-type">RoomCursor</span></a>(edit.stream,edit.sequence),notes.line+edit.insert))
+}
+
+<span class="tok-comment">// Each text frame carries its stream generation and edit number.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">exchange</span>(<span class="tok-type">Link</span> link, <span class="tok-type">Edit</span> edit) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Edit</span>&gt; {
+    net.<a class="code-ref" href="../../../module-net.html#net.ws_text" title="Send one UTF-8 text message of up to 4 MiB."><span class="tok-method">ws_text</span></a>(link.server,json.<a class="code-ref" href="../../../module-json.html#json.encode_record" title="Serialize a typed value directly as compact JSON."><span class="tok-method">encode_record</span></a>(edit)?,<span class="tok-type">IO_WAIT</span>)?;
+    <span class="tok-keyword">let</span> wire: <span class="tok-type">Edit</span> = json.<a class="code-ref" href="../../../module-json.html#json.decode" title="Deserialize JSON text into the type inferred from the surrounding RustV code or specify it directly with json.decode::&lt;Config&gt;(raw)."><span class="tok-method">decode</span></a>(<span class="tok-method">receive_text</span>(link.client)?)?;
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(wire)
+}
+
+<span class="tok-comment">// The server checks the acknowledgment against the page it actually sent.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">transfer</span>(<span class="tok-type">Link</span> link, w.<span class="tok-type">RoomPage</span> page, <span class="tok-keyword">mut</span> <span class="tok-type">Notes</span> notes) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Notes</span>&gt; {
+    <span class="tok-keyword">if</span> notes.cursor != page.after { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected start of page&quot;</span>); }
+    <span class="tok-keyword">for</span> i, part <span class="tok-keyword">in</span> page.messages {
+        <span class="tok-keyword">let</span> edit = <span class="tok-type">Edit</span>(page.after.stream,page.after.sequence+i+<span class="tok-number">1</span>,part);
+        notes = <span class="tok-method">apply_edit</span>(notes,<span class="tok-method">exchange</span>(link,edit)?)?;
+    }
+    <span class="tok-keyword">let</span> reply = <span class="tok-type">Applied</span>(notes.cursor.stream,notes.cursor.sequence);
+    net.<a class="code-ref" href="../../../module-net.html#net.ws_text" title="Send one UTF-8 text message of up to 4 MiB." tabindex="-1"><span class="tok-method">ws_text</span></a>(link.client,json.<a class="code-ref" href="../../../module-json.html#json.encode_record" title="Serialize a typed value directly as compact JSON." tabindex="-1"><span class="tok-method">encode_record</span></a>(reply)?,<span class="tok-type">IO_WAIT</span>)?;
+    <span class="tok-keyword">let</span> ack: <span class="tok-type">Applied</span> = json.<a class="code-ref" href="../../../module-json.html#json.decode" title="Deserialize JSON text into the type inferred from the surrounding RustV code or specify it directly with json.decode::&lt;Config&gt;(raw)." tabindex="-1"><span class="tok-method">decode</span></a>(<span class="tok-method">receive_text</span>(link.server)?)?;
+    <span class="tok-keyword">if</span> ack.stream != page.cursor.stream || ack.sequence != page.cursor.sequence {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected acknowledgment&quot;</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(notes)
+}
+
+<span class="tok-comment">// Keep the delivery receipt at the server. A failed exchange leaves the</span>
+<span class="tok-comment">// subscriber in place until the caller retries or retires its connection.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">deliver</span>(w.<span class="tok-type">Room</span> state, w.<span class="tok-type">RoomReader</span> reader, <span class="tok-type">Link</span> link, <span class="tok-type">Notes</span> notes) -&gt; <span class="tok-type">result</span>&lt;(w.<span class="tok-type">Room</span>,<span class="tok-type">Notes</span>)&gt; {
+    <span class="tok-keyword">let</span> delivery = w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_read" title="Request 1 to 16,384 messages for a live reader."><span class="tok-method">room_read</span></a>(state,reader,<span class="tok-number">2</span>)?;
+    <span class="tok-keyword">let</span> updated = <span class="tok-method">transfer</span>(link,delivery.page,notes)?;
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_ack" title="Apply a delivery after the client confirms it processed the page."><span class="tok-method">room_ack</span></a>(state,delivery)?,updated))
+}
+
+<span class="tok-comment">// The receiver completes the close handshake before the next connection.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">close_link</span>(<span class="tok-type">Link</span> link) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    net.<a class="code-ref" href="../../../module-net.html#net.ws_close" title="Send a close frame and release the shared socket."><span class="tok-method">ws_close</span></a>(link.server,<span class="tok-type">IO_WAIT</span>)?;
+    <span class="tok-keyword">let</span> last = <a class="code-ref" href="../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(net.<a class="code-ref" href="../../../module-net.html#net.ws_receive" title="Receive one net.Message with kind text, binary or close." tabindex="-1"><span class="tok-method">ws_receive</span></a>(link.client,<span class="tok-type">IO_WAIT</span>)?,<span class="tok-string">&quot;missing close&quot;</span>)?;
+    <span class="tok-keyword">if</span> last.kind != <span class="tok-string">&quot;close&quot;</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected end of connection&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">shared_notes</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Notes</span>&gt; {
+    <span class="tok-keyword">let</span> listener = net.<a class="code-ref" href="../../../module-net.html#net.tcp_listen" title="Bind a numeric address such as 127.0.0.1:0 or [::1]:0."><span class="tok-method">tcp_listen</span></a>(<span class="tok-string">&quot;127.0.0.1:0&quot;</span>)?;
+    defer net.<a class="code-ref" href="../../../module-net.html#net.listener_close" title="Stop accepting connections on all copies of a listener."><span class="tok-method">listener_close</span></a>(listener);
+    <span class="tok-keyword">let</span> desk = <span class="tok-method">open_link</span>(listener)?;
+    <span class="tok-keyword">let</span> tablet = <span class="tok-method">open_link</span>(listener)?;
+    <span class="tok-keyword">let</span> start = w.<a class="code-ref" href="../../../module-webapp.html#webapp.room" title="Start a new history at sequence zero."><span class="tok-method">room</span></a>(<span class="tok-string">&quot;Notes_1&quot;</span>,w.<a class="code-ref" href="../../../module-webapp.html#webapp.RoomLimits" title="The four fields count live readers, retained messages, pending edits per reader and total retained payload bytes."><span class="tok-type">RoomLimits</span></a>(<span class="tok-number">2</span>,<span class="tok-number">6</span>,<span class="tok-number">2</span>,<span class="tok-number">1024</span>))?;
+    <span class="tok-keyword">let</span> original = <span class="tok-type">Notes</span>(w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_state" title="Read the number of retained messages, their bytes_used and the number of active readers."><span class="tok-method">room_state</span></a>(start).latest,<span class="tok-string">&quot;&quot;</span>);
+    <span class="tok-keyword">let</span> (one,editor) = w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_join" title="Pass none() for future messages only, or some(cursor) to resume after a saved edit."><span class="tok-method">room_join</span></a>(start,<span class="tok-string">&quot;desk&quot;</span>,<a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>())?;
+    <span class="tok-keyword">let</span> (two,idle) = w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_join" title="Pass none() for future messages only, or some(cursor) to resume after a saved edit." tabindex="-1"><span class="tok-method">room_join</span></a>(one,<span class="tok-string">&quot;tablet&quot;</span>,<a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>())?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> state = two;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> active = original;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> saved = original;
+    <span class="tok-keyword">for</span> i, word <span class="tok-keyword">in</span> [<span class="tok-string">&quot;Plan&quot;</span>, <span class="tok-string">&quot; a&quot;</span>, <span class="tok-string">&quot; trip&quot;</span>, <span class="tok-string">&quot; to&quot;</span>, <span class="tok-string">&quot; 東京&quot;</span>] {
+        <span class="tok-keyword">let</span> update = w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_publish" title="Append one complete message up to 1 MiB and within the room&#39;s byte budget."><span class="tok-method">room_publish</span></a>(state,word)?;
+        <span class="tok-keyword">let</span> (advanced,document) = <span class="tok-method">deliver</span>(update.state,editor,desk,active)?;
+        active = document;
+        state = advanced;
+        <span class="tok-keyword">if</span> i == <span class="tok-number">0</span> {
+            <span class="tok-comment">// Save an application checkpoint with the exact stream cursor.</span>
+            saved = active;
+            <span class="tok-keyword">let</span> pending = w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_read" title="Request 1 to 16,384 messages for a live reader." tabindex="-1"><span class="tok-method">room_read</span></a>(state,idle,<span class="tok-number">1</span>)?;
+            <span class="tok-keyword">let</span> cursor = pending.page.cursor;
+            <span class="tok-comment">// The tablet receives the very same frame and loses its</span>
+            <span class="tok-comment">// connection before it can commit the edit or acknowledge it.</span>
+            <span class="tok-method">exchange</span>(tablet,<span class="tok-type">Edit</span>(cursor.stream,cursor.sequence,pending.page.messages[<span class="tok-number">0</span>]))?;
+        }
+        <span class="tok-keyword">if</span> i == <span class="tok-number">2</span> {
+            <span class="tok-keyword">if</span> update.dropped != [idle] { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;slow tablet still subscribed&quot;</span>); }
+            <span class="tok-method">close_link</span>(tablet)?;
+        }
+    }
+    <span class="tok-keyword">let</span> again = <span class="tok-method">open_link</span>(listener)?;
+    <span class="tok-comment">// Replay a page to get within the two-message live queue limit.</span>
+    <span class="tok-keyword">let</span> earlier = w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_replay" title="Request 1 to 16,384 messages after a RoomCursor(stream, sequence) without subscribing."><span class="tok-method">room_replay</span></a>(state,saved.cursor,<span class="tok-number">2</span>)?;
+    <span class="tok-keyword">let</span> recovered = <span class="tok-method">transfer</span>(again,earlier,saved)?;
+    <span class="tok-keyword">let</span> (joined,reader) = w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_join" title="Pass none() for future messages only, or some(cursor) to resume after a saved edit." tabindex="-1"><span class="tok-method">room_join</span></a>(state,<span class="tok-string">&quot;tablet&quot;</span>,<a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(recovered.cursor))?;
+    <span class="tok-keyword">let</span> (synced,<span class="tok-keyword">copy</span>) = <span class="tok-method">deliver</span>(joined,reader,again,recovered)?;
+    <span class="tok-keyword">if</span> <span class="tok-keyword">copy</span> != active { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;replay changed the document&quot;</span>); }
+    <span class="tok-keyword">let</span> update = w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_publish" title="Append one complete message up to 1 MiB and within the room&#39;s byte budget." tabindex="-1"><span class="tok-method">room_publish</span></a>(synced,<span class="tok-string">&quot;!&quot;</span>)?;
+    <span class="tok-keyword">let</span> (published,latest) = <span class="tok-method">deliver</span>(update.state,editor,desk,active)?;
+    <span class="tok-keyword">let</span> (confirmed,replica) = <span class="tok-method">deliver</span>(published,reader,again,<span class="tok-keyword">copy</span>)?;
+    <span class="tok-keyword">if</span> latest != replica { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;documents diverged after reconnect&quot;</span>); }
+    <span class="tok-keyword">let</span> left = w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_leave" title="Remove a live reader while retaining the history."><span class="tok-method">room_leave</span></a>(w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_leave" title="Remove a live reader while retaining the history." tabindex="-1"><span class="tok-method">room_leave</span></a>(confirmed,editor)?,reader)?;
+    <span class="tok-method">close_link</span>(desk)?;
+    <span class="tok-method">close_link</span>(again)?;
+    <span class="tok-keyword">if</span> w.<a class="code-ref" href="../../../module-webapp.html#webapp.room_state" title="Read the number of retained messages, their bytes_used and the number of active readers." tabindex="-1"><span class="tok-method">room_state</span></a>(left).readers != <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;a reader stayed behind&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(latest)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_shared_notes</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> final = <span class="tok-method">shared_notes</span>()?;
+    test.<a class="code-ref" href="../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(final.line,<span class="tok-string">&quot;Plan a trip to 東京!&quot;</span>);
+    test.<a class="code-ref" href="../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(final.cursor,w.<a class="code-ref" href="../../../module-webapp.html#webapp.RoomCursor" title="A cursor pairs a stream name with the last applied sequence." tabindex="-1"><span class="tok-type">RoomCursor</span></a>(<span class="tok-string">&quot;Notes_1&quot;</span>,<span class="tok-number">6</span>));
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_edit_order</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> notes = <span class="tok-type">Notes</span>(w.<a class="code-ref" href="../../../module-webapp.html#webapp.RoomCursor" title="A cursor pairs a stream name with the last applied sequence." tabindex="-1"><span class="tok-type">RoomCursor</span></a>(<span class="tok-string">&quot;Notes_1&quot;</span>,<span class="tok-number">4</span>),<span class="tok-string">&quot;text&quot;</span>);
+    <span class="tok-keyword">for</span> wrong <span class="tok-keyword">in</span> [<span class="tok-type">Edit</span>(<span class="tok-string">&quot;Notes_2&quot;</span>,<span class="tok-number">5</span>,<span class="tok-string">&quot;!&quot;</span>),<span class="tok-type">Edit</span>(<span class="tok-string">&quot;Notes_1&quot;</span>,<span class="tok-number">4</span>,<span class="tok-string">&quot;!&quot;</span>),<span class="tok-type">Edit</span>(<span class="tok-string">&quot;Notes_1&quot;</span>,<span class="tok-number">6</span>,<span class="tok-string">&quot;!&quot;</span>)] {
+        test.<a class="code-ref" href="../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(<span class="tok-method">apply_edit</span>(notes,wrong)),<span class="tok-string">&quot;accepted an unrelated edit&quot;</span>);
+    }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> synced = <span class="tok-method">shared_notes</span>()?;
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;Desk and tablet at revision </span><span class="tok-keyword">{</span>synced.cursor.sequence<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(synced.line);
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

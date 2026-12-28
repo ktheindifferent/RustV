@@ -4,7 +4,9 @@ use std http;
 fn catalog() -> result<w.Service> {
     let route = w.Route("item", "GET", "/items/:id");
     let id = w.Param("id", w.Location::Path, w.Format::Unsigned, true, 1, 999);
-    w.service([w.Endpoint(route, [id], 0)])
+    let item = w.Param("title", w.Location::Json, w.Format::String, true, 1, 80);
+    let service = w.service([w.Endpoint(route, [id], 0)])?;
+    w.responses(service, "item", [w.Response(200, "Item", [item], 512)])
 }
 
 fn detail(http.Request request) -> result<http.Reply> {
@@ -20,7 +22,14 @@ fn detail(http.Request request) -> result<http.Reply> {
         return http.plain(400, "Bad parameters");
     };
     let id = option_ok_or(map_get(call.args.numbers, "id"), "missing id")?;
-    http.plain(200, f"Item {id}")
+    let mut fields = w.arguments();
+    put(fields.strings, "title", f"Item {id}");
+    http.service_reply(api, call.name, 200, fields)
+}
+
+fn read_title(http.Response reply) -> result<text> {
+    let fields = http.service_result(catalog()?, "item", reply)?;
+    option_ok_or(map_get(fields.strings, "title"), "missing title")
 }
 
 fn main() -> result<unit> {

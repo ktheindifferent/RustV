@@ -39,22 +39,31 @@ updating the SDK, regenerate the Rust source before rebuilding the host.</p>
     <span class="tok-keyword">return</span> <span class="tok-type">Body</span>(lantern.<a class="code-ref" href="module-lantern.html#lantern.add3" title="Sum corresponding coordinates to translate a point or combine three-dimensional vectors."><span class="tok-method">add3</span></a>(body.position, delta), body.velocity);
 }
 </code></pre>
-<p>The <a href="sources/examples/embedded/host.rs.html">host</a> implements <code>host.delta()</code> and a test for <code>step</code>. The complete example also defines <code>main</code> to print the position. Change the velocity or time step and run it again. The <a href="lessons/perspective.html">perspective lesson</a> lets you explore these vectors right in the browser.</p>
+<p>The <a href="sources/examples/embedded/host.rv.html">native RustV host</a> implements <code>host.delta()</code> and a test for <code>step</code>. The complete example also defines <code>main</code> to print the position. Change the velocity or time step and run it again. The <a href="lessons/perspective.html">perspective lesson</a> lets you explore these vectors right in the browser.</p>
 <h3 id="native-lanternengine-application">Native LanternEngine application</h3>
 <p>With a <a href="lantern.html#build-the-development-sdk">LanternEngine SDK</a>, build the example from the SDK root. The Linux archive contains the compiler backend, linker and matching libraries.</p>
 <pre><code tabindex="0" class="language-sh">./rustv1 --lantern
-./rustv1 build -O --lantern-host examples/embedded/host.rs \
+./rustv1 build -O --lantern-host examples/embedded/host.rv \
     examples/embedded/motion.rv -o motion
 ./motion
-./rustv1 build --lantern-host examples/embedded/host.rs --test \
+./rustv1 build --lantern-host examples/embedded/host.rv --test \
     examples/embedded/motion.rv -o motion-tests
 ./motion-tests
 </code></pre>
-<p>The first executable prints <code>2.0</code>. The second runs the host's Rust test against the RustV function. More than one <code>.rv</code> file can follow the host. Put <code>--test</code> immediately after the host path. Place <code>-O</code> before <code>--lantern-host</code> to optimize the program with integer overflow checks enabled.</p>
-<p>The compiler includes the host source at the crate root, sets <code>cfg(rustv_host)</code>, emits <code>pub mod rustv</code> and supplies an entry point for your RustV <code>main</code>. A host file supplies items, without a second <code>main</code> or crate-level inner attributes. Relative modules and <code>include_bytes!</code> assets resolve from the host source. The backend uses Rust 2024. The full SDK provides <code>lantern_engine</code>, <code>serde</code> with derive support, <code>serde_json</code>, <code>url</code>, <code>rustv_std</code> and <code>rustv_modules</code>. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by <code>env!</code> yourself.</p>
+<p>The first executable prints <code>2.0</code>. The second runs the native RustV host's test against the RustV function. More than one <code>.rv</code> file can follow the host. Put <code>--test</code> immediately after the host path. Place <code>-O</code> before <code>--lantern-host</code> to optimize the program with integer overflow checks enabled.</p>
+<p>For a native <code>.rv</code> host, the compiler translates the file first. You can still pass your own <code>.rs</code> file to <code>--lantern-host</code>. The compiler includes the host source at the crate root, sets <code>cfg(rustv_host)</code>, emits <code>pub mod rustv</code> and supplies an entry point for your RustV <code>main</code>. A host file supplies items, without a second <code>main</code> or crate-level inner attributes. Relative modules and <code>include_bytes!</code> assets resolve from the host source. The backend uses Rust 2024. The full SDK provides <code>lantern_engine</code>, <code>url</code>, <code>rustv_std</code> and <code>rustv_modules</code>. Use <code>make serde-sdk</code> and <code>build/serde-sdk/rustv</code> for a host that needs <code>serde</code> with derive support or <code>serde_json</code>. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by <code>env!</code> yourself.</p>
 <p>For hosts upgrading from 0.0.9, replace the standalone <code>png</code> import with
 <a href="lantern.html#use-the-engine-codecs">Lantern’s texture and capture methods</a>
-and change <code>reqwest::Url</code> to <code>url::Url</code>.
+and change <code>reqwest::Url</code> to <code>url::Url</code>. The SDK host interface uses
+the <a href="module-url.html">RustV URL parser</a>. Use <code>Url::parse</code> or <code>str::parse</code>,
+<code>join</code>, <code>as_str</code>, <code>to_string</code> and <code>into_string</code>. The host can read the
+scheme, authority, username, password, host, domain, port, path, path
+segments, query and fragment. <code>set_query</code> and <code>set_fragment</code> accept
+<code>Some(&quot;&quot;)</code> for an empty component and <code>None</code> to remove it.</p>
+<p>For Rust code that requires other interfaces from the external <code>url</code>
+crate, such as its form encoder or filesystem conversions, declare that
+crate in the host's Cargo project and <a href="embedded.html#existing-rust-or-webassembly-application">embed the RustV module</a>.
+The precompiled SDK host interface supplies the methods above. Normalization follows <code>std url</code>. In an opaque path that ends in a space before <code>?</code> or <code>#</code>, the final space becomes <code>%20</code>.
 For a blocking text request from a synchronous host thread, use the
 <a href="module-http.html">SDK client</a>. The example uses the same timeout and
 redirect rules as <a href="module-http.html#http.get_text"><code>http.get_text</code></a>.</p>
@@ -67,9 +76,15 @@ the returned text with <code>serde_json::from_str</code>. Hosts that depend on
 other <code>reqwest</code> APIs need a separate Cargo build with that dependency.</p>
 <p>Host builds recompile even if the <code>.rv</code> sources are unchanged, because assets and sibling Rust modules can change independently. The native compiler exposes the SDK's engine commit as <code>env!(&quot;RUSTV_LANTERN_REVISION&quot;)</code> and <code>cfg(rustv_lantern_revision = &quot;...&quot;)</code>. Both use the full commit ID. Treat the host as trusted native code. The RustV module forbids unsafe Rust, while the application's own Rust items retain their normal permissions. The engine repository is public. Keep this development SDK and built programs within the project.</p>
 <h3 id="existing-rust-or-webassembly-application">Existing Rust or WebAssembly application</h3>
-<p>The regular development compiler can emit just the RustV module. Use the <a href="sources/examples/embedded/caller.rs.html">caller</a> with an installed Rust compiler for a minimal example. Run inside a writable copy of the examples directory.</p>
-<pre><code tabindex="0" class="language-sh">cp -R examples/embedded motion-example
-./rustv1 emit-sync motion-example/motion.rv -o motion-example/motion.rs
+<p>A Rust application can include the generated module directly. The
+<a href="sources/examples/embedded/caller.rv.html">caller</a> uses the same
+<a href="sources/examples/embedded/host.rv.html">host callback</a> as the Lantern example.
+With an installed Rust compiler, generate all three files in a new
+directory. Run these commands from the SDK root.</p>
+<pre><code tabindex="0" class="language-sh">mkdir motion-example
+./rustv1 project lower examples/embedded/host.rv &gt; motion-example/host.rs
+./rustv1 project lower examples/embedded/caller.rv &gt; motion-example/caller.rs
+./rustv1 emit-sync examples/embedded/motion.rv -o motion-example/motion.rs
 rustc --edition=2024 motion-example/caller.rs -o motion
 ./motion
 </code></pre>
@@ -459,7 +474,7 @@ works in a <a href="toolchain.html">portable Rust host</a> with <code>--rust-hos
 </tr>
 <tr>
 <td>Compute and analyze</td>
-<td><a href="module-geo.html">geo</a>, <a href="module-math.html">math</a>, <a href="module-matrix.html">matrix</a>, <a href="module-autodiff.html">autodiff</a>, <a href="module-neural.html">neural</a>, <a href="module-safetensors.html">safetensors</a>, <a href="module-numeric.html">numeric</a>, <a href="module-tensor.html">tensor</a>, <a href="module-vision.html">vision</a>, <a href="module-tokenizer.html">tokenizer</a>, <a href="module-transformer.html">transformer</a>, <a href="module-random.html#topic-replay-any-turn">seeded random draws and noise</a>, <a href="module-stats.html#topic-measure-variation-in-a-moving-window">numerical statistics</a></td>
+<td><a href="module-decimal.html">decimal</a>, <a href="module-geo.html">geo</a>, <a href="module-math.html">math</a>, <a href="module-matrix.html">matrix</a>, <a href="module-autodiff.html">autodiff</a>, <a href="module-neural.html">neural</a>, <a href="module-safetensors.html">safetensors</a>, <a href="module-numeric.html">numeric</a>, <a href="module-tensor.html">tensor</a>, <a href="module-vision.html">vision</a>, <a href="module-tokenizer.html">tokenizer</a>, <a href="module-transformer.html">transformer</a>, <a href="module-random.html#topic-replay-any-turn">seeded random draws and noise</a>, <a href="module-stats.html#topic-measure-variation-in-a-moving-window">numerical statistics</a></td>
 </tr>
 <tr>
 <td>Convert UTF-8, UTF-16, integers, hex and Base64</td>

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/ids_sequence.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/ids_sequence.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-identifier-encodings">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/ids_sequence.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Supply previous values and a clock directly so carries and backwards</span>
+<span class="tok-comment">// steps can be repeated without waiting for a live generator to wrap.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> task;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span> <span class="tok-keyword">as</span> utf8;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_identifier_carries</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> ms = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">0xfffffffffffe</span>;
+        <span class="tok-keyword">let</span> trailing = n%<span class="tok-number">11</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> field = <span class="tok-method">sample_bytes</span>(n,<span class="tok-number">10</span>);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">10</span>-trailing..<span class="tok-number">10</span> { field[i] = <span class="tok-number">255</span>; }
+        <span class="tok-keyword">if</span> trailing &lt; <span class="tok-number">10</span> { field[<span class="tok-number">9</span>-trailing] = <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">255</span>; }
+        <span class="tok-keyword">let</span> prior = <span class="tok-method">ulid_from_parts</span>(ms,field)?;
+        <span class="tok-keyword">for</span> now <span class="tok-keyword">in</span> [ms,ms-<span class="tok-number">1</span>,<span class="tok-number">0</span>] {
+            <span class="tok-keyword">let</span> step = <span class="tok-method">_advance</span>(prior,now);
+            <span class="tok-keyword">if</span> trailing == <span class="tok-number">10</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(step,<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;Ulid random bits would overflow&quot;</span>));
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = field;
+                expected[<span class="tok-number">9</span>-trailing] += <span class="tok-number">1</span>;
+                <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">10</span>-trailing..<span class="tok-number">10</span> { expected[i] = <span class="tok-number">0</span>; }
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(step,<span class="tok-method">ulid_from_parts</span>(ms,expected));
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(step? &gt; prior,<span class="tok-string">&quot;monotonic ULID&quot;</span>);
+            }
+        }
+        <span class="tok-comment">// A new millisecond can always start a new sequence.</span>
+        <span class="tok-keyword">let</span> fresh = <span class="tok-method">_advance</span>(prior,ms+<span class="tok-number">1</span>)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">ulid_ms</span>(fresh),ms+<span class="tok-number">1</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(fresh &gt; prior,<span class="tok-string">&quot;next millisecond&quot;</span>);
+
+        <span class="tok-comment">// The ObjectId counter instead wraps within its three bytes.</span>
+        <span class="tok-keyword">let</span> base = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)/<span class="tok-number">0x1000000</span>*<span class="tok-number">0x1000000</span>;
+        <span class="tok-keyword">let</span> count = [<span class="tok-number">0</span>,<span class="tok-number">255</span>,<span class="tok-number">65535</span>,<span class="tok-number">0xfffffe</span>,<span class="tok-number">0xffffff</span>,n%<span class="tok-number">0x1000000</span>][n%<span class="tok-number">6</span>];
+        <span class="tok-keyword">let</span> updated = <span class="tok-method">_suffix</span>(n,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>((n,base+count)));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(updated/<span class="tok-number">0x1000000</span>,base/<span class="tok-number">0x1000000</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(updated%<span class="tok-number">0x1000000</span>,(count+<span class="tok-number">1</span>)%<span class="tok-number">0x1000000</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_identifier_symbol_cycles</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> width = <span class="tok-number">2</span>+n%<span class="tok-number">127</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> alphabet = <span class="tok-string">&quot;&quot;</span>;
+        <span class="tok-keyword">let</span> start = <span class="tok-method">draw</span>(n,<span class="tok-number">3</span>)%width;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width { <a class="code-ref" href="../../../../module-core.html#text_push_codepoint" title="Append one Unicode scalar to a mutable text buffer."><span class="tok-method">text_push_codepoint</span></a>(alphabet,(start+i)%width); }
+        <span class="tok-comment">// Descend through every byte. Only whole alphabet cycles are</span>
+        <span class="tok-comment">// usable, including when the width does not divide 256.</span>
+        <span class="tok-keyword">let</span> used = (<span class="tok-number">256</span>/width)*width;
+        <span class="tok-keyword">let</span> length = <span class="tok-number">2</span>*used+<span class="tok-number">1</span>;
+        <span class="tok-comment">// Preserve the offset over short reads. Restarting at 255</span>
+        <span class="tok-comment">// could supply only rejected bytes on every subsequent read.</span>
+        <span class="tok-keyword">let</span> cursor: task.<span class="tok-type">Slot</span>&lt;<span class="tok-type">int</span>&gt; = task.<a class="code-ref" href="../../../../module-task.html#task.slot" title="Create a shared slot with revision zero and no value."><span class="tok-method">slot</span></a>();
+        <span class="tok-keyword">let</span> value = <span class="tok-method">_nanoid</span>(length,alphabet,|size| {
+            <span class="tok-keyword">let</span> saved = task.<a class="code-ref" href="../../../../module-task.html#task.slot_read" title="Snapshot a slot’s revision and optional value together."><span class="tok-method">slot_read</span></a>(cursor);
+            <span class="tok-keyword">let</span> offset = <a class="code-ref" href="../../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(saved.value,<span class="tok-number">0</span>);
+            <span class="tok-keyword">if</span> size == <span class="tok-number">0</span> || size &gt; <span class="tok-number">2</span>*length+<span class="tok-number">16</span> || offset &gt;= <span class="tok-number">1024</span> {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected symbol request&quot;</span>);
+            }
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(task.<a class="code-ref" href="../../../../module-task.html#task.slot_publish" title="Store the supplied value and increment the revision only if it equals expected."><span class="tok-method">slot_publish</span></a>(cursor,saved.revision,offset+size),<span class="tok-string">&quot;save next offset&quot;</span>);
+            <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer."><span class="tok-method">from_octets</span></a>([<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..size { <span class="tok-number">255</span>-(offset+i)%<span class="tok-number">256</span> }]),<span class="tok-string">&quot;source bytes&quot;</span>)
+        })?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(utf8.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(value),length);
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..length {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#text_byte_at" title="Read one byte from the UTF-8 representation of text."><span class="tok-method">text_byte_at</span></a>(value,i),(start+width-<span class="tok-number">1</span>-i%width)%width);
+        }
+        <span class="tok-keyword">if</span> used &lt; <span class="tok-number">256</span> {
+            <span class="tok-comment">// Only the first symbol is usable. Preserve the next read</span>
+            <span class="tok-comment">// error instead of returning a short or padded identifier.</span>
+            <span class="tok-keyword">let</span> first: task.<span class="tok-type">Slot</span>&lt;<span class="tok-type">int</span>&gt; = task.<a class="code-ref" href="../../../../module-task.html#task.slot" title="Create a shared slot with revision zero and no value." tabindex="-1"><span class="tok-method">slot</span></a>();
+            <span class="tok-keyword">let</span> partial = <span class="tok-method">_nanoid</span>(length,alphabet,|size| {
+                <span class="tok-keyword">if</span> !task.<a class="code-ref" href="../../../../module-task.html#task.slot_publish" title="Store the supplied value and increment the revision only if it equals expected." tabindex="-1"><span class="tok-method">slot_publish</span></a>(first,<span class="tok-number">0</span>,size) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;source ended&quot;</span>); }
+                <span class="tok-keyword">if</span> size == <span class="tok-number">0</span> || size &gt; <span class="tok-number">2</span>*length+<span class="tok-number">16</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected block length&quot;</span>); }
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = [<span class="tok-number">255</span>;size];
+                data[<span class="tok-number">0</span>] = <span class="tok-number">0</span>;
+                <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer." tabindex="-1"><span class="tok-method">from_octets</span></a>(data),<span class="tok-string">&quot;first block&quot;</span>)
+            });
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(partial,<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;source ended&quot;</span>));
+        }
+        <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> {
+            <span class="tok-keyword">let</span> large = <span class="tok-method">_nanoid</span>(<span class="tok-number">65536</span>,<span class="tok-string">&quot;01&quot;</span>,|size| {
+                <span class="tok-keyword">if</span> size == <span class="tok-number">0</span> || size &gt; <span class="tok-number">65536</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;large block&quot;</span>); }
+                <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer." tabindex="-1"><span class="tok-method">from_octets</span></a>([<span class="tok-number">0</span>;size]),<span class="tok-string">&quot;zero block&quot;</span>)
+            })?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(large,utf8.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string."><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;0&quot;</span>,<span class="tok-number">65536</span>));
+        }
+        <span class="tok-keyword">for</span> invalid <span class="tok-keyword">in</span> [<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;a&quot;</span>,<span class="tok-string">&quot;é&quot;</span>,utf8.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;a&quot;</span>,<span class="tok-number">129</span>)] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_nanoid</span>(<span class="tok-number">1</span>,invalid,|_| <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected read&quot;</span>)),
+                       <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;NanoID requires between 2 and 128 distinct ASCII characters&quot;</span>));
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_nanoid</span>(<span class="tok-number">1</span>,<span class="tok-string">&quot;ab\0a&quot;</span>,|_| <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected read&quot;</span>)),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;duplicate NanoID alphabet character&quot;</span>));
+        <span class="tok-keyword">let</span> bad = <span class="tok-string">&quot;NanoID length must be between 1 and 65536&quot;</span>;
+        <span class="tok-keyword">for</span> size <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">65537</span>,<span class="tok-type">MAX_INT</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_nanoid</span>(size,alphabet,|_| <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected read&quot;</span>)),<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(bad));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

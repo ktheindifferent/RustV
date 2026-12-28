@@ -20,7 +20,7 @@
 <a href="../index.html#api/terminal" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
 <main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="reference.html#module-terminal">API / terminal</a></div><h1>Adapt output to the terminal</h1><p><code>use std terminal;</code></p><p>Detect dimensions and color support before styling console output. Keep a plain-text fallback for redirected streams. See <a href="cli.html#display-bytes-in-a-terminal">displaying bytes in a terminal</a>.</p>
-<nav class="chapter-menu" aria-label="On this page"><a href="#topic-print-a-status-line-with-a-fallback">Print a status line with a fallback</a></nav><h2 id="topic-print-a-status-line-with-a-fallback">Print a status line with a fallback</h2><p>Check the stream that will actually receive the message. A pipe can capture stdout while stderr remains attached to a terminal. Restore the default foreground immediately after the colored word.</p>
+<nav class="chapter-menu" aria-label="On this page"><a href="#topic-print-a-status-line-with-a-fallback">Print a status line with a fallback</a><a href="#topic-read-individual-keys-in-the-alternate-screen">Read individual keys in the alternate screen</a></nav><h2 id="topic-print-a-status-line-with-a-fallback">Print a status line with a fallback</h2><p>Check the stream that will actually receive the message. A pipe can capture stdout while stderr remains attached to a terminal. Restore the default foreground immediately after the colored word.</p>
 <pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> terminal;
 
 <span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
@@ -54,7 +54,38 @@ such as <code>#0080ff</code>. Unknown names and invalid colors produce <code>non
 The first usable size wins. RustV checks stdout, stderr and stdin in
 that order and skips zero dimensions. If all three checks fail, the
 result is <code>none()</code>.</p>
-<a href="#topic-print-a-status-line-with-a-fallback">See example ↑</a></dd></dl></article></main>
+<a href="#topic-print-a-status-line-with-a-fallback">See example ↑</a></dd></dl><h2 id="topic-read-individual-keys-in-the-alternate-screen">Read individual keys in the alternate screen</h2><p>A full-screen command can read a byte without waiting for Enter. This example
+shows a prompt, returns to the original screen after the first byte, and
+prints a message when the terminal cannot run an interactive session.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> terminal;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">wait_for_key</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    io.<a class="code-ref" href="module-io.html#io.write_text" title="Write text to standard output and flush without adding a newline."><span class="tok-method">write_text</span></a>(<span class="tok-string">&quot;Press a key to return.&quot;</span>)?;
+    <span class="tok-keyword">let</span> key = io.<a class="code-ref" href="module-io.html#io.read_byte" title="Return the next byte and advance by one, or return none at EOF."><span class="tok-method">read_byte</span></a>(io.<a class="code-ref" href="module-io.html#io.stdin" title="Get a reader for the process-wide standard input buffer."><span class="tok-method">stdin</span></a>())?;
+    <span class="tok-keyword">if</span> key == <a class="code-ref" href="module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>() { <span class="tok-keyword">return</span> <a class="code-ref" href="module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;Input closed&quot;</span>); }
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">if</span> !terminal.<a class="code-ref" href="module-terminal.html#terminal.with_screen" title="Run one callback with keyboard echo off and byte-at-a-time input."><span class="tok-method">with_screen</span></a>(|| <span class="tok-method">wait_for_key</span>())? {
+        <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-string">&quot;Interactive screen unavailable.&quot;</span>);
+    }
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre><p class="read-run"><a href="programs/api-terminal-read-individual-keys-in-the-alternate-screen.rv" download="main.rv">Download source (.rv)</a><a href="api.html#build-a-native-program">Build instructions</a></p><dl class="read-calls details"><dt id="terminal.with_screen"><a href="#terminal.with_screen">terminal.with_screen</a>(<a class="read-type" href="api-types.html#fn">fn</a>() -&gt; <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#unit">unit</a>&gt; run) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#bool">bool</a>&gt;</dt><dd><p>Run one callback with keyboard echo off and byte-at-a-time input. Return
+<code>ok(true)</code> after it succeeds. The callback can use <code>io.read_byte</code> and
+<code>io.write_text</code>. A key or a pasted string may produce multiple bytes.
+Bracketed paste is enabled for terminals that support it.</p>
+<p>Use <code>ok(false)</code> to choose a line or file interface. The callback is skipped
+when input or output is redirected, <code>TERM=dumb</code>, or a screen is unavailable
+on the target. Screen mode supports Linux, macOS and Windows consoles with
+virtual terminal input and output. A nested session or private prompt, an
+I/O failure or an error from the callback can return an error.</p>
+<p>The SDK leaves the alternate screen and restores the original terminal
+modes when the callback returns. It also attempts cleanup on cancellation.
+Always return from the callback. Forcing the process to exit can bypass cleanup.</p>
+<a href="#topic-read-individual-keys-in-the-alternate-screen">See example ↑</a></dd></dl></article></main>
 <footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
 <a href="../compiled/third-party.txt">SDK notices</a></footer>

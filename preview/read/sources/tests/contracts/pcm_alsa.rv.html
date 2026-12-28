@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/pcm_alsa.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/contracts/pcm_alsa.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-stream-and-filter-bounds">← Run contract tests</a></div><h1 class="read-file">tests/contracts/pcm_alsa.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Deterministic PCM API for the test binary. No platform driver is loaded.</span>
+<span class="tok-comment">//! The fake handle is only compared. No call dereferences that handle.</span>
+
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::cell::<span class="tok-type">Cell</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::ptr;
+
+thread_local! {
+    static <span class="tok-type">STATE</span>: <span class="tok-type">Cell</span>&lt;c_int&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-number">0</span>) };
+    static <span class="tok-type">WRITTEN</span>: <span class="tok-type">Cell</span>&lt;usize&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-number">0</span>) };
+    static <span class="tok-type">CLOSED</span>: <span class="tok-type">Cell</span>&lt;<span class="tok-type">bool</span>&gt; = <span class="tok-keyword">const</span> { <span class="tok-type">Cell</span>::<span class="tok-method">new</span>(<span class="tok-number">false</span>) };
+}
+
+<span class="tok-comment">// No named devices are available from the simulated system.</span>
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_device_name_hint</span>(c_int _, *<span class="tok-keyword">const</span> c_char _, *<span class="tok-keyword">mut</span> *<span class="tok-keyword">mut</span> *<span class="tok-keyword">mut</span> c_void _) -&gt; c_int { -<span class="tok-number">1</span> }
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_device_name_get_hint</span>(*<span class="tok-keyword">const</span> c_void _, *<span class="tok-keyword">const</span> c_char _) -&gt; *<span class="tok-keyword">mut</span> c_char { ptr::<span class="tok-method">null_mut</span>() }
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_device_name_free_hint</span>(*<span class="tok-keyword">mut</span> *<span class="tok-keyword">mut</span> c_void _) -&gt; c_int { <span class="tok-number">0</span> }
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_strerror</span>(c_int _) -&gt; *<span class="tok-keyword">const</span> c_char { c<span class="tok-string">&quot;PCM unavailable&quot;</span>.<span class="tok-method">as_ptr</span>() }
+
+<span class="tok-comment">// Return a unique token through the caller&#39;s live handle slot.</span>
+#[no_mangle]
+unsafe extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_pcm_open</span>(*<span class="tok-keyword">mut</span> *<span class="tok-keyword">mut</span> c_void out, *<span class="tok-keyword">const</span> c_char _, c_int stream, c_int mode) -&gt; c_int {
+    assert_eq!((stream,mode),(<span class="tok-number">0</span>,<span class="tok-number">1</span>));
+    unsafe { *out = ptr::<span class="tok-method">dangling_mut</span>(); }
+    <span class="tok-type">CLOSED</span>.<span class="tok-type">set</span>(<span class="tok-number">false</span>);
+    <span class="tok-number">0</span>
+}
+
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_pcm_set_params</span>(*<span class="tok-keyword">mut</span> c_void _, c_int _, c_int access, c_uint width,
+        c_uint rate, c_int _, c_uint _) -&gt; c_int {
+    assert_eq!((access,width,rate),(<span class="tok-number">3</span>,<span class="tok-number">2</span>,<span class="tok-number">48000</span>));
+    <span class="tok-number">0</span>
+}
+
+<span class="tok-comment">// Exercise a recoverable underrun, a suspended device, a short write,</span>
+<span class="tok-comment">// an impossible count and a persistent error. None may advance the</span>
+<span class="tok-comment">// caller&#39;s position unless whole frames have been accepted.</span>
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_pcm_writei</span>(*<span class="tok-keyword">mut</span> c_void _, *<span class="tok-keyword">const</span> c_void _, c_ulong frames) -&gt; c_long {
+    assert_eq!(frames,<span class="tok-number">2</span>);
+    <span class="tok-keyword">let</span> step = <span class="tok-type">WRITTEN</span>.<span class="tok-method">get</span>();
+    <span class="tok-type">WRITTEN</span>.<span class="tok-type">set</span>(step + <span class="tok-number">1</span>);
+    <span class="tok-keyword">match</span> step {
+        <span class="tok-number">0</span> =&gt; { <span class="tok-type">STATE</span>.<span class="tok-type">set</span>(<span class="tok-number">4</span>); -<span class="tok-number">5</span> }
+        <span class="tok-number">1</span> =&gt; { <span class="tok-type">STATE</span>.<span class="tok-type">set</span>(<span class="tok-number">7</span>); -<span class="tok-number">5</span> }
+        <span class="tok-number">2</span> =&gt; <span class="tok-number">1</span>,
+        <span class="tok-number">3</span> =&gt; <span class="tok-number">3</span>,
+        _ =&gt; { <span class="tok-type">STATE</span>.<span class="tok-type">set</span>(<span class="tok-number">0</span>); -<span class="tok-number">5</span> }
+    }
+}
+
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_pcm_state</span>(*<span class="tok-keyword">mut</span> c_void _) -&gt; c_int { <span class="tok-type">STATE</span>.<span class="tok-method">get</span>() }
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_pcm_prepare</span>(*<span class="tok-keyword">mut</span> c_void _) -&gt; c_int { assert_eq!(<span class="tok-type">STATE</span>.<span class="tok-method">replace</span>(<span class="tok-number">0</span>),<span class="tok-number">4</span>); <span class="tok-number">0</span> }
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_pcm_resume</span>(*<span class="tok-keyword">mut</span> c_void _) -&gt; c_int { assert_eq!(<span class="tok-type">STATE</span>.<span class="tok-method">replace</span>(<span class="tok-number">0</span>),<span class="tok-number">7</span>); <span class="tok-number">0</span> }
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_pcm_drain</span>(*<span class="tok-keyword">mut</span> c_void _) -&gt; c_int { <span class="tok-number">0</span> }
+#[no_mangle]
+extern <span class="tok-string">&quot;C&quot;</span> <span class="tok-keyword">fn</span> <span class="tok-method">snd_pcm_close</span>(*<span class="tok-keyword">mut</span> c_void _) -&gt; c_int { assert!(!<span class="tok-type">CLOSED</span>.<span class="tok-method">replace</span>(<span class="tok-number">true</span>)); <span class="tok-number">0</span> }
+
+<span class="tok-comment">// Check progress in interleaved samples, including the two recovery polls.</span>
+<span class="tok-keyword">pub</span>(crate) <span class="tok-keyword">fn</span> <span class="tok-method">exercise</span>(i16 sample) {
+    <span class="tok-keyword">use</span> crate::pcm_alsa <span class="tok-keyword">as</span> alsa;
+    <span class="tok-type">WRITTEN</span>.<span class="tok-type">set</span>(<span class="tok-number">0</span>);
+    assert!(alsa::<span class="tok-method">alternatives</span>().<span class="tok-method">is_empty</span>());
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> output = alsa::<span class="tok-type">Stream</span>::<span class="tok-method">open</span>(<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">2</span>,<span class="tok-number">48000</span>).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> data = [sample,<span class="tok-number">0</span>,<span class="tok-number">1</span>,-<span class="tok-number">1</span>];
+    assert_eq!(output.<span class="tok-method">submit</span>(<span class="tok-number">0</span>,&amp;data).<span class="tok-method">unwrap</span>(),<span class="tok-number">0</span>);
+    assert_eq!(output.<span class="tok-method">submit</span>(<span class="tok-number">0</span>,&amp;data).<span class="tok-method">unwrap</span>(),<span class="tok-number">0</span>);
+    assert_eq!(output.<span class="tok-method">submit</span>(<span class="tok-number">0</span>,&amp;data).<span class="tok-method">unwrap</span>(),<span class="tok-number">2</span>);
+    assert!(output.<span class="tok-method">submit</span>(<span class="tok-number">0</span>,&amp;data).<span class="tok-method">is_err</span>());
+    assert_eq!(output.<span class="tok-method">submit</span>(<span class="tok-number">0</span>,&amp;data).<span class="tok-method">unwrap_err</span>(),<span class="tok-string">&quot;PCM unavailable&quot;</span>);
+    assert!(output.<span class="tok-method">drain</span>().<span class="tok-method">unwrap</span>());
+    <span class="tok-method">drop</span>(output);
+    assert!(<span class="tok-type">CLOSED</span>.<span class="tok-method">get</span>());
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

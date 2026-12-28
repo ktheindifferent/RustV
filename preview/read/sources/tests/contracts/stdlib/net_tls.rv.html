@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/net_tls.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/net_tls.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-database-result-limits">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/net_tls.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// A disposable local CA signs a leaf with an IPv4 subject alternative name.</span>
+<span class="tok-comment">// Verify ordinary TLS and SQL Server PRELOGIN on the same loopback peer.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> env;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> net;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> wire;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-keyword">const</span> <span class="tok-type">PEER_TIMEOUT</span> = <span class="tok-number">10000</span>;
+
+<span class="tok-comment">// Retire every alias before returning either a verified stream or an error.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">peer_upgrade</span>(net.<span class="tok-type">Connection</span> socket, <span class="tok-type">bool</span> tds, <span class="tok-type">text</span> host, <span class="tok-type">option</span>&lt;<span class="tok-type">bytes</span>&gt; authority)
+        -&gt; <span class="tok-type">result</span>&lt;net.<span class="tok-type">Connection</span>&gt; {
+    <span class="tok-keyword">if</span> tds { <span class="tok-keyword">return</span> net.<a class="code-ref" href="../../../../module-net.html#net.tcp_start_tds_tls" title="Upgrade an idle TCP connection to a SQL Server TDS 7.x connection with full-session TLS."><span class="tok-method">tcp_start_tds_tls</span></a>(socket,host,authority,<span class="tok-type">PEER_TIMEOUT</span>); }
+    net.<a class="code-ref" href="../../../../module-net.html#net.tcp_start_tls" title="Pass an idle TCP connection, the expected DNS name or IP address, an optional trust anchor and a timeout from 1 through 300000 milliseconds."><span class="tok-method">tcp_start_tls</span></a>(socket,host,authority,<span class="tok-type">PEER_TIMEOUT</span>)
+}
+
+<span class="tok-comment">// Transfer a full frame, finish the writer and read through the TLS close notification.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_tls_local_transfer</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> address = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(env.<a class="code-ref" href="../../../../module-env.html#env.get" title="Read the named environment variable as text."><span class="tok-method">get</span></a>(<span class="tok-string">&quot;RUSTV_CONTRACT_TLS_ADDRESS&quot;</span>),<span class="tok-string">&quot;missing loopback peer&quot;</span>)?;
+    <span class="tok-keyword">let</span> cert = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(env.<a class="code-ref" href="../../../../module-env.html#env.get" title="Read the named environment variable as text." tabindex="-1"><span class="tok-method">get</span></a>(<span class="tok-string">&quot;RUSTV_CONTRACT_TLS_CA&quot;</span>),<span class="tok-string">&quot;missing local authority&quot;</span>)?;
+    <span class="tok-keyword">let</span> root = fs.<a class="code-ref" href="../../../../module-fs.html#fs.read_regular_bounded" title="Read at most maximum bytes from a regular file and reject larger input."><span class="tok-method">read_regular_bounded</span></a>(<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(cert),<span class="tok-number">8192</span>)?;
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> size = <span class="tok-keyword">match</span> n % <span class="tok-number">9</span> {
+            <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-number">1</span> { <span class="tok-number">16383</span> } <span class="tok-number">2</span> { <span class="tok-number">16384</span> } <span class="tok-number">3</span> { <span class="tok-number">16385</span> } <span class="tok-number">4</span> { <span class="tok-number">65536</span> }
+            _ { <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>) % <span class="tok-number">65537</span> }
+        };
+        <span class="tok-keyword">let</span> fixed = <span class="tok-method">sample_bytes</span>(n,size % <span class="tok-number">97</span>);
+        <span class="tok-keyword">let</span> data = wire.<a class="code-ref" href="../../../../module-bytes.html#bytes.concat" title="Append the bytes of b to those of a in a new buffer."><span class="tok-method">concat</span></a>(fixed,encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string."><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;x&quot;</span>,size - wire.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(fixed))));
+        <span class="tok-keyword">for</span> tds <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+            <span class="tok-keyword">let</span> plain = net.<a class="code-ref" href="../../../../module-net.html#net.tcp_connect" title="Connect to an address such as localhost:9000."><span class="tok-method">tcp_connect</span></a>(address,<span class="tok-type">PEER_TIMEOUT</span>)?;
+            <span class="tok-keyword">let</span> stream = <span class="tok-method">peer_upgrade</span>(plain,tds,<span class="tok-string">&quot;127.0.0.1&quot;</span>,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(root))?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(net.<a class="code-ref" href="../../../../module-net.html#net.tcp_write" title="Write all bytes within the timeout."><span class="tok-method">tcp_write</span></a>(plain,b<span class="tok-string">&quot;x&quot;</span>,<span class="tok-type">PEER_TIMEOUT</span>)),<span class="tok-string">&quot;plaintext writer&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(net.<a class="code-ref" href="../../../../module-net.html#net.tcp_read" title="Wait for up to limit bytes."><span class="tok-method">tcp_read</span></a>(plain,<span class="tok-number">1</span>,<span class="tok-type">PEER_TIMEOUT</span>)),<span class="tok-string">&quot;plaintext reader&quot;</span>);
+            net.<a class="code-ref" href="../../../../module-net.html#net.tcp_send_frame" title="Write a four-byte unsigned big-endian byte count followed by one payload of up to 16 MiB."><span class="tok-method">tcp_send_frame</span></a>(stream,data,<span class="tok-type">PEER_TIMEOUT</span>)?;
+            net.<a class="code-ref" href="../../../../module-net.html#net.tcp_finish" title="Finish writing and keep reading the peer&#39;s response."><span class="tok-method">tcp_finish</span></a>(stream,<span class="tok-type">PEER_TIMEOUT</span>)?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(net.<a class="code-ref" href="../../../../module-net.html#net.tcp_receive_frame" title="Wait up to milliseconds for a complete message."><span class="tok-method">tcp_receive_frame</span></a>(stream,<span class="tok-number">65536</span>,<span class="tok-type">PEER_TIMEOUT</span>)?,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(data));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(net.<a class="code-ref" href="../../../../module-net.html#net.tcp_read" title="Wait for up to limit bytes." tabindex="-1"><span class="tok-method">tcp_read</span></a>(stream,<span class="tok-number">1</span>,<span class="tok-type">PEER_TIMEOUT</span>)?,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(b<span class="tok-string">&quot;&quot;</span>));
+            net.<a class="code-ref" href="../../../../module-net.html#net.tcp_close" title="Drop both halves of the connection."><span class="tok-method">tcp_close</span></a>(stream);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Reject the wrong server identity and the right identity under an untrusted root.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_tls_local_identity</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> address = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(env.<a class="code-ref" href="../../../../module-env.html#env.get" title="Read the named environment variable as text." tabindex="-1"><span class="tok-method">get</span></a>(<span class="tok-string">&quot;RUSTV_CONTRACT_TLS_ADDRESS&quot;</span>),<span class="tok-string">&quot;missing loopback peer&quot;</span>)?;
+    <span class="tok-keyword">let</span> cert = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(env.<a class="code-ref" href="../../../../module-env.html#env.get" title="Read the named environment variable as text." tabindex="-1"><span class="tok-method">get</span></a>(<span class="tok-string">&quot;RUSTV_CONTRACT_TLS_CA&quot;</span>),<span class="tok-string">&quot;missing local authority&quot;</span>)?;
+    <span class="tok-keyword">let</span> root = fs.<a class="code-ref" href="../../../../module-fs.html#fs.read_regular_bounded" title="Read at most maximum bytes from a regular file and reject larger input." tabindex="-1"><span class="tok-method">read_regular_bounded</span></a>(<a class="code-ref" href="../../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(cert),<span class="tok-number">8192</span>)?;
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> bad = <span class="tok-keyword">if</span> n % <span class="tok-number">2</span> == <span class="tok-number">0</span> { <span class="tok-string">&quot;localhost&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;127.0.0.2&quot;</span> };
+        <span class="tok-keyword">for</span> tds <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+            <span class="tok-keyword">for</span> trusted <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+                <span class="tok-keyword">let</span> host = <span class="tok-keyword">if</span> trusted { bad } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;127.0.0.1&quot;</span> };
+                <span class="tok-keyword">let</span> ca = <span class="tok-keyword">if</span> trusted { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(root) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option.">none</a>::&lt;<span class="tok-type">bytes</span>&gt;() };
+                <span class="tok-keyword">let</span> plain = net.<a class="code-ref" href="../../../../module-net.html#net.tcp_connect" title="Connect to an address such as localhost:9000." tabindex="-1"><span class="tok-method">tcp_connect</span></a>(address,<span class="tok-type">PEER_TIMEOUT</span>)?;
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(<span class="tok-method">peer_upgrade</span>(plain,tds,host,ca)),<span class="tok-string">&quot;wrong TLS identity or issuer&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(net.<a class="code-ref" href="../../../../module-net.html#net.tcp_write" title="Write all bytes within the timeout." tabindex="-1"><span class="tok-method">tcp_write</span></a>(plain,b<span class="tok-string">&quot;x&quot;</span>,<span class="tok-type">PEER_TIMEOUT</span>)),<span class="tok-string">&quot;failed upgrade kept a writer&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(net.<a class="code-ref" href="../../../../module-net.html#net.tcp_read" title="Wait for up to limit bytes." tabindex="-1"><span class="tok-method">tcp_read</span></a>(plain,<span class="tok-number">1</span>,<span class="tok-type">PEER_TIMEOUT</span>)),<span class="tok-string">&quot;failed upgrade kept a reader&quot;</span>);
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

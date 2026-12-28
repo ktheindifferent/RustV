@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/parquet_partial.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/contracts/parquet_partial.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-parquet-pages">← Run contract tests</a></div><h1 class="read-file">tests/contracts/parquet_partial.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Private tests for the Parquet writer. No native platform or filesystem needed.</span>
+<span class="tok-keyword">use</span> super::*;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::io::{<span class="tok-keyword">self</span>, <span class="tok-type">ErrorKind</span>};
+
+<span class="tok-comment">// Interrupt both the first write and the final flush. A short write</span>
+<span class="tok-comment">// can split a signature, a header, a compressed block or the footer.</span>
+#[<span class="tok-method">derive</span>(<span class="tok-type">Default</span>)]
+<span class="tok-keyword">struct</span> <span class="tok-type">Chopped</span> {
+    <span class="tok-type">list</span>&lt;u8&gt; <span class="tok-type">bytes</span>,
+    usize calls,
+    usize flushes,
+}
+
+<span class="tok-keyword">impl</span> <span class="tok-type">Write</span> <span class="tok-keyword">for</span> <span class="tok-type">Chopped</span> {
+    <span class="tok-keyword">fn</span> <span class="tok-method">write</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>, &amp;[u8] <span class="tok-type">bytes</span>) -&gt; io::<span class="tok-type">Result</span>&lt;usize&gt; {
+        <span class="tok-keyword">self</span>.calls += <span class="tok-number">1</span>;
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.calls % <span class="tok-number">7</span> == <span class="tok-number">1</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-type">ErrorKind</span>::<span class="tok-type">Interrupted</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> len = <span class="tok-method">len</span>(<span class="tok-type">bytes</span>).<span class="tok-method">min</span>(<span class="tok-number">3</span>);
+        <span class="tok-keyword">self</span>.<span class="tok-type">bytes</span>.<span class="tok-method">extend_from_slice</span>(&amp;<span class="tok-type">bytes</span>[..len]);
+        <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(len)
+    }
+
+    <span class="tok-keyword">fn</span> <span class="tok-method">flush</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>) -&gt; io::<span class="tok-type">Result</span>&lt;()&gt; {
+        <span class="tok-keyword">self</span>.flushes += <span class="tok-number">1</span>;
+        <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.flushes == <span class="tok-number">1</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-type">ErrorKind</span>::<span class="tok-type">Interrupted</span>.<span class="tok-method">into</span>());
+        }
+        <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    }
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">interrupted_page_writes_and_flush_preserve_every_byte</span>() {
+    <span class="tok-keyword">let</span> field = <span class="tok-method">block_on</span>(crate::<span class="tok-method">rv_boolean</span>(<span class="tok-string">&quot;b&quot;</span>.<span class="tok-method">into</span>(), <span class="tok-number">false</span>));
+    <span class="tok-keyword">let</span> fields = <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(<span class="tok-type">list</span>![field]);
+    <span class="tok-keyword">let</span> rows = <span class="tok-type">RvList</span>::<span class="tok-method">from_vec</span>(<span class="tok-type">list</span>![r#<span class="tok-string">&quot;{&quot;</span>b<span class="tok-string">&quot;:false}&quot;</span>#.<span class="tok-method">into</span>(), r#<span class="tok-string">&quot;{&quot;</span>b<span class="tok-string">&quot;:true}&quot;</span>#.<span class="tok-method">into</span>()]);
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-method">write</span>(&amp;<span class="tok-keyword">mut</span> expected, fields.<span class="tok-method">clone</span>(), rows.<span class="tok-method">clone</span>()).<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <span class="tok-type">Chopped</span>::<span class="tok-method">default</span>();
+    <span class="tok-method">write</span>(&amp;<span class="tok-keyword">mut</span> out, fields, rows).<span class="tok-method">unwrap</span>();
+    assert!(out.calls &gt; <span class="tok-number">7</span>);
+    assert_eq!(out.flushes, <span class="tok-number">2</span>);
+    assert_eq!(out.<span class="tok-type">bytes</span>, expected);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

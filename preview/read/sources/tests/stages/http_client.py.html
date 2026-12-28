@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/stages/http_client.py · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/stages/http_client.py" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-retry-dates-and-delays">← Run contract tests</a></div><h1 class="read-file">tests/stages/http_client.py</h1><pre><code tabindex="0"># SPDX-License-Identifier: GPL-3.0-only
+&quot;&quot;&quot;Exercise pooled HTTP/1.1, streaming and cancellation against a local peer.&quot;&quot;&quot;
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+from urllib.parse import urlsplit
+
+from library_reference import run_reference
+from module_examples import ROOT, STAGES, SUFFIX
+
+sys.path.insert(0, str(ROOT / &quot;tests/sdk&quot;))
+from http_component import fetch
+
+
+class Service(BaseHTTPRequestHandler):
+    protocol_version = &quot;HTTP/1.1&quot;
+
+    def log_message(self, *args):
+        pass
+
+    def handle(self):
+        self.replied = False
+        try:
+            super().handle()
+        except ConnectionError:
+            # Early close and deliberate timeouts can reset the connection.
+            pass
+
+    def reply(self, body, *, status=200, length=None, headers=()):
+        # One handler serves a whole connection. A pool can choose another
+        # idle socket between any two requests, even for sequential calls.
+        if self.replied:
+            self.server.reused.set()
+        self.replied = True
+        self.send_response(status)
+        self.send_header(&quot;Content-Length&quot;, str(len(body) if length is None else length))
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+        self.wfile.flush()
+
+    def do_HEAD(self):
+        self.reply(b&quot;&quot;, length=800)
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get(&quot;Content-Length&quot;, &quot;0&quot;)))
+        self.reply(body, status=201, headers=[(&quot;Content-Type&quot;, self.headers[&quot;Content-Type&quot;])])
+
+    def do_GET(self):
+        path = urlsplit(self.path).path
+        if path == &quot;/echo&quot;:
+            self.reply((self.path + &quot; &quot; + self.headers.get(&quot;X-Test&quot;, &quot;&quot;)).encode())
+        elif path == &quot;/links&quot;:
+            self.reply(b&quot;&quot;, headers=[
+                (&quot;Link&quot;, &#x27;&lt;wrong&gt;; title=&quot;a; rel=next; b&quot;, &lt;prev&gt;; REL=prev&#x27;),
+                (&quot;Link&quot;, r&#x27;&lt;target,a;b&gt;; title=&quot;a, \&quot;quote\&quot;&quot;; ReL=&quot;last NEXT&quot;&#x27;),
+            ])
+        elif path == &quot;/redirect&quot;:
+            self.reply(b&quot;&quot;, status=302, headers=[(&quot;Location&quot;, &quot;/never&quot;)])
+        elif path == &quot;/go&quot;:
+            self.reply(b&quot;skip&quot;, status=307, headers=[(&quot;Location&quot;, &quot;echo?on=1#hidden&quot;)])
+        elif path == &quot;/loop&quot;:
+            self.reply(b&quot;&quot;, status=302, headers=[(&quot;Location&quot;, &quot;/loop&quot;)])
+        elif path == &quot;/until-close&quot;:
+            self.close_connection = True
+            self.wfile.write(b&quot;HTTP/1.0 200 OK\r\n\r\nuntil close&quot;)
+        elif path == &quot;/info&quot;:
+            for wire in (b&quot;HTTP/1.1 103 Early Hints\r\nX-Hint: yes\r\n\r\nHTTP/1.1 20&quot;,
+                         b&quot;0 OK\r\nX-Opt: \xff\r\nX-Opt: second\r\nContent-Length: 4\r\n\r&quot;,
+                         b&quot;\nbody&quot;):
+                self.wfile.write(wire)
+        elif path == &quot;/ambiguous&quot;:
+            self.close_connection = True
+            self.wfile.write(b&quot;HTTP/1.1 200 OK\r\nContent-Length: 3\r\n&quot;
+                             b&quot;Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n&quot;)
+        elif path == &quot;/empty&quot;:
+            self.wfile.write(b&quot;HTTP/1.1 204 No Content\r\n\r\n&quot;)
+        elif path == &quot;/closed&quot;:
+            self.reply(b&quot;done&quot;)
+            self.close_connection = True
+        elif path == &quot;/retry&quot;:
+            if not self.server.retried.is_set():
+                self.server.retried.set()
+                self.reply(b&quot;&quot;, status=503, length=65536)
+                self.close_connection = True
+            else:
+                self.reply(b&quot;ok&quot;)
+        elif path == &quot;/bad-json&quot;:
+            self.reply(b&#x27;{&quot;label&quot;:&quot;milk&quot;,&quot;quantity&quot;:&quot;no&quot;}&#x27;)
+        elif path == &quot;/chunked&quot;:
+            self.send_response(206)
+            self.send_header(&quot;Transfer-Encoding&quot;, &quot;chunked&quot;)
+            self.send_header(&quot;X-Part&quot;, &quot;first&quot;)
+            self.send_header(&quot;X-Part&quot;, &quot;second&quot;)
+            self.end_headers()
+            self.wfile.write(b&quot;4\r\n\x00\xff\x23\xc3\r\n1\r\n\xa9\r\n0\r\n\r\n&quot;)
+        elif path == &quot;/truncated&quot;:
+            self.reply(b&quot;bad&quot;, length=10)
+            self.close_connection = True
+        elif path == &quot;/gated&quot;:
+            self.reply(b&quot;first &quot;, length=12)
+            if self.server.release.wait(12):
+                self.wfile.write(b&quot;second&quot;)
+        elif path == &quot;/release&quot;:
+            self.server.release.set()
+            self.reply(b&quot;ok&quot;)
+        elif path == &quot;/park&quot;:
+            self.reply(b&quot;&quot;, length=2)
+            self.server.finish.wait(12)
+            self.wfile.write(b&quot;ok&quot;)
+        elif path == &quot;/slow&quot;:
+            self.server.finish.wait(12)
+            self.reply(b&quot;ok&quot;)
+        else:
+            self.reply(b&quot;unknown request&quot;, status=404)
+
+
+@contextmanager
+def peer(*, check_reuse=False):
+    with ThreadingHTTPServer((&quot;127.0.0.1&quot;, 0), Service) as server:
+        server.reused = threading.Event()
+        server.retried = threading.Event()
+        server.release = threading.Event()
+        server.finish = threading.Event()
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            yield f&quot;http://127.0.0.1:{server.server_port}&quot;
+            if check_reuse:
+                assert server.reused.is_set(), &quot;no HTTP connection handled two requests&quot;
+        finally:
+            server.release.set()
+            server.finish.set()
+            server.shutdown()
+            thread.join()
+
+
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    app = work / (&quot;client&quot; + SUFFIX)
+    for driver in STAGES:
+        subprocess.run([driver, &quot;build&quot;, ROOT / &quot;tests/programs/network/http_client.rv&quot;, &quot;-o&quot;, app],
+                       cwd=work, timeout=180, check=True)
+        with peer(check_reuse=True) as base:
+            output = subprocess.check_output([app, base], encoding=&quot;utf-8&quot;, timeout=30)
+            assert output == &quot;client\n&quot;, (driver, output)
+    if len(STAGES) == 3:
+        # Run the same download and process-local CA checks as the installed component.
+        fetch(STAGES[-1], work)
+    with peer() as base:
+        run_reference(STAGES[-1], work, &quot;http&quot;, {
+            &quot;Reuse a client&quot;: &quot;/echo?q=a+b sample\nx=a+b&amp;x=2\n&quot;,
+            &quot;Exchange typed JSON&quot;: &quot;milk 7\n&quot;,
+            &quot;Read a binary response&quot;: &quot;206\nfirst\n2\n5\n&quot;,
+        }, args=[base])
+print(&quot;HTTP connection reuse, request bodies, streaming, limits, cancellation and examples passed&quot;)
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

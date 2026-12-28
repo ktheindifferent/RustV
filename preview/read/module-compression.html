@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Compress and expand byte buffers · RustV 0.1.0-dev</title>
+<link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="index.html" class="brand" aria-label="RustV reading view home"><img src="../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
+<a href="../index.html#api/compression" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="reference.html#module-compression">API / compression</a></div><h1>Compress and expand byte buffers</h1><p><code>use std compression;</code></p><p>Use <code>std compression</code> for a response body, snapshot or data block in a
+native or compiled web program. Start from bytes. Convert text with
+<a href="module-encoding.html#topic-send-text-through-a-binary-field">encoding.bytes</a> and convert back after decoding.</p>
+<p>Choose an output limit from the application protocol. All three decoders
+return an error if the decoded bytes would exceed it. A limit of zero
+accepts a valid encoding of empty data. The input to an encoder and the
+decoder's output limit can each be at most 64 MiB. A decoder accepts up to
+80 MiB of encoded input. The <a href="playground.html">playground</a> has a smaller
+128 KiB limit on byte buffers and decoder budgets.</p>
+<nav class="chapter-menu" aria-label="On this page"><a href="#topic-write-and-read-gzip-members">Write and read gzip members</a><a href="#topic-store-a-raw-snappy-block">Store a raw Snappy block</a><a href="#topic-join-zstandard-frames">Join Zstandard frames</a></nav><h2 id="topic-write-and-read-gzip-members">Write and read gzip members</h2><p>A log can grow by appending gzip members. Pass the combined response
+body to one decode call and set the maximum size for the entire response.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> compression;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> first = compression.<a class="code-ref" href="module-compression.html#compression.gzip" title="Write one gzip member with a deterministic header, CRC32 and uncompressed length."><span class="tok-method">gzip</span></a>(b<span class="tok-string">&quot;item,&quot;</span>, <span class="tok-number">6</span>)?;
+    <span class="tok-keyword">let</span> last = compression.<a class="code-ref" href="module-compression.html#compression.gzip" title="Write one gzip member with a deterministic header, CRC32 and uncompressed length." tabindex="-1"><span class="tok-method">gzip</span></a>(b<span class="tok-string">&quot;count&quot;</span>, <span class="tok-number">6</span>)?;
+    <span class="tok-keyword">let</span> body = <span class="tok-type">bytes</span>.<a class="code-ref" href="module-bytes.html#bytes.concat" title="Append the bytes of b to those of a in a new buffer."><span class="tok-method">concat</span></a>(first, last);
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(encoding.<a class="code-ref" href="module-encoding.html#encoding.text" title="Decode a buffer as UTF-8."><span class="tok-type">text</span></a>(compression.<a class="code-ref" href="module-compression.html#compression.gunzip" title="Decode consecutive members, checking their headers, trailers and checksums."><span class="tok-method">gunzip</span></a>(body, <span class="tok-number">10</span>)?)?);
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span><a class="code-ref" href="module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(compression.<a class="code-ref" href="module-compression.html#compression.gunzip" title="Decode consecutive members, checking their headers, trailers and checksums." tabindex="-1"><span class="tok-method">gunzip</span></a>(body, <span class="tok-number">9</span>))<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre><figure class="api-output"><figcaption>Playground output</figcaption><samp>item,count
+true
+</samp></figure><p class="read-run"><a href="programs/api-compression-write-and-read-gzip-members.rv" download="main.rv">Download source (.rv)</a><span><a href="../index.html#play/api-compression-write-and-read-gzip-members">Try in the playground ↗</a> (requires JavaScript)</span></p><dl class="read-calls details"><dt id="compression.gzip"><a href="#compression.gzip">compression.gzip</a>(<a class="read-type" href="api-types.html#bytes">bytes</a> data, <a class="read-type" href="api-types.html#int">int</a> level) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#bytes">bytes</a>&gt; <span class="read-web">Playground</span></dt><dd><p>Write one gzip member with a deterministic header, CRC32 and uncompressed
+length. Choose a level from 0 through 9. Level 0 stores uncompressed blocks.
+For the existing worker interface see <a href="module-gzip.html">the gzip SDK package</a>.</p>
+<a href="#topic-write-and-read-gzip-members">See example ↑</a></dd><dt id="compression.gunzip"><a href="#compression.gunzip">compression.gunzip</a>(<a class="read-type" href="api-types.html#bytes">bytes</a> data, <a class="read-type" href="api-types.html#int">int</a> limit) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#bytes">bytes</a>&gt; <span class="read-web">Playground</span></dt><dd><p>Decode consecutive members, checking their headers, trailers and checksums.
+Reject truncated input and trailing garbage. An error discards all decoded
+bytes, including earlier members.</p>
+<a href="#topic-write-and-read-gzip-members">See example ↑</a></dd></dl><h2 id="topic-store-a-raw-snappy-block">Store a raw Snappy block</h2><p>Use a raw block when the surrounding format already records the compressed
+length, as in a <a href="module-parquet.html">Parquet</a> page. This format starts with the
+uncompressed length and has no stream header or checksum.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> compression;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> block = compression.<a class="code-ref" href="module-compression.html#compression.snappy" title="Write a length prefix and one raw Snappy block."><span class="tok-method">snappy</span></a>(b<span class="tok-string">&quot;row|row|row&quot;</span>)?;
+    <span class="tok-keyword">let</span> declared = compression.<a class="code-ref" href="module-compression.html#compression.snappy_size" title="Inspect the first variable-length unsigned 32-bit integer."><span class="tok-method">snappy_size</span></a>(block)?;
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>declared<span class="tok-keyword">}</span><span class="tok-string"> bytes&quot;</span>);
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(encoding.<a class="code-ref" href="module-encoding.html#encoding.text" title="Decode a buffer as UTF-8."><span class="tok-type">text</span></a>(compression.<a class="code-ref" href="module-compression.html#compression.unsnappy" title="Read exactly one raw block."><span class="tok-method">unsnappy</span></a>(block, <span class="tok-number">64</span>)?)?);
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre><figure class="api-output"><figcaption>Playground output</figcaption><samp>11 bytes
+row|row|row
+</samp></figure><p class="read-run"><a href="programs/api-compression-store-a-raw-snappy-block.rv" download="main.rv">Download source (.rv)</a><span><a href="../index.html#play/api-compression-store-a-raw-snappy-block">Try in the playground ↗</a> (requires JavaScript)</span></p><dl class="read-calls details"><dt id="compression.snappy"><a href="#compression.snappy">compression.snappy</a>(<a class="read-type" href="api-types.html#bytes">bytes</a> data) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#bytes">bytes</a>&gt; <span class="read-web">Playground</span></dt><dd><p>Write a length prefix and one raw Snappy block. The encoder can fall back
+to a literal when the available matches would make the block larger.</p>
+<a href="#topic-store-a-raw-snappy-block">See example ↑</a></dd><dt id="compression.snappy_size"><a href="#compression.snappy_size">compression.snappy_size</a>(<a class="read-type" href="api-types.html#bytes">bytes</a> data) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#int">int</a>&gt; <span class="read-web">Playground</span></dt><dd><p>Inspect the first variable-length unsigned 32-bit integer. A valid prefix
+can describe a malformed or incomplete payload. Keep the application's
+output limit independent of this hint.</p>
+<a href="#topic-store-a-raw-snappy-block">See example ↑</a></dd><dt id="compression.unsnappy"><a href="#compression.unsnappy">compression.unsnappy</a>(<a class="read-type" href="api-types.html#bytes">bytes</a> data, <a class="read-type" href="api-types.html#int">int</a> limit) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#bytes">bytes</a>&gt; <span class="read-web">Playground</span></dt><dd><p>Read exactly one raw block. Reject invalid lengths, impossible copy
+offsets, output past the byte budget and unused data after the block.</p>
+<a href="#topic-store-a-raw-snappy-block">See example ↑</a></dd></dl><h2 id="topic-join-zstandard-frames">Join Zstandard frames</h2><p>A frame can declare a content size or omit it. For a stream of frames,
+the first header describes just one frame. The decoder tracks the actual
+output across all frames and ignores skippable metadata.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> compression;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> left = compression.<a class="code-ref" href="module-compression.html#compression.zstd" title="Write a dictionary-free frame containing the original size."><span class="tok-method">zstd</span></a>(b<span class="tok-string">&quot;red&quot;</span>, <span class="tok-number">1</span>)?;
+    <span class="tok-keyword">let</span> right = compression.<a class="code-ref" href="module-compression.html#compression.zstd" title="Write a dictionary-free frame containing the original size." tabindex="-1"><span class="tok-method">zstd</span></a>(b<span class="tok-string">&quot;wood&quot;</span>, <span class="tok-number">3</span>)?;
+    <span class="tok-keyword">let</span> data = <span class="tok-type">bytes</span>.<a class="code-ref" href="module-bytes.html#bytes.concat" title="Append the bytes of b to those of a in a new buffer."><span class="tok-method">concat</span></a>(left, right);
+    <span class="tok-keyword">let</span> size = compression.<a class="code-ref" href="module-compression.html#compression.zstd_frame_size" title="Read the header of the first frame."><span class="tok-method">zstd_frame_size</span></a>(data)?;
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>size == <a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-number">3</span>)<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(encoding.<a class="code-ref" href="module-encoding.html#encoding.text" title="Decode a buffer as UTF-8."><span class="tok-type">text</span></a>(compression.<a class="code-ref" href="module-compression.html#compression.unzstd" title="Decode an entire sequence of dictionary-free frames with independent histories."><span class="tok-method">unzstd</span></a>(data, <span class="tok-number">7</span>)?)?);
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre><figure class="api-output"><figcaption>Playground output</figcaption><samp>true
+redwood
+</samp></figure><p class="read-run"><a href="programs/api-compression-join-zstandard-frames.rv" download="main.rv">Download source (.rv)</a><span><a href="../index.html#play/api-compression-join-zstandard-frames">Try in the playground ↗</a> (requires JavaScript)</span></p><dl class="read-calls details"><dt id="compression.zstd"><a href="#compression.zstd">compression.zstd</a>(<a class="read-type" href="api-types.html#bytes">bytes</a> data, <a class="read-type" href="api-types.html#int">int</a> level) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#bytes">bytes</a>&gt; <span class="read-web">Playground</span></dt><dd><p>Write a dictionary-free frame containing the original size. Level 1 uses
+the first match. Levels 2 and 3 use the same lookahead to find a better
+match at the next byte. Other levels return an error.</p>
+<a href="#topic-join-zstandard-frames">See example ↑</a></dd><dt id="compression.zstd_frame_size"><a href="#compression.zstd_frame_size">compression.zstd_frame_size</a>(<a class="read-type" href="api-types.html#bytes">bytes</a> data) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#option">option</a>&lt;<a class="read-type" href="api-types.html#int">int</a>&gt;&gt; <span class="read-web">Playground</span></dt><dd><p>Read the header of the first frame. Return <code>some(size)</code> for a declared
+size, <code>some(0)</code> for a skippable frame and <code>none()</code> for an omitted size.
+The header alone cannot tell whether the payload is complete or decodable.</p>
+<a href="#topic-join-zstandard-frames">See example ↑</a></dd><dt id="compression.unzstd"><a href="#compression.unzstd">compression.unzstd</a>(<a class="read-type" href="api-types.html#bytes">bytes</a> data, <a class="read-type" href="api-types.html#int">int</a> limit) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#bytes">bytes</a>&gt; <span class="read-web">Playground</span></dt><dd><p>Decode an entire sequence of dictionary-free frames with independent
+histories. Verify checksums when present. A skipped frame consumes input
+and contributes zero bytes to the output. Reject incomplete data, invalid
+blocks and frames requiring an external dictionary.</p>
+<a href="#topic-join-zstandard-frames">See example ↑</a></dd></dl></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="index.html">Contents</a>
+<a href="../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

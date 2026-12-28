@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/programs/packages/local_http_tests.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/programs/packages/local_http_tests.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-http-response-boundaries">← Run contract tests</a></div><h1 class="read-file">tests/programs/packages/local_http_tests.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> super::*;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::io::{<span class="tok-type">Read</span>, <span class="tok-type">Write</span>};
+
+<span class="tok-keyword">fn</span> <span class="tok-method">run</span>(<span class="tok-keyword">impl</span> <span class="tok-keyword">std</span>::future::<span class="tok-type">Future</span>&lt;<span class="tok-type">Output</span> = ()&gt; job) {
+    rustv_std::<span class="tok-method">block_on</span>(job);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">exchange</span>(<span class="tok-type">int</span> port, <span class="tok-type">text</span> request) -&gt; rustv_std::<span class="tok-type">Job</span>&lt;<span class="tok-type">text</span>&gt; {
+    rustv_std::<span class="tok-method">launch_job</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(rustv_std::<span class="tok-method">worker</span>(move || {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stream = <span class="tok-keyword">std</span>::net::<span class="tok-type">TcpStream</span>::<span class="tok-method">connect</span>((<span class="tok-type">Ipv4Addr</span>::<span class="tok-type">LOCALHOST</span>, port <span class="tok-keyword">as</span> u16)).<span class="tok-method">unwrap</span>();
+        stream
+            .<span class="tok-method">set_read_timeout</span>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-type">Duration</span>::<span class="tok-method">from_secs</span>(<span class="tok-number">4</span>)))
+            .<span class="tok-method">unwrap</span>();
+        stream.<span class="tok-method">write_all</span>(request.<span class="tok-method">as_bytes</span>()).<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> reply = <span class="tok-type">String</span>::<span class="tok-method">new</span>();
+        stream.<span class="tok-method">read_to_string</span>(&amp;<span class="tok-keyword">mut</span> reply).<span class="tok-method">unwrap</span>();
+        reply
+    })))
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">limits_and_shutdown</span>() {
+    <span class="tok-method">run</span>(<span class="tok-keyword">async</span> {
+        assert_eq!(<span class="tok-method">listen</span>(<span class="tok-number">65536</span>).<span class="tok-keyword">await</span>.<span class="tok-method">err</span>().<span class="tok-method">as_deref</span>(), <span class="tok-type">Some</span>(<span class="tok-string">&quot;port out of range&quot;</span>));
+        <span class="tok-keyword">let</span> site = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(<span class="tok-method">listen</span>(<span class="tok-number">0</span>)).<span class="tok-method">unwrap</span>();
+        assert!(site.p_port &gt; <span class="tok-number">0</span>);
+        assert!(<span class="tok-method">listen</span>(site.p_port).<span class="tok-keyword">await</span>.<span class="tok-method">is_err</span>());
+        assert!(<span class="tok-method">next</span>(site.<span class="tok-method">clone</span>(), <span class="tok-number">1</span>).<span class="tok-keyword">await</span>.<span class="tok-method">unwrap</span>().<span class="tok-method">is_none</span>());
+        assert_eq!(
+            <span class="tok-method">next</span>(site.<span class="tok-method">clone</span>(), <span class="tok-number">86_400_001</span>).<span class="tok-keyword">await</span>.<span class="tok-method">err</span>().<span class="tok-method">as_deref</span>(),
+            <span class="tok-type">Some</span>(<span class="tok-string">&quot;timeout exceeds one day&quot;</span>)
+        );
+        <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">shutdown</span>(site.<span class="tok-method">clone</span>())).<span class="tok-method">unwrap</span>();
+        <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">shutdown</span>(site.<span class="tok-method">clone</span>())).<span class="tok-method">unwrap</span>();
+        assert_eq!(<span class="tok-method">next</span>(site, <span class="tok-number">0</span>).<span class="tok-keyword">await</span>.<span class="tok-method">err</span>().<span class="tok-method">as_deref</span>(), <span class="tok-type">Some</span>(<span class="tok-string">&quot;listener closed&quot;</span>));
+    });
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">routing_and_single_use_replies</span>() {
+    <span class="tok-method">run</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">let</span> site = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">listen</span>(<span class="tok-number">0</span>)).<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> port = site.p_port;
+        <span class="tok-keyword">for</span> method <span class="tok-keyword">in</span> [<span class="tok-string">&quot;GET&quot;</span>, <span class="tok-string">&quot;HEAD&quot;</span>] {
+            <span class="tok-keyword">let</span> client = <span class="tok-method">exchange</span>(
+                port,
+                format!(
+                    <span class="tok-string">&quot;{method} /report%20page?q=one%20two HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n&quot;</span>
+                ),
+            );
+            <span class="tok-keyword">let</span> req = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">next</span>(site.<span class="tok-method">clone</span>(), <span class="tok-number">2000</span>)).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+            assert_eq!(req.p_path, <span class="tok-string">&quot;/report%20page&quot;</span>);
+            assert_eq!(req.p_query, <span class="tok-string">&quot;q=one%20two&quot;</span>);
+            assert_eq!(req.p_method, method);
+            <span class="tok-keyword">let</span> response = <span class="tok-method">page</span>(<span class="tok-number">200</span>, <span class="tok-string">&quot;text&quot;</span>.<span class="tok-method">into</span>(), <span class="tok-string">&quot;café&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-method">unwrap</span>();
+            <span class="tok-method">reply</span>(req.<span class="tok-method">clone</span>(), response.<span class="tok-method">clone</span>()).<span class="tok-method">unwrap</span>();
+            assert_eq!(<span class="tok-method">reply</span>(req, response).<span class="tok-method">unwrap_err</span>(), <span class="tok-string">&quot;request already answered&quot;</span>);
+            <span class="tok-keyword">let</span> answer = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(client).<span class="tok-method">unwrap</span>();
+            <span class="tok-keyword">let</span> (head, body) = answer.<span class="tok-method">split_once</span>(<span class="tok-string">&quot;\r\n\r\n&quot;</span>).<span class="tok-method">unwrap</span>();
+            assert!(head.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;HTTP/1.1 200&quot;</span>));
+            assert!(head.<span class="tok-method">to_lowercase</span>().<span class="tok-method">contains</span>(<span class="tok-string">&quot;cache-control: no-store&quot;</span>));
+            assert!(head.<span class="tok-method">to_lowercase</span>().<span class="tok-method">contains</span>(<span class="tok-string">&quot;content-length: 5&quot;</span>));
+            assert_eq!(body, <span class="tok-keyword">if</span> method == <span class="tok-string">&quot;HEAD&quot;</span> { <span class="tok-string">&quot;&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;café&quot;</span> });
+        }
+        <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">shutdown</span>(site)).<span class="tok-method">unwrap</span>();
+    });
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">rejected_messages_never_reach_application</span>() {
+    <span class="tok-method">run</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">let</span> site = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">listen</span>(<span class="tok-number">0</span>)).<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> port = site.p_port;
+        <span class="tok-keyword">for</span> (request, code) <span class="tok-keyword">in</span> [
+            (
+                <span class="tok-string">&quot;GET / HTTP/1.1\r\nHost: elsewhere.invalid\r\n\r\n&quot;</span>.<span class="tok-method">into</span>(),
+                <span class="tok-number">400</span>,
+            ),
+            (
+                format!(<span class="tok-string">&quot;POST / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n&quot;</span>),
+                <span class="tok-number">405</span>,
+            ),
+            (
+                format!(<span class="tok-string">&quot;GET / HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Length: 1\r\n\r\nx&quot;</span>),
+                <span class="tok-number">400</span>,
+            ),
+        ] {
+            <span class="tok-keyword">let</span> answer = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">exchange</span>(port, request)).<span class="tok-method">unwrap</span>();
+            assert!(answer.<span class="tok-method">starts_with</span>(&amp;format!(<span class="tok-string">&quot;HTTP/1.1 {code}&quot;</span>)), <span class="tok-string">&quot;{answer}&quot;</span>);
+        }
+        assert!(<span class="tok-method">next</span>(site.<span class="tok-method">clone</span>(), <span class="tok-number">5</span>).<span class="tok-keyword">await</span>.<span class="tok-method">unwrap</span>().<span class="tok-method">is_none</span>());
+        <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">shutdown</span>(site)).<span class="tok-method">unwrap</span>();
+    });
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">dropped_request_and_simultaneous_connections</span>() {
+    <span class="tok-method">run</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">let</span> site = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">listen</span>(<span class="tok-number">0</span>)).<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> port = site.p_port;
+        <span class="tok-keyword">let</span> one = <span class="tok-method">exchange</span>(
+            port,
+            format!(<span class="tok-string">&quot;GET /one HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n&quot;</span>),
+        );
+        <span class="tok-keyword">let</span> two = <span class="tok-method">exchange</span>(
+            port,
+            format!(<span class="tok-string">&quot;GET /two HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n&quot;</span>),
+        );
+        <span class="tok-keyword">let</span> first = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">next</span>(site.<span class="tok-method">clone</span>(), <span class="tok-number">2000</span>)).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> second = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">next</span>(site.<span class="tok-method">clone</span>(), <span class="tok-number">2000</span>)).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">for</span> req <span class="tok-keyword">in</span> [first, second] {
+            <span class="tok-keyword">if</span> req.p_path == <span class="tok-string">&quot;/two&quot;</span> {
+                <span class="tok-method">reply</span>(req, <span class="tok-method">page</span>(<span class="tok-number">200</span>, <span class="tok-string">&quot;json&quot;</span>.<span class="tok-method">into</span>(), <span class="tok-string">&quot;{}&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-method">unwrap</span>()).<span class="tok-method">unwrap</span>();
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">shutdown</span>(site)).<span class="tok-method">unwrap</span>();
+        assert!(one.<span class="tok-keyword">await</span>.<span class="tok-method">unwrap</span>().<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;HTTP/1.1 503&quot;</span>));
+        assert!(two.<span class="tok-keyword">await</span>.<span class="tok-method">unwrap</span>().<span class="tok-method">ends_with</span>(<span class="tok-string">&quot;\r\n\r\n{}&quot;</span>));
+    });
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">checked_responses</span>() {
+    <span class="tok-keyword">for</span> status <span class="tok-keyword">in</span> [<span class="tok-number">0</span>, <span class="tok-number">100</span>, <span class="tok-number">199</span>, <span class="tok-number">204</span>, <span class="tok-number">205</span>, <span class="tok-number">304</span>, <span class="tok-number">600</span>, u64::<span class="tok-type">MAX</span>] {
+        assert!(<span class="tok-method">page</span>(status, <span class="tok-string">&quot;text&quot;</span>.<span class="tok-method">into</span>(), <span class="tok-string">&quot;body&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-method">is_err</span>());
+    }
+    assert!(<span class="tok-method">page</span>(<span class="tok-number">200</span>, <span class="tok-string">&quot;other&quot;</span>.<span class="tok-method">into</span>(), <span class="tok-string">&quot;&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-method">is_err</span>());
+    assert!(<span class="tok-method">page</span>(<span class="tok-number">200</span>, <span class="tok-string">&quot;text&quot;</span>.<span class="tok-method">into</span>(), <span class="tok-string">&quot;x&quot;</span>.<span class="tok-method">repeat</span>(<span class="tok-type">MAX_BYTES</span> + <span class="tok-number">1</span>)).<span class="tok-method">is_err</span>());
+    assert!(<span class="tok-method">page</span>(<span class="tok-number">204</span>, <span class="tok-string">&quot;text&quot;</span>.<span class="tok-method">into</span>(), <span class="tok-string">&quot;&quot;</span>.<span class="tok-method">into</span>()).<span class="tok-method">is_ok</span>());
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">strict_loopback_headers_and_empty_bodies</span>() {
+    <span class="tok-method">run</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">let</span> site = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">listen</span>(<span class="tok-number">0</span>)).<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> port = site.p_port;
+        <span class="tok-keyword">let</span> line = format!(<span class="tok-string">&quot;GET / HTTP/1.1\r\nHost: localhost:{port}\r\n&quot;</span>);
+        <span class="tok-keyword">for</span> (request, status) <span class="tok-keyword">in</span> [
+            (format!(<span class="tok-string">&quot;{line}Host: localhost:{port}\r\n\r\n&quot;</span>), <span class="tok-number">400</span>),
+            (
+                format!(<span class="tok-string">&quot;{line}Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n&quot;</span>),
+                <span class="tok-number">400</span>,
+            ),
+            (format!(<span class="tok-string">&quot;{line}{}\r\n&quot;</span>, <span class="tok-string">&quot;X-Header: val\r\n&quot;</span>.<span class="tok-method">repeat</span>(<span class="tok-number">64</span>)), <span class="tok-number">431</span>),
+            (
+                format!(<span class="tok-string">&quot;GET http://localhost:{port}/ HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n&quot;</span>),
+                <span class="tok-number">400</span>,
+            ),
+            (
+                format!(<span class="tok-string">&quot;PUT / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n&quot;</span>),
+                <span class="tok-number">405</span>,
+            ),
+        ] {
+            <span class="tok-keyword">let</span> <span class="tok-type">text</span> = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">exchange</span>(port, request)).<span class="tok-method">unwrap</span>().<span class="tok-method">to_ascii_lowercase</span>();
+            assert!(<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.starts_with" title="Test for an exact, case-sensitive prefix."><span class="tok-method">starts_with</span></a>(&amp;format!(<span class="tok-string">&quot;http/1.1 {status}&quot;</span>)), <span class="tok-string">&quot;{text}&quot;</span>);
+            assert!(<span class="tok-type">text</span>.<span class="tok-method">contains</span>(<span class="tok-string">&quot;cache-control: no-store\r\n&quot;</span>));
+            assert!(<span class="tok-type">text</span>.<span class="tok-method">contains</span>(<span class="tok-string">&quot;x-content-type-options: nosniff\r\n&quot;</span>));
+            assert!(<span class="tok-type">text</span>.<span class="tok-method">contains</span>(<span class="tok-string">&quot;cross-origin-resource-policy: same-origin\r\n&quot;</span>));
+            assert!(<span class="tok-type">text</span>.<span class="tok-method">contains</span>(<span class="tok-string">&quot;content-security-policy: default-src &#39;none&#39;&quot;</span>));
+            <span class="tok-keyword">if</span> status == <span class="tok-number">405</span> {
+                assert!(<span class="tok-type">text</span>.<span class="tok-method">contains</span>(<span class="tok-string">&quot;allow: get, head\r\n&quot;</span>));
+            }
+        }
+        assert!(<span class="tok-method">next</span>(site.<span class="tok-method">clone</span>(), <span class="tok-number">5</span>).<span class="tok-keyword">await</span>.<span class="tok-method">unwrap</span>().<span class="tok-method">is_none</span>());
+        <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">shutdown</span>(site)).<span class="tok-method">unwrap</span>();
+    });
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">stale_requests_are_skipped_and_lost_connections_are_distinct</span>() {
+    <span class="tok-method">run</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">fn</span> <span class="tok-method">pending</span>(&amp;str <span class="tok-type">path</span>) -&gt; (<span class="tok-type">Request</span>, task_buffer::<span class="tok-type">Receiver</span>&lt;<span class="tok-type">Page</span>&gt;) {
+            <span class="tok-keyword">let</span> (tx, rx) = task_buffer::<span class="tok-method">channel</span>(<span class="tok-number">1</span>);
+            (<span class="tok-type">Request</span> {
+                p_method: <span class="tok-string">&quot;GET&quot;</span>.<span class="tok-method">into</span>(),
+                p_path: <span class="tok-type">path</span>.<span class="tok-method">into</span>(),
+                p_query: <span class="tok-type">String</span>::<span class="tok-method">new</span>(),
+                send: <span class="tok-type">Arc</span>::<span class="tok-method">new</span>(<span class="tok-type">Mutex</span>::<span class="tok-method">new</span>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(tx))),
+            }, rx)
+        }
+        <span class="tok-keyword">let</span> (queue, <span class="tok-keyword">mut</span> requests) = task_buffer::<span class="tok-method">channel</span>(<span class="tok-number">2</span>);
+        <span class="tok-keyword">let</span> (dropped, closed) = <span class="tok-method">pending</span>(<span class="tok-string">&quot;/old&quot;</span>);
+        <span class="tok-method">drop</span>(closed);
+        <span class="tok-keyword">let</span> (live, <span class="tok-keyword">mut</span> response) = <span class="tok-method">pending</span>(<span class="tok-string">&quot;/new&quot;</span>);
+        queue.<span class="tok-method">try_send</span>(dropped.<span class="tok-method">clone</span>()).<span class="tok-method">unwrap</span>();
+        queue.<span class="tok-method">try_send</span>(live).<span class="tok-method">unwrap</span>();
+        <span class="tok-method">drop</span>(queue);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> waiting = <span class="tok-type">Waiting</span>(&amp;<span class="tok-keyword">mut</span> requests);
+        <span class="tok-keyword">let</span> req = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(application::<span class="tok-method">rv__local_receive</span>(&amp;<span class="tok-keyword">mut</span> waiting)).<span class="tok-method">unwrap</span>();
+        assert_eq!(req.p_path, <span class="tok-string">&quot;/new&quot;</span>);
+        assert_eq!(<span class="tok-method">reply</span>(dropped, <span class="tok-method">plain</span>(<span class="tok-number">200</span>, <span class="tok-string">&quot;lost&quot;</span>)).<span class="tok-method">unwrap_err</span>(), <span class="tok-string">&quot;connection closed&quot;</span>);
+        <span class="tok-method">reply</span>(req, <span class="tok-method">plain</span>(<span class="tok-number">200</span>, <span class="tok-string">&quot;ready&quot;</span>)).<span class="tok-method">unwrap</span>();
+        assert_eq!(&amp;*response.<span class="tok-method">recv</span>().<span class="tok-keyword">await</span>.<span class="tok-method">unwrap</span>().body, <span class="tok-string">&quot;ready&quot;</span>);
+        assert_eq!(
+            application::<span class="tok-method">rv__local_receive</span>(&amp;<span class="tok-keyword">mut</span> waiting).<span class="tok-keyword">await</span>.<span class="tok-method">err</span>().<span class="tok-method">as_deref</span>(),
+            <span class="tok-type">Some</span>(<span class="tok-string">&quot;listener closed&quot;</span>)
+        );
+    });
+}
+
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">interrupted_shutdown_leaves_the_worker_joinable</span>() {
+    <span class="tok-method">run</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::future::poll_fn;
+        <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::task::<span class="tok-type">Poll</span>;
+
+        <span class="tok-keyword">let</span> (_sender, requests) = task_buffer::<span class="tok-method">channel</span>(<span class="tok-number">1</span>);
+        <span class="tok-keyword">let</span> (stop, <span class="tok-keyword">mut</span> stopped) = task_buffer::<span class="tok-method">channel</span>(<span class="tok-number">1</span>);
+        <span class="tok-keyword">let</span> (finish, <span class="tok-keyword">mut</span> finishing) = task_buffer::<span class="tok-method">channel</span>(<span class="tok-number">1</span>);
+        <span class="tok-keyword">let</span> task = rustv_std::<span class="tok-method">launch_service</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> move {
+            <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(finishing.<span class="tok-method">recv</span>()).<span class="tok-method">unwrap</span>();
+            <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;drain failed&quot;</span>.<span class="tok-method">into</span>())
+        }));
+        <span class="tok-keyword">let</span> site = <span class="tok-type">Listener</span> {
+            p_port: <span class="tok-number">0</span>,
+            state: <span class="tok-type">Arc</span>::<span class="tok-method">new</span>(<span class="tok-type">State</span> {
+                requests: <span class="tok-type">AsyncMutex</span>::<span class="tok-method">new</span>(requests),
+                shutdown: <span class="tok-type">AsyncMutex</span>::<span class="tok-method">new</span>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-type">Worker</span> { stop: <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(stop), task })),
+            }),
+        };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> first = <span class="tok-method">shutdown</span>(site.<span class="tok-method">clone</span>());
+        <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">poll_fn</span>(|cx| {
+            assert!(first.<span class="tok-method">as_mut</span>().<span class="tok-method">poll</span>(cx).<span class="tok-method">is_pending</span>());
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(())
+        }));
+        assert_eq!(stopped.<span class="tok-method">try_recv</span>(), <span class="tok-type">Ok</span>(()));
+        <span class="tok-method">drop</span>(first);
+
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> retry = <span class="tok-method">shutdown</span>(site.<span class="tok-method">clone</span>());
+        <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">poll_fn</span>(|cx| {
+            assert!(retry.<span class="tok-method">as_mut</span>().<span class="tok-method">poll</span>(cx).<span class="tok-method">is_pending</span>());
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(())
+        }));
+        finish.<span class="tok-method">try_send</span>(()).<span class="tok-method">unwrap</span>();
+        assert_eq!(retry.<span class="tok-keyword">await</span>.<span class="tok-method">unwrap_err</span>(), <span class="tok-string">&quot;drain failed&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">shutdown</span>(site)).<span class="tok-method">unwrap</span>();
+    });
+}
+
+#[test]
+<span class="tok-comment">// A delivered request retains its chance to reply during the grace period.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">last_listener_can_leave_before_its_request_is_answered</span>() {
+    <span class="tok-method">run</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">let</span> site = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">listen</span>(<span class="tok-number">0</span>)).<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> port = site.p_port;
+        <span class="tok-keyword">let</span> client = <span class="tok-method">exchange</span>(
+            port,
+            format!(<span class="tok-string">&quot;GET /last HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n&quot;</span>),
+        );
+        <span class="tok-keyword">let</span> req = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">next</span>(site.<span class="tok-method">clone</span>(), <span class="tok-number">2000</span>)).<span class="tok-method">unwrap</span>().<span class="tok-method">unwrap</span>();
+        <span class="tok-method">drop</span>(site);
+        <span class="tok-method">reply</span>(req, <span class="tok-method">plain</span>(<span class="tok-number">200</span>, <span class="tok-string">&quot;sent&quot;</span>)).<span class="tok-method">unwrap</span>();
+        <span class="tok-keyword">let</span> answer = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(client).<span class="tok-method">unwrap</span>();
+        assert!(answer.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;HTTP/1.1 200&quot;</span>));
+        assert_eq!(answer.<span class="tok-method">split_once</span>(<span class="tok-string">&quot;\r\n\r\n&quot;</span>).<span class="tok-method">unwrap</span>().<span class="tok-number">1</span>, <span class="tok-string">&quot;sent&quot;</span>);
+    });
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

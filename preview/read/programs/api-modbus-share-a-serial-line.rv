@@ -1,0 +1,32 @@
+use std modbus as m;
+
+fn main() -> result<unit> {
+    let start = m.gateway(115200,2,50000)?;
+    let q = m.read(m.Table::Inputs,0,1)?;
+    let packet = m.parse_tcp(m.tcp(42,7,m.request(q)?)?)?;
+    let queued = m.gateway_queue(m.gateway_queue(start,1,packet)?,2,packet)?;
+    let first = m.gateway_step(queued,1750,1750,b"")?;
+    let dispatch = option_ok_or(first.send,"first request still queued")?;
+    let sent = m.gateway_sent(first.next,dispatch.ticket)?;
+    let timeout = m.gateway_step(sent,50000,50000,b"")?;
+    if let some(fault) = timeout.reply { print(f"Timeout for client {fault.client}"); }
+
+    let late = m.rtu(7,m.reply(q,[100])?)?;
+    let dropped = m.gateway_step(timeout.next,3000,2000,late)?;
+    let drained = m.gateway_step(dropped.next,1750,1750,b"")?;
+    // The simulated device has finished sending the earlier reply.
+    let ready = m.gateway_resume(drained.next)?;
+    let next = m.gateway_step(ready,0,0,b"")?;
+    let tx = option_ok_or(next.send,"no dispatch")?;
+    let active = m.gateway_sent(next.next,tx.ticket)?;
+    let fresh = m.rtu(7,m.reply(q,[218])?)?;
+    let read = m.gateway_step(active,3000,2000,fresh)?;
+    let end = m.gateway_step(read.next,1750,1750,b"")?;
+    let data = option_ok_or(end.reply,"missing response")?;
+    let answer = m.confirm(packet,m.parse_tcp(data.wire)?)?;
+    let value = answer.values[0];
+    print(f"Client {data.client} read {value}");
+    let idle = m.gateway_status(end.next);
+    if idle.queued!=0 || idle.paused { return err("unexpected queue state"); }
+    ok(())
+}

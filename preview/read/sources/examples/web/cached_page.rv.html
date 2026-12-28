@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/web/cached_page.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/web/cached_page.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Source file</div><h1 class="read-file">examples/web/cached_page.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Compress static content once. Each request selects its bytes before</span>
+<span class="tok-comment">// comparing validators or choosing a byte range.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> http;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> sdk gzip;
+
+<span class="tok-comment">// Publish an immutable workshop schedule in two transfer sizes.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">schedule</span>() -&gt; <span class="tok-type">result</span>&lt;http.<span class="tok-type">CachedAsset</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> rows = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+    <span class="tok-keyword">for</span> day <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">15</span> {
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(rows, <span class="tok-keyword">f</span><span class="tok-string">&quot;Day </span><span class="tok-keyword">{</span>day<span class="tok-keyword">}</span><span class="tok-string">  10:00  Workshop opens\n&quot;</span>);
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(rows, <span class="tok-keyword">f</span><span class="tok-string">&quot;Day </span><span class="tok-keyword">{</span>day<span class="tok-keyword">}</span><span class="tok-string">  14:00  Open studio\n&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> original = encoding.<a class="code-ref" href="../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(<span class="tok-string">&quot;Workshop schedule\n\n&quot;</span> + <a class="code-ref" href="../../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>(rows,<span class="tok-string">&quot;&quot;</span>));
+    <span class="tok-keyword">let</span> packed = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(gzip.<a class="code-ref" href="../../../module-gzip.html#gzip.compress" title="Write one gzip member at level 0 through 9."><span class="tok-method">compress</span></a>(original,<span class="tok-number">6</span>))?;
+    http.<a class="code-ref" href="../../../module-http.html#http.prepare_asset" title="Supply a media type, the original bytes and up to 255 pairs of coding names and encoded bytes in server preference order."><span class="tok-method">prepare_asset</span></a>(<span class="tok-string">&quot;text/plain; charset=utf-8&quot;</span>,original,[(<span class="tok-string">&quot;gzip&quot;</span>,packed)])
+}
+
+<span class="tok-comment">// Bind only to loopback. The caller can interrupt the example with Ctrl+C.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> page = <span class="tok-method">schedule</span>()?;
+    <span class="tok-keyword">let</span> site = http.<a class="code-ref" href="../../../module-http.html#http.listen" title="Bind a numeric IP address and port."><span class="tok-method">listen</span></a>(<span class="tok-string">&quot;127.0.0.1:0&quot;</span>,<span class="tok-number">0</span>)?;
+    io.<a class="code-ref" href="../../../module-io.html#io.write_line" title="Write text followed by LF and flush standard output."><span class="tok-method">write_line</span></a>(<span class="tok-string">&quot;http://&quot;</span> + site.address + <span class="tok-string">&quot;/schedule&quot;</span>)?;
+    http.<a class="code-ref" href="../../../module-http.html#http.serve" title="Pass a listener, a connection count and a handler taking one http.Request and returning result&lt;http.Reply&gt;."><span class="tok-method">serve</span></a>(site,<span class="tok-number">0</span>,|request| {
+        <span class="tok-keyword">if</span> request.<span class="tok-type">path</span> != <span class="tok-string">&quot;/schedule&quot;</span> { <span class="tok-keyword">return</span> http.<a class="code-ref" href="../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string."><span class="tok-method">plain</span></a>(<span class="tok-number">404</span>,<span class="tok-string">&quot;Missing schedule&quot;</span>); }
+        http.<a class="code-ref" href="../../../module-http.html#http.cached_reply" title="For GET and HEAD, select a coding before comparing tags."><span class="tok-method">cached_reply</span></a>(request,page)
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -178,6 +178,70 @@
         <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
     })
 }
+
+<span class="tok-comment">// The expected class uses an unsigned word with its sign bit flipped</span>
+<span class="tok-comment">// for signed order. No integer pattern or signed conversion is needed.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">pattern_word</span>(<span class="tok-type">int</span> raw, <span class="tok-type">int</span> sign) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> high = sign | (sign-<span class="tok-number">1</span>);
+    <span class="tok-keyword">if</span> raw == <span class="tok-number">0</span> || raw == high { <span class="tok-keyword">return</span> <span class="tok-number">0</span>; }
+    <span class="tok-keyword">if</span> raw &lt; sign-<span class="tok-number">1</span> { <span class="tok-keyword">return</span> <span class="tok-number">1</span>; }
+    <span class="tok-keyword">if</span> raw &lt;= sign { <span class="tok-keyword">return</span> <span class="tok-number">2</span>; }
+    <span class="tok-number">3</span>
+}
+
+<span class="tok-keyword">const</span> <span class="tok-type">PATTERN_MAX_8</span> = 127i8;
+<span class="tok-keyword">const</span> <span class="tok-type">PATTERN_MAX_16</span> = 32767i16;
+<span class="tok-keyword">const</span> <span class="tok-type">PATTERN_MAX_32</span> = 2147483647i32;
+<span class="tok-keyword">const</span> <span class="tok-type">PATTERN_MAX_64</span> = <span class="tok-number">9223372036854775807i64</span>;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_language_integer_pattern_edges</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(byte) = <a class="code-ref" href="../../../../module-core.html#to_u8" title="Convert to u8 in the range 0 through 255." tabindex="-1"><span class="tok-method">to_u8</span></a>(n &amp; <span class="tok-number">255</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;byte&quot;</span>); };
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(short) = <a class="code-ref" href="../../../../module-core.html#to_u16" title="Convert to u16 in the range 0 through 65,535."><span class="tok-method">to_u16</span></a>(n &amp; <span class="tok-number">65535</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;short&quot;</span>); };
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(word) = <a class="code-ref" href="../../../../module-core.html#to_u32" title="Convert to u32 in the range 0 through 4,294,967,295."><span class="tok-method">to_u32</span></a>(n &amp; <span class="tok-number">0xffffffff</span>) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;word&quot;</span>); };
+        <span class="tok-comment">// Use disjoint alternatives and exclusive right endpoints.</span>
+        <span class="tok-comment">// Directly spelling the signed minimum avoids negating it.</span>
+        <span class="tok-keyword">let</span> a = <span class="tok-keyword">match</span> byte {
+            0u8 | 255u8 { <span class="tok-number">0</span> } 1u8..127u8 { <span class="tok-number">1</span> }
+            127u8..=128u8 { <span class="tok-number">2</span> } 129u8..255u8 { <span class="tok-number">3</span> }
+        };
+        <span class="tok-keyword">let</span> b = <span class="tok-keyword">match</span> <a class="code-ref" href="../../../../module-core.html#bit_cast" title="Write bit_cast::&lt;T&gt;(value) with a concrete destination.">bit_cast</a>::&lt;i8&gt;(byte) {
+            -128i8 | <span class="tok-type">PATTERN_MAX_8</span> { <span class="tok-number">0</span> } -<span class="tok-type">PATTERN_MAX_8</span>..-1i8 { <span class="tok-number">1</span> }
+            -1i8 | 0i8 { <span class="tok-number">2</span> } 1i8..<span class="tok-type">PATTERN_MAX_8</span> { <span class="tok-number">3</span> }
+        };
+        <span class="tok-keyword">let</span> c = <span class="tok-keyword">match</span> short {
+            0u16 | 65535u16 { <span class="tok-number">0</span> } 1u16..32767u16 { <span class="tok-number">1</span> }
+            32767u16..=32768u16 { <span class="tok-number">2</span> } 32769u16..65535u16 { <span class="tok-number">3</span> }
+        };
+        <span class="tok-keyword">let</span> d = <span class="tok-keyword">match</span> <a class="code-ref" href="../../../../module-core.html#bit_cast" title="Write bit_cast::&lt;T&gt;(value) with a concrete destination." tabindex="-1">bit_cast</a>::&lt;i16&gt;(short) {
+            -32768i16 | <span class="tok-type">PATTERN_MAX_16</span> { <span class="tok-number">0</span> } -<span class="tok-type">PATTERN_MAX_16</span>..-1i16 { <span class="tok-number">1</span> }
+            -1i16 | 0i16 { <span class="tok-number">2</span> } 1i16..<span class="tok-type">PATTERN_MAX_16</span> { <span class="tok-number">3</span> }
+        };
+        <span class="tok-keyword">let</span> e = <span class="tok-keyword">match</span> word {
+            0u32 | 4294967295u32 { <span class="tok-number">0</span> } 1u32..2147483647u32 { <span class="tok-number">1</span> }
+            2147483647u32..=2147483648u32 { <span class="tok-number">2</span> } 2147483649u32..4294967295u32 { <span class="tok-number">3</span> }
+        };
+        <span class="tok-keyword">let</span> f = <span class="tok-keyword">match</span> <a class="code-ref" href="../../../../module-core.html#bit_cast" title="Write bit_cast::&lt;T&gt;(value) with a concrete destination." tabindex="-1">bit_cast</a>::&lt;i32&gt;(word) {
+            -2147483648i32 | <span class="tok-type">PATTERN_MAX_32</span> { <span class="tok-number">0</span> } -<span class="tok-type">PATTERN_MAX_32</span>..-1i32 { <span class="tok-number">1</span> }
+            -1i32 | 0i32 { <span class="tok-number">2</span> } 1i32..<span class="tok-type">PATTERN_MAX_32</span> { <span class="tok-number">3</span> }
+        };
+        <span class="tok-keyword">let</span> g = <span class="tok-keyword">match</span> n {
+            <span class="tok-number">0</span> | <span class="tok-number">18446744073709551615</span> { <span class="tok-number">0</span> } <span class="tok-number">1</span>..<span class="tok-number">9223372036854775807</span> { <span class="tok-number">1</span> }
+            <span class="tok-number">9223372036854775807</span>..=<span class="tok-number">9223372036854775808</span> { <span class="tok-number">2</span> }
+            <span class="tok-number">9223372036854775809</span>..<span class="tok-number">18446744073709551615</span> { <span class="tok-number">3</span> }
+        };
+        <span class="tok-keyword">let</span> h = <span class="tok-keyword">match</span> <a class="code-ref" href="../../../../module-core.html#bit_cast" title="Write bit_cast::&lt;T&gt;(value) with a concrete destination." tabindex="-1">bit_cast</a>::&lt;<span class="tok-type">i64</span>&gt;(n) {
+            -<span class="tok-number">9223372036854775808i64</span> | <span class="tok-type">PATTERN_MAX_64</span> { <span class="tok-number">0</span> } -<span class="tok-type">PATTERN_MAX_64</span>..-<span class="tok-number">1i64</span> { <span class="tok-number">1</span> }
+            -<span class="tok-number">1i64</span> | <span class="tok-number">0i64</span> { <span class="tok-number">2</span> } <span class="tok-number">1i64</span>..<span class="tok-type">PATTERN_MAX_64</span> { <span class="tok-number">3</span> }
+        };
+        <span class="tok-keyword">for</span> i, pair <span class="tok-keyword">in</span> [(a,b),(c,d),(e,f),(g,h)] {
+            <span class="tok-keyword">let</span> sign = <span class="tok-number">1</span> &lt;&lt; ((<span class="tok-number">8</span> &lt;&lt; i)-<span class="tok-number">1</span>);
+            <span class="tok-keyword">let</span> raw = n &amp; (sign | (sign-<span class="tok-number">1</span>));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(pair,(<span class="tok-method">pattern_word</span>(raw,sign),<span class="tok-method">pattern_word</span>(raw ^ sign,sign)));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
 </code></pre></article></main>
 <footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>

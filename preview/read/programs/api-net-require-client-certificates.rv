@@ -1,0 +1,26 @@
+use std fs;
+use std net;
+
+fn serve(bytes leaf, bytes key, bytes clients) -> result<net.ServerTls> {
+    net.server_mtls([leaf], key, clients)
+}
+
+fn upgrade(net.Connection raw, net.ClientTls client) -> result<net.Connection> {
+    net.tcp_client_tls(raw, client, 5000)
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 3 {
+        print("Supply server-ca.der client.der client-key.der");
+        return ok(());
+    }
+    let ca = fs.read_regular_bounded(files[0], 65536)?;
+    let leaf = fs.read_regular_bounded(files[1], 65536)?;
+    let key = fs.read_regular_bounded(files[2], 65536)?;
+    let client = net.client_tls("sql.example.org", some(ca), [leaf], key)?;
+    if net.client_matches(client, "sql.example.org", some(ca)) {
+        print("Configured for sql.example.org");
+    }
+    ok(())
+}

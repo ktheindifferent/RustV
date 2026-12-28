@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/stages/database/README.md · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/stages/database/README.md" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../databases.html#authenticate-with-a-client-certificate">← Connect to databases</a></div><h1 class="read-file">tests/stages/database/README.md</h1><pre><code tabindex="0"># Live database checks
+
+These programs exercise the installed standard modules against a **disposable local database**. Ordinary [contracts](../../contracts/stdlib/) need no configured server. The live tests create temporary tables named `notes`, read and update them within the same session and exercise a rejected request.
+
+1. Use a disposable PostgreSQL, MySQL or MariaDB instance bound only to the trusted local machine. Use a dedicated account that can create temporary tables. For MySQL-compatible servers, use transactional InnoDB storage.
+2. Put the connection settings in an ignored `.env` file for a separate test project. See [Connect to databases](../../../docs/databases.md) for the four keys and the authentication requirements. Pass only the path to the program.
+3. From the RustV repository, choose the corresponding test. The programs do not read default credentials or select a default database.
+
+```sh
+build/rustv2 run tests/stages/database/pg_live.rv -- &quot;$TEST_PROJECT/.env&quot;
+build/rustv2 run tests/stages/database/mysql_live.rv -- &quot;$TEST_PROJECT/.env&quot;
+```
+
+[pg_live.rv](pg_live.rv) checks authentication, result metadata, nulls, quotes, non-ASCII values, connection reuse and transaction execution. [mysql_live.rv](mysql_live.rv) also verifies signed and unsigned integers, decimal text and a leap-day date. Each program verifies a fresh connection after an intentional error. Keep the test project and server logs outside distributed artifacts.
+
+## Verify TLS on loopback
+
+Use a temporary CA and configure the disposable server with a certificate for `localhost` only. The certificate must exclude `127.0.0.1`. Keep the issuer out of the public root list and pass its public DER certificate as the second argument. Keep both private keys outside the project. Use a SCRAM account for PostgreSQL and a supported login plugin for MySQL.
+
+```sh
+build/rustv2 run tests/stages/database/pg_live.rv -- &quot;$TEST_PROJECT/.env&quot; &quot;$TEST_PROJECT/ca.der&quot;
+build/rustv2 run tests/stages/database/mysql_live.rv -- &quot;$TEST_PROJECT/.env&quot; &quot;$TEST_PROJECT/ca.der&quot;
+```
+
+Both checks require rejection of the IP address with that CA and rejection of the DNS name with only the bundled roots. They then connect to `localhost` with the CA and read the server session status to confirm encryption. The same CRUD, transaction and error checks run over TLS.
+
+For MySQL 8.4, use a new `caching_sha2_password` test account. Request a verified connection first to exercise full authentication, then repeat with the same account for the fast path. Repeat on a freshly started disposable server with `require_secure_transport=ON`. A cold connection without TLS must stop before sending a full password. The fixture uses a temporary table and needs no permanent table privileges.
+
+## Verify client certificates
+
+Use a separate disposable instance with a server certificate for
+`localhost`. Set up a test account requiring a password and a trusted
+client certificate. Use a client CA separate from the server CA.
+PostgreSQL can use a `hostssl` rule with `scram-sha-256 clientcert=verify-full`
+and a matching certificate name. MySQL and MariaDB can use `REQUIRE X509`.
+Keep the instance and its private files on the test machine.
+
+Prepare two DER client leaves with matching DER keys. Sign the first for
+client authentication with the configured client CA. Use a different,
+untrusted issuer for the second. Set `DRIVER` to `postgres` or `mysql`.
+Run the latter once for each MySQL and MariaDB instance.
+
+```sh
+build/rustv2 run tests/stages/database/mutual.rv -- &quot;$DRIVER&quot; &quot;$TEST_PROJECT/.env&quot; \
+    &quot;$TEST_PROJECT/ca.der&quot; &quot;$TEST_PROJECT/client.der&quot; &quot;$TEST_PROJECT/client-key.der&quot; \
+    &quot;$TEST_PROJECT/other.der&quot; &quot;$TEST_PROJECT/other-key.der&quot;
+```
+
+[mutual.rv](mutual.rv) checks rejection without a certificate and with
+the unrelated certificate. It checks the accepted session&#x27;s TLS status,
+a bound Unicode query and a two-statement transaction. Repeat with a new
+client leaf and key from the trusted issuer to exercise renewal. Keep the
+existing server-only checks on accounts that allow that policy.
+
+## Test SQL Server
+
+Use a disposable local SQL Server with SQL authentication and a certificate
+issued for the DNS name `localhost` by a test CA. Configure the endpoint
+for encrypted TDS 7.4. Supply `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`
+in the test project&#x27;s ignored `.env`. Reserve a dedicated empty database
+for this fixture. In it, create the following table and grant the test user
+only SELECT, INSERT, UPDATE and DELETE on the table.
+
+```sql
+CREATE TABLE dbo.sample (
+    id bigint PRIMARY KEY,
+    label nvarchar(max)
+);
+```
+
+```sh
+build/rustv2 run tests/stages/database/mssql_live.rv -- &quot;$TEST_PROJECT/.env&quot; &quot;$TEST_PROJECT/ca.der&quot;
+```
+
+[The RustV program](mssql_live.rv) first checks that a mismatched name and
+an unknown issuer fail. It verifies connection reuse, typed bound values,
+fragmented packets and MAX chunks. A second result compares all 300 datetime
+ticks per second and all 1,440 minutes in a day with the server&#x27;s own date
+and currency formatting. A duplicate key in the second statement
+must discard the first insert. A successful transaction removes its own
+test row. The fixture reserves ID 51403. Remove the disposable database,
+test login and temporary CA after testing.
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

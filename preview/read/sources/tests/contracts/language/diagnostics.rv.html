@@ -85,10 +85,82 @@ json <span class="tok-keyword">struct</span> <span class="tok-type">CheckReport<
     }
 }
 
-<span class="tok-keyword">fn</span> <span class="tok-method">test_language_match_diagnostics</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+<span class="tok-comment">// A request handler can run after the calling frame has returned.</span>
+<span class="tok-comment">// Check both passing and capturing a borrowed callback, as well as</span>
+<span class="tok-comment">// mutations and a wrong result type, before invoking the native backend.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_http_handler_ownership</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
     <span class="tok-keyword">let</span> driver = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(env.<a class="code-ref" href="../../../../module-env.html#env.get" title="Read the named environment variable as text."><span class="tok-method">get</span></a>(<span class="tok-string">&quot;RUSTV_CONTRACT_DRIVER&quot;</span>), <span class="tok-string">&quot;use tools/contracts.py language.diagnostics&quot;</span>)?;
     <span class="tok-keyword">let</span> folder = fs.<a class="code-ref" href="../../../../module-fs.html#fs.temporary" title="Create a uniquely named directory under the system temporary directory and return a shared handle."><span class="tok-method">temporary</span></a>()?;
-    <span class="tok-keyword">let</span> file = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules."><span class="tok-method">join</span></a>(folder.<span class="tok-type">path</span>, <span class="tok-string">&quot;patterns.rv&quot;</span>);
+    <span class="tok-keyword">let</span> file = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules."><span class="tok-method">join</span></a>(folder.<span class="tok-type">path</span>, <span class="tok-string">&quot;handlers.rv&quot;</span>);
+    <span class="tok-keyword">let</span> callback = <span class="tok-string">&quot;fn(http.Request) -&gt; result&lt;http.Reply&gt;&quot;</span>;
+    <span class="tok-keyword">let</span> head = <span class="tok-string">&quot;use std http;\nfn serve(http.Listener site, &quot;</span> + callback +
+        <span class="tok-string">&quot; borrowed) -&gt; result&lt;unit&gt; { let mut x = 0; let page = \&quot;home\&quot;; &quot;</span>;
+    <span class="tok-keyword">let</span> body = <span class="tok-string">&quot;|r| http.plain(200, page + r.path)&quot;</span>;
+    <span class="tok-keyword">for</span> (setup, handler, issue) <span class="tok-keyword">in</span> [
+        (<span class="tok-string">&quot;&quot;</span>,body,<span class="tok-string">&quot;&quot;</span>),
+        (<span class="tok-string">&quot;let answer: &quot;</span> + callback + <span class="tok-string">&quot; = &quot;</span> + body + <span class="tok-string">&quot;; &quot;</span>,<span class="tok-string">&quot;answer&quot;</span>,<span class="tok-string">&quot;&quot;</span>),
+        (<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;borrowed&quot;</span>,<span class="tok-string">&quot;http.serve needs an owned function or a named function&quot;</span>),
+        (<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;|r| borrowed(r)&quot;</span>,<span class="tok-string">&quot;stored function cannot capture borrowed callback borrowed&quot;</span>),
+        (<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;|r| { x += 1; http.plain(200, r.path) }&quot;</span>,<span class="tok-string">&quot;cannot modify immutable binding x&quot;</span>),
+        (<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;|r,s| http.plain(200, r.path)&quot;</span>,<span class="tok-string">&quot;inline callback must take 1 argument, got 2&quot;</span>),
+        (<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;|r| ok(12)&quot;</span>,<span class="tok-string">&quot;expected `http.Reply`, found `int`&quot;</span>)
+    ] {
+        <span class="tok-keyword">let</span> source = head + setup + <span class="tok-string">&quot;http.serve(site, 0, &quot;</span> + handler + <span class="tok-string">&quot;) }&quot;</span>;
+        <span class="tok-keyword">let</span> checked = <span class="tok-method">contract_check</span>(driver,file,source)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(checked.ok,issue == <span class="tok-string">&quot;&quot;</span>);
+        <span class="tok-keyword">if</span> issue != <span class="tok-string">&quot;&quot;</span> {
+            <span class="tok-keyword">let</span> first = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(<a class="code-ref" href="../../../../module-core.html#list_first" title="Return the first element inside some or none() for an empty list."><span class="tok-method">list_first</span></a>(checked.diagnostics),<span class="tok-string">&quot;missing handler diagnostic&quot;</span>)?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(first.message,issue);
+        }
+    }
+    <span class="tok-comment">// Vary the captured names and byte offsets. The generated call is</span>
+    <span class="tok-comment">// type-checked only. No listener is opened or callback executed.</span>
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> suffix = <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n);
+        <span class="tok-keyword">let</span> borrowed = <span class="tok-string">&quot;handler&quot;</span>+suffix;
+        <span class="tok-keyword">let</span> counter = <span class="tok-string">&quot;count&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>));
+        <span class="tok-keyword">let</span> arg = <span class="tok-string">&quot;req&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">100</span>);
+        <span class="tok-keyword">let</span> declaration = <span class="tok-string">&quot;fn serve&quot;</span>+suffix+<span class="tok-string">&quot;(http.Listener site, &quot;</span>+callback+<span class="tok-string">&quot; &quot;</span>+borrowed+
+            <span class="tok-string">&quot;) -&gt; result&lt;unit&gt; { let mut &quot;</span>+counter+<span class="tok-string">&quot; = 0; let page = \&quot;雪🌐&quot;</span>+suffix+<span class="tok-string">&quot;\&quot;; &quot;</span>;
+        <span class="tok-keyword">let</span> inline = <span class="tok-string">&quot;|&quot;</span>+arg+<span class="tok-string">&quot;| &quot;</span>;
+        <span class="tok-keyword">let</span> reply = <span class="tok-string">&quot;http.plain(200, page + &quot;</span>+arg+<span class="tok-string">&quot;.path)&quot;</span>;
+        <span class="tok-keyword">let</span> invoke = <span class="tok-string">&quot;http.serve(site, &quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">1024</span>)+<span class="tok-string">&quot;, &quot;</span>;
+        <span class="tok-keyword">let</span> part = <span class="tok-keyword">match</span> n%<span class="tok-number">7</span> {
+            <span class="tok-number">0</span> { <span class="tok-type">MatchSource</span>(invoke+inline+reply,<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;&quot;</span>) }
+            <span class="tok-number">1</span> { <span class="tok-type">MatchSource</span>(<span class="tok-string">&quot;let owned: &quot;</span>+callback+<span class="tok-string">&quot; = &quot;</span>+inline+reply+<span class="tok-string">&quot;; &quot;</span>+invoke+<span class="tok-string">&quot;owned&quot;</span>,<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;&quot;</span>) }
+            <span class="tok-number">2</span> { <span class="tok-type">MatchSource</span>(invoke,borrowed,<span class="tok-string">&quot;&quot;</span>,<span class="tok-string">&quot;http.serve needs an owned function or a named function&quot;</span>) }
+            <span class="tok-number">3</span> { <span class="tok-type">MatchSource</span>(invoke+inline+borrowed+<span class="tok-string">&quot;(&quot;</span>+arg,<span class="tok-string">&quot;)&quot;</span>,<span class="tok-string">&quot;&quot;</span>,
+                            <span class="tok-string">&quot;stored function cannot capture borrowed callback &quot;</span>+borrowed) }
+            <span class="tok-number">4</span> { <span class="tok-type">MatchSource</span>(invoke+inline+<span class="tok-string">&quot;{ &quot;</span>,counter,<span class="tok-string">&quot; += 1; &quot;</span>+reply+<span class="tok-string">&quot; }&quot;</span>,
+                            <span class="tok-string">&quot;cannot modify immutable binding &quot;</span>+counter) }
+            <span class="tok-number">5</span> { <span class="tok-type">MatchSource</span>(invoke+<span class="tok-string">&quot;|&quot;</span>+arg+<span class="tok-string">&quot;,extra&quot;</span>,<span class="tok-string">&quot;|&quot;</span>,<span class="tok-string">&quot; &quot;</span>+reply,
+                            <span class="tok-string">&quot;inline callback must take 1 argument, got 2&quot;</span>) }
+            _ { <span class="tok-type">MatchSource</span>(invoke+inline,<span class="tok-string">&quot;ok&quot;</span>,<span class="tok-string">&quot;(&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(<span class="tok-method">draw</span>(n,<span class="tok-number">3</span>)%<span class="tok-number">65536</span>)+<span class="tok-string">&quot;)&quot;</span>,
+                            <span class="tok-string">&quot;expected `http.Reply`, found `int`&quot;</span>) }
+        };
+        <span class="tok-keyword">let</span> before = declaration+part.before;
+        <span class="tok-keyword">let</span> start = <span class="tok-string">&quot;use std http;\n&quot;</span>;
+        <span class="tok-keyword">let</span> report = <span class="tok-method">contract_check</span>(driver,file,start+before+part.token+part.after+<span class="tok-string">&quot;) }&quot;</span>)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(report.ok,part.issue==<span class="tok-string">&quot;&quot;</span>);
+        <span class="tok-keyword">if</span> part.issue==<span class="tok-string">&quot;&quot;</span> {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(report.diagnostics),<span class="tok-number">0</span>);
+        } <span class="tok-keyword">else</span> {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(report.diagnostics),<span class="tok-number">1</span>);
+            <span class="tok-keyword">let</span> issue = report.diagnostics[<span class="tok-number">0</span>];
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((issue.severity,issue.message),(<span class="tok-string">&quot;error&quot;</span>,part.issue));
+            <span class="tok-keyword">let</span> at = issue.location;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((at.line,at.column),(<span class="tok-number">2</span>,<span class="tok-number">1</span>+<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.char_count" title="Count Unicode scalar values."><span class="tok-method">char_count</span></a>(before)));
+            <span class="tok-keyword">let</span> pos = <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(start+before);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((at.start,at.end),(pos,pos+<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(part.token)));
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_language_match_diagnostics</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> driver = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(env.<a class="code-ref" href="../../../../module-env.html#env.get" title="Read the named environment variable as text." tabindex="-1"><span class="tok-method">get</span></a>(<span class="tok-string">&quot;RUSTV_CONTRACT_DRIVER&quot;</span>), <span class="tok-string">&quot;use tools/contracts.py language.diagnostics&quot;</span>)?;
+    <span class="tok-keyword">let</span> folder = fs.<a class="code-ref" href="../../../../module-fs.html#fs.temporary" title="Create a uniquely named directory under the system temporary directory and return a shared handle." tabindex="-1"><span class="tok-method">temporary</span></a>()?;
+    <span class="tok-keyword">let</span> file = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules." tabindex="-1"><span class="tok-method">join</span></a>(folder.<span class="tok-type">path</span>, <span class="tok-string">&quot;patterns.rv&quot;</span>);
     <span class="tok-method">trials</span>(|n| {
         <span class="tok-keyword">let</span> count = <span class="tok-keyword">if</span> n % <span class="tok-number">8</span> == <span class="tok-number">1</span> { <span class="tok-number">10</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> n % <span class="tok-number">8</span> == <span class="tok-number">2</span> { <span class="tok-number">8</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> + <span class="tok-method">draw</span>(n, <span class="tok-number">0</span>) % <span class="tok-number">12</span> };
         <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> source = <span class="tok-string">&quot;&quot;</span>;
@@ -118,14 +190,14 @@ json <span class="tok-keyword">struct</span> <span class="tok-type">CheckReport<
                 test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(item.severity, <span class="tok-string">&quot;error&quot;</span>);
                 test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.starts_with" title="Test for an exact, case-sensitive prefix."><span class="tok-method">starts_with</span></a>(item.message, piece.issue), item.message);
                 test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(at.line, i + <span class="tok-number">1</span>);
-                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(at.column, <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.char_count" title="Count Unicode scalar values."><span class="tok-method">char_count</span></a>(piece.before) + <span class="tok-number">1</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(at.column, <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.char_count" title="Count Unicode scalar values." tabindex="-1"><span class="tok-method">char_count</span></a>(piece.before) + <span class="tok-number">1</span>);
                 test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(at.start, offset);
                 test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(at.end, offset + <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(piece.token));
             }
             offset += <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(piece.token) + <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(piece.after);
         }
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(offset, <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes." tabindex="-1"><span class="tok-method">byte_len</span></a>(source));
-        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(report.diagnostics), issue);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(report.diagnostics), issue);
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(report.ok, issue == <span class="tok-number">0</span>);
         <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
     })
@@ -736,8 +808,7 @@ json <span class="tok-keyword">struct</span> <span class="tok-type">CheckReport<
     <span class="tok-type">OperandTrial</span>(good, bad, left, token, right, code, problem + <span class="tok-string">&quot;, found `&quot;</span> + bad + <span class="tok-string">&quot;`&quot;</span>)
 }
 
-<span class="tok-keyword">fn</span> <span class="tok-method">check_operand_trial</span>(<span class="tok-type">text</span> driver, <span class="tok-type">path</span> file, <span class="tok-type">int</span> n, <span class="tok-type">int</span> kind) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
-    <span class="tok-keyword">let</span> example = <span class="tok-method">operand_trial</span>(n, kind);
+<span class="tok-keyword">fn</span> <span class="tok-method">check_operand_trial</span>(<span class="tok-type">text</span> driver, <span class="tok-type">path</span> file, <span class="tok-type">int</span> n, <span class="tok-type">int</span> kind, <span class="tok-type">OperandTrial</span> example) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
     <span class="tok-keyword">let</span> header = <span class="tok-string">&quot;// input &quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(n) + <span class="tok-string">&quot;\n&quot;</span> + <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;\n&quot;</span>, <span class="tok-method">draw</span>(n, <span class="tok-number">11</span>) % <span class="tok-number">4</span>);
     <span class="tok-keyword">let</span> head = <span class="tok-string">&quot;fn check&quot;</span> + <a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(kind) + <span class="tok-string">&quot;(&quot;</span>;
     <span class="tok-keyword">let</span> padding = <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string." tabindex="-1"><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot; &quot;</span>, <span class="tok-method">draw</span>(n, <span class="tok-number">12</span>) % <span class="tok-number">13</span>);
@@ -774,11 +845,97 @@ json <span class="tok-keyword">struct</span> <span class="tok-type">CheckReport<
     <span class="tok-method">trials</span>(|n| {
         <span class="tok-keyword">if</span> n == <span class="tok-number">0</span> {
             <span class="tok-keyword">for</span> kind <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">20</span> {
-                <span class="tok-method">check_operand_trial</span>(driver, file, n, kind)?;
+                <span class="tok-method">check_operand_trial</span>(driver, file, n, kind, <span class="tok-method">operand_trial</span>(n, kind))?;
             }
             <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(());
         }
-        <span class="tok-method">check_operand_trial</span>(driver, file, n, n % <span class="tok-number">20</span>)
+        <span class="tok-keyword">let</span> kind = n % <span class="tok-number">20</span>;
+        <span class="tok-method">check_operand_trial</span>(driver, file, n, kind, <span class="tok-method">operand_trial</span>(n, kind))
+    })
+}
+
+<span class="tok-comment">// Change only the parameter type. A nested block can hide an outer</span>
+<span class="tok-comment">// handler, and the two question marks in x?? have different operands.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">propagation_trial</span>(<span class="tok-type">int</span> n, <span class="tok-type">int</span> kind) -&gt; <span class="tok-type">OperandTrial</span> {
+    <span class="tok-keyword">let</span> item = [<span class="tok-string">&quot;int&quot;</span>, <span class="tok-string">&quot;u8&quot;</span>, <span class="tok-string">&quot;bool&quot;</span>, <span class="tok-string">&quot;text&quot;</span>, <span class="tok-string">&quot;bytes&quot;</span>, <span class="tok-string">&quot;(int, bool)&quot;</span>, <span class="tok-string">&quot;list&lt;int&gt;&quot;</span>, <span class="tok-string">&quot;option&lt;int&gt;&quot;</span>][n / <span class="tok-number">16</span> % <span class="tok-number">8</span>];
+    <span class="tok-keyword">let</span> opt = <span class="tok-string">&quot;option&lt;&quot;</span> + item + <span class="tok-string">&quot;&gt;&quot;</span>;
+    <span class="tok-keyword">let</span> res = <span class="tok-string">&quot;result&lt;&quot;</span> + item + <span class="tok-string">&quot;&gt;&quot;</span>;
+    <span class="tok-keyword">let</span> counted = <span class="tok-string">&quot;result&lt;&quot;</span> + item + <span class="tok-string">&quot;, int&gt;&quot;</span>;
+    <span class="tok-keyword">let</span> flag = <span class="tok-string">&quot;result&lt;&quot;</span> + item + <span class="tok-string">&quot;, bool&gt;&quot;</span>;
+    <span class="tok-keyword">let</span> option_issue = <span class="tok-string">&quot;try option needs an option before ?, found `&quot;</span> + res + <span class="tok-string">&quot;`&quot;</span>;
+    <span class="tok-keyword">let</span> result_issue = <span class="tok-string">&quot;try result needs a result before ?, found `&quot;</span> + opt + <span class="tok-string">&quot;`&quot;</span>;
+    <span class="tok-keyword">let</span> code = <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-string">&quot;E0277&quot;</span>);
+    <span class="tok-keyword">let</span> mismatch = <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-string">&quot;E0308&quot;</span>);
+    <span class="tok-keyword">let</span> number = <span class="tok-string">&quot;expected `int`, found `bool`&quot;</span>;
+    <span class="tok-keyword">let</span> boolean = <span class="tok-string">&quot;expected `bool`, found `int`&quot;</span>;
+    <span class="tok-keyword">let</span> (good, bad, left, right, issue, error) = <span class="tok-keyword">match</span> kind {
+        <span class="tok-number">0</span> {
+            (opt, res, <span class="tok-string">&quot;try result { let _ = parse_int(\&quot;1\&quot;)?; try option { x&quot;</span>, <span class="tok-string">&quot; } }&quot;</span>, code, option_issue)
+        }
+        <span class="tok-number">1</span> {
+            (res, opt, <span class="tok-string">&quot;try option { try result { x&quot;</span>, <span class="tok-string">&quot; } }&quot;</span>, code, result_issue)
+        }
+        <span class="tok-number">2</span> {
+            (counted, opt, <span class="tok-string">&quot;try result { let _ = try option { some(3)? }; x&quot;</span>, <span class="tok-string">&quot; }&quot;</span>, code, result_issue)
+        }
+        <span class="tok-number">3</span> {
+            (opt, res, <span class="tok-string">&quot;try option { let _ = try result { parse_int(\&quot;2\&quot;)? }; x&quot;</span>, <span class="tok-string">&quot; }&quot;</span>, code, option_issue)
+        }
+        <span class="tok-number">4</span> {
+            (counted, flag, <span class="tok-string">&quot;try result { let _ = ok::&lt;int,int&gt;(3)?; x&quot;</span>, <span class="tok-string">&quot; }&quot;</span>, mismatch, number)
+        }
+        <span class="tok-number">5</span> {
+            (flag, opt, <span class="tok-string">&quot;try option { let f = |v: int| -&gt; &quot;</span> + flag + <span class="tok-string">&quot; { ok(x&quot;</span>, <span class="tok-string">&quot;) }; f(0) }&quot;</span>, code,
+             <span class="tok-string">&quot;`?` on an option needs an option return type or `try option`, found `&quot;</span> + flag + <span class="tok-string">&quot;`&quot;</span>)
+        }
+        <span class="tok-number">6</span> {
+            (opt, res, <span class="tok-string">&quot;try result { let _ = parse_int(\&quot;3\&quot;)?; let f = |v: int| -&gt; &quot;</span> + opt + <span class="tok-string">&quot; { some(x&quot;</span>,
+             <span class="tok-string">&quot;) }; f(0) }&quot;</span>, code, <span class="tok-string">&quot;`?` on a result needs a result return type or `try result`, found `&quot;</span> + opt + <span class="tok-string">&quot;`&quot;</span>)
+        }
+        <span class="tok-number">7</span> {
+            (counted, flag, <span class="tok-string">&quot;try result { let part: &quot;</span> + counted + <span class="tok-string">&quot; = try result { x&quot;</span>, <span class="tok-string">&quot; }; part? }&quot;</span>, mismatch, number)
+        }
+        <span class="tok-number">8</span> {
+            <span class="tok-keyword">let</span> plain = <span class="tok-string">&quot;list&lt;&quot;</span> + item + <span class="tok-string">&quot;&gt;&quot;</span>;
+            (<span class="tok-string">&quot;option&lt;&quot;</span> + plain + <span class="tok-string">&quot;&gt;&quot;</span>, plain, <span class="tok-string">&quot;try option { x&quot;</span>, <span class="tok-string">&quot; }&quot;</span>, code,
+             <span class="tok-string">&quot;`?` expects an option or result, found `&quot;</span> + plain + <span class="tok-string">&quot;`&quot;</span>)
+        }
+        <span class="tok-number">9</span> {
+            <span class="tok-keyword">let</span> plain = <span class="tok-string">&quot;(&quot;</span> + item + <span class="tok-string">&quot;, bool)&quot;</span>;
+            (<span class="tok-string">&quot;result&lt;&quot;</span> + plain + <span class="tok-string">&quot;&gt;&quot;</span>, plain, <span class="tok-string">&quot;try result { x&quot;</span>, <span class="tok-string">&quot; }&quot;</span>, code,
+             <span class="tok-string">&quot;`?` expects an option or result, found `&quot;</span> + plain + <span class="tok-string">&quot;`&quot;</span>)
+        }
+        <span class="tok-number">10</span> {
+            (<span class="tok-string">&quot;option&lt;&quot;</span> + opt + <span class="tok-string">&quot;&gt;&quot;</span>, <span class="tok-string">&quot;option&lt;&quot;</span> + res + <span class="tok-string">&quot;&gt;&quot;</span>, <span class="tok-string">&quot;try option { x?&quot;</span>, <span class="tok-string">&quot; }&quot;</span>, code, option_issue)
+        }
+        <span class="tok-number">11</span> {
+            (<span class="tok-string">&quot;result&lt;&quot;</span> + flag + <span class="tok-string">&quot;, bool&gt;&quot;</span>, <span class="tok-string">&quot;result&lt;&quot;</span> + opt + <span class="tok-string">&quot;, bool&gt;&quot;</span>, <span class="tok-string">&quot;try result { x?&quot;</span>, <span class="tok-string">&quot; }&quot;</span>, code, result_issue)
+        }
+        <span class="tok-number">12</span> {
+            (<span class="tok-string">&quot;result&lt;&quot;</span> + flag + <span class="tok-string">&quot;, bool&gt;&quot;</span>, <span class="tok-string">&quot;result&lt;&quot;</span> + counted + <span class="tok-string">&quot;, bool&gt;&quot;</span>, <span class="tok-string">&quot;try result { x?&quot;</span>, <span class="tok-string">&quot; }&quot;</span>, mismatch, boolean)
+        }
+        <span class="tok-number">13</span> {
+            (<span class="tok-string">&quot;result&lt;&quot;</span> + opt + <span class="tok-string">&quot;, bool&gt;&quot;</span>, <span class="tok-string">&quot;option&lt;&quot;</span> + opt + <span class="tok-string">&quot;&gt;&quot;</span>, <span class="tok-string">&quot;try result { let a = x&quot;</span>, <span class="tok-string">&quot;; try option { a? } }&quot;</span>,
+             code, <span class="tok-string">&quot;try result needs a result before ?, found `option&lt;&quot;</span> + opt + <span class="tok-string">&quot;&gt;`&quot;</span>)
+        }
+        <span class="tok-number">14</span> {
+            (<span class="tok-string">&quot;option&lt;&quot;</span> + flag + <span class="tok-string">&quot;&gt;&quot;</span>, <span class="tok-string">&quot;result&lt;&quot;</span> + flag + <span class="tok-string">&quot;&gt;&quot;</span>, <span class="tok-string">&quot;try option { let a = x&quot;</span>, <span class="tok-string">&quot;; try result { a? } }&quot;</span>,
+             code, <span class="tok-string">&quot;try option needs an option before ?, found `result&lt;&quot;</span> + flag + <span class="tok-string">&quot;&gt;`&quot;</span>)
+        }
+        _ {
+            (flag, counted, <span class="tok-string">&quot;try result { let a: result&lt;int,bool&gt; = ok(0); let _ = a?; x&quot;</span>, <span class="tok-string">&quot; }&quot;</span>, mismatch, boolean)
+        }
+    };
+    <span class="tok-type">OperandTrial</span>(good, bad, <span class="tok-string">&quot;let _ = &quot;</span> + left, <span class="tok-string">&quot;?&quot;</span>, right + <span class="tok-string">&quot;;&quot;</span>, issue, error)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_language_propagation_diagnostics</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> driver = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(env.<a class="code-ref" href="../../../../module-env.html#env.get" title="Read the named environment variable as text." tabindex="-1"><span class="tok-method">get</span></a>(<span class="tok-string">&quot;RUSTV_CONTRACT_DRIVER&quot;</span>), <span class="tok-string">&quot;use tools/contracts.py language.diagnostics&quot;</span>)?;
+    <span class="tok-keyword">let</span> folder = fs.<a class="code-ref" href="../../../../module-fs.html#fs.temporary" title="Create a uniquely named directory under the system temporary directory and return a shared handle." tabindex="-1"><span class="tok-method">temporary</span></a>()?;
+    <span class="tok-keyword">let</span> file = fs.<a class="code-ref" href="../../../../module-fs.html#fs.join" title="Append a text component using native path rules." tabindex="-1"><span class="tok-method">join</span></a>(folder.<span class="tok-type">path</span>, <span class="tok-string">&quot;propagation.rv&quot;</span>);
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> kind = n % <span class="tok-number">16</span>;
+        <span class="tok-method">check_operand_trial</span>(driver, file, n, kind, <span class="tok-method">propagation_trial</span>(n, kind))
     })
 }
 

@@ -19,7 +19,7 @@
 <nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
 <a href="../index.html#guide/boards" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
-<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Arduino and firmware</div><h1 id="arduino-and-firmware">Arduino and firmware</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#build-and-check-a-board-file" class="depth-2">Build and check a board file</a><a href="#keep-settings-across-restarts" class="depth-2">Keep settings across restarts</a><a href="#compile-an-eeprom-sketch-from-rustv" class="depth-3">Compile an EEPROM sketch from RustV</a><a href="#share-a-board-helper" class="depth-2">Share a board helper</a><a href="#language-subset" class="depth-2">Language subset</a><a href="#keep-samples-in-a-fixed-array" class="depth-2">Keep samples in a fixed array</a><a href="#carry-state-between-readings" class="depth-2">Carry state between readings</a><a href="#run-the-rolling-meter" class="depth-3">Run the rolling meter</a><a href="#branch-on-a-reading" class="depth-2">Branch on a reading</a><a href="#read-temperature-and-humidity" class="depth-2">Read temperature and humidity</a><a href="#schedule-a-reading-without-blocking" class="depth-2">Schedule a reading without blocking</a><a href="#choose-the-arithmetic-for-a-board-value" class="depth-3">Choose the arithmetic for a board value</a><a href="#read-a-register-station" class="depth-2">Read a register station</a><a href="#follow-the-station-on-a-desktop" class="depth-3">Follow the station on a desktop</a><a href="#capture-two-channels" class="depth-2">Capture two channels</a><a href="#inspect-a-recording" class="depth-2">Inspect a recording</a><a href="#board-operations" class="depth-2">Board operations</a><a href="#send-a-probe-capture-to-a-broker" class="depth-2">Send a probe capture to a broker</a><a href="#graph-a-climate-capture" class="depth-2">Graph a climate capture</a></nav></details>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Arduino and firmware</div><h1 id="arduino-and-firmware">Arduino and firmware</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#build-and-check-a-board-file" class="depth-2">Build and check a board file</a><a href="#build-without-cargo" class="depth-3">Build without Cargo</a><a href="#review-wiring-before-a-build" class="depth-2">Review wiring before a build</a><a href="#keep-settings-across-restarts" class="depth-2">Keep settings across restarts</a><a href="#compile-an-eeprom-sketch-from-rustv" class="depth-3">Compile an EEPROM sketch from RustV</a><a href="#share-a-board-helper" class="depth-2">Share a board helper</a><a href="#language-subset" class="depth-2">Language subset</a><a href="#keep-samples-in-a-fixed-array" class="depth-2">Keep samples in a fixed array</a><a href="#carry-state-between-readings" class="depth-2">Carry state between readings</a><a href="#run-the-rolling-meter" class="depth-3">Run the rolling meter</a><a href="#branch-on-a-reading" class="depth-2">Branch on a reading</a><a href="#read-temperature-and-humidity" class="depth-2">Read temperature and humidity</a><a href="#schedule-a-reading-without-blocking" class="depth-2">Schedule a reading without blocking</a><a href="#choose-the-arithmetic-for-a-board-value" class="depth-3">Choose the arithmetic for a board value</a><a href="#read-a-register-station" class="depth-2">Read a register station</a><a href="#follow-the-station-on-a-desktop" class="depth-3">Follow the station on a desktop</a><a href="#capture-two-channels" class="depth-2">Capture two channels</a><a href="#inspect-a-recording" class="depth-2">Inspect a recording</a><a href="#board-operations" class="depth-2">Board operations</a><a href="#send-a-probe-capture-to-a-broker" class="depth-2">Send a probe capture to a broker</a><a href="#graph-a-climate-capture" class="depth-2">Graph a climate capture</a></nav></details>
 <p>Compile a RustV program to a raw flash image or Intel HEX for the <a href="module-arduino.html#topic-choose-a-board-and-pin">supported AVR boards</a>. Start with the LED example, then use the light probe to send a serial capture to a broker.</p>
 <h2 id="build-and-check-a-board-file">Build and check a board file</h2>
 <p>The <a href="sources/examples/arduino/blink.rv.html">blink example</a> toggles the onboard LED every half second. From a source checkout, build the tool and check the board declarations with the ordinary RustV checker.</p>
@@ -28,6 +28,42 @@ build/rustv1 check --fast --lib examples/arduino/blink.rv
 build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
 </code></pre>
 <p>In an installed SDK, use the included <a href="sources/examples/arduino/compile.rv.html">command source</a> with <code>rustv run examples/arduino/compile.rv -- uno examples/arduino/blink.rv blink.hex</code>. A <code>.hex</code> destination receives Intel HEX. A <code>.bin</code> destination receives raw flash bytes starting at address zero. The compiler reports the required memory and publishes the output only after successful compilation. No AVR C compiler or assembler is needed.</p>
+<h3 id="build-without-cargo">Build without Cargo</h3>
+<p>The command kit includes the board compiler's libraries. Build the
+tool once and keep it alongside the other command tools.</p>
+<pre><code tabindex="0" class="language-sh">make compiler-arduino-standalone
+build/standalone-sdk/rustv-arduino uno --pins examples/arduino/blink.rv
+build/standalone-sdk/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
+</code></pre>
+<p><code>make check-arduino-standalone</code> runs the same board tests as
+<code>make check-arduino</code>, including AVR emulation. On Linux install GNU
+<code>timeout</code> and <code>qemu-system-avr</code> for the emulator checks. The compiler
+itself needs neither. See <a href="module-modbus.html#topic-share-a-serial-line">Line Queue</a>
+to route several TCP clients to a serial station from a host application.</p>
+<h2 id="review-wiring-before-a-build">Review wiring before a build</h2>
+<p>Run <code>--pins</code> immediately after the board name. Omit the output file.</p>
+<pre><code tabindex="0" class="language-sh">build/rustv-arduino uno --pins examples/arduino/light_probe.rv
+build/rustv-arduino uno --pins --settings examples/arduino/preferences.rv
+build/rustv-arduino mega2560 --pins --lib core/arduino/avr_settings.rv examples/arduino/preferences.rv
+</code></pre>
+<p>The first command reports UART0 on D0 and D1, the mode input on D2, the
+light sensor on D14/A0 and PWM on D5. It lists the remaining PWM pins.
+Each location gives the source number, line and column. Number sources
+from one in command order, counting <code>--settings</code> as one library.</p>
+<p>For a timed sketch, declaring <code>millis</code> or <code>micros</code> reserves Timer1 before
+<code>setup</code>. On the <a href="https://docs.arduino.cc/resources/pinouts/A000066-full-pinout.pdf" rel="noreferrer">Uno</a>,
+<a href="https://docs.arduino.cc/resources/pinouts/A000005-full-pinout.pdf" rel="noreferrer">classic Nano</a>
+and Duemilanove 168 that rules out PWM on D9 and D10. On the
+<a href="https://docs.arduino.cc/resources/pinouts/A000067-full-pinout.pdf" rel="noreferrer">Mega 2560</a>
+it rules out PWM on D11 and D12. The compiler points to the clock declaration
+and the PWM call and suggests a free channel when one is available. Check
+the board connections before moving a wire.</p>
+<p>A pin review also flags possible sharing, such as sampling A4 while I²C
+owns SDA on an Uno. It exits with a failure status so automated builds can
+require a review. Normal firmware builds still allow intentional reuse.
+Use <a href="module-arduino.html#topic-plan-a-wiring-layout"><code>arduino.plan_pins</code></a> for a structured
+report. The planner cannot detect external wiring or establish electrical
+compatibility.</p>
 <h2 id="keep-settings-across-restarts">Keep settings across restarts</h2>
 <p>The <a href="sources/examples/arduino/preferences.rv.html">preferences example</a> uses a saved
 threshold for its LED. On startup D2 selects whether to save A0 as the new

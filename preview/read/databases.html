@@ -19,9 +19,12 @@
 <nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
 <a href="../index.html#guide/databases" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
-<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Connect to databases</div><h1 id="connect-to-databases">Connect to databases</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#choose-a-connection" class="depth-2">Choose a connection</a><a href="#configure-a-local-project" class="depth-2">Configure a local project</a><a href="#build-a-query-from-application-input" class="depth-2">Build a query from application input</a><a href="#set-limits-and-handle-failures" class="depth-2">Set limits and handle failures</a></nav></details>
-<p>Choose a driver by the service and transport available to your program. RustV supplies SQL builders, PostgreSQL and MySQL clients, a SQL Server service client and TDS codecs. A server or REST service runs separately. The <a href="sqlite.html">SQLite packages</a> work with local files.</p>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Connect to databases</div><h1 id="connect-to-databases">Connect to databases</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#choose-a-connection" class="depth-2">Choose a connection</a><a href="#connect-with-verified-tls" class="depth-2">Connect with verified TLS</a><a href="#authenticate-with-a-client-certificate" class="depth-2">Authenticate with a client certificate</a><a href="#configure-a-local-project" class="depth-2">Configure a local project</a><a href="#build-a-query-from-application-input" class="depth-2">Build a query from application input</a><a href="#set-limits-and-handle-failures" class="depth-2">Set limits and handle failures</a></nav></details>
+<p>Choose a driver by the service and transport available to your program. RustV supplies SQL builders, PostgreSQL, MySQL and SQL Server clients, and a separate REST client for Data API builder. A server or REST service runs separately. The <a href="sqlite.html">SQLite packages</a> work with local files.</p>
 <h2 id="choose-a-connection">Choose a connection</h2>
+<p>Use the full SDK or the <a href="toolchain.html#build-a-linux-service-sdk">Linux service SDK</a>
+for PostgreSQL, MySQL, MariaDB and SQL Server. The standalone command kit
+can prepare statements and use SQLite locally.</p>
 <div class="table-scroll" tabindex="0"><table>
 <thead>
 <tr>
@@ -37,34 +40,71 @@
 <td>No connection needed.</td>
 </tr>
 <tr>
-<td>Local PostgreSQL</td>
+<td>PostgreSQL over TLS or trusted loopback</td>
 <td><a href="module-postgres.html"><code>use std postgres;</code></a></td>
 <td>Protocol 3.0, UTF-8, SCRAM-SHA-256 or explicitly configured passwordless access.</td>
 </tr>
 <tr>
-<td>Local MySQL or MariaDB</td>
+<td>MySQL or MariaDB over TLS or trusted loopback</td>
 <td><a href="module-mysql.html"><code>use std mysql;</code></a></td>
 <td>Protocol 4.1, prepared statements, a supported plugin and a compatible server authentication state.</td>
 </tr>
 <tr>
+<td>SQL Server over verified TLS</td>
+<td><a href="module-mssql.html#topic-query-sql-server-directly"><code>use std mssql;</code></a></td>
+<td>SQL Server authentication, TDS 7.4 and a server certificate valid for your endpoint.</td>
+</tr>
+<tr>
 <td>SQL Server or Azure SQL through REST</td>
 <td><a href="module-mssql.html"><code>use std mssql;</code></a></td>
-<td>Full SDK and a configured Data API builder service. Use HTTPS for bearer credentials.</td>
+<td>A configured Data API builder service. Use HTTPS for bearer credentials.</td>
 </tr>
 <tr>
 <td>TDS 7.4 requests and replies</td>
 <td><a href="module-mssql.html#topic-work-with-an-authenticated-tds-session"><code>use std mssql;</code></a></td>
-<td>Full SDK and an application-owned, authenticated session with its own transport.</td>
+<td>An application-owned, authenticated session with its own transport.</td>
 </tr>
 <tr>
-<td>SQLite read or write</td>
+<td>SQLite reads, writes and <a href="module-sqlite_store.html#topic-upgrade-a-database-in-steps">schema upgrades</a></td>
 <td><a href="module-sqlite.html"><code>use sdk sqlite;</code></a>, <a href="module-sqlite_store.html"><code>use sdk sqlite_store;</code></a></td>
 <td>An installed SDK package and a file path. Follow the package's value format.</td>
 </tr>
 </tbody>
 </table></div>
-<p>The PostgreSQL and MySQL clients only open <code>127.0.0.1</code> and exchange unencrypted protocol data. Use a trusted local service on a host where other processes cannot impersonate that endpoint. A local address alone does not authenticate the server. For remote deployments use an appropriately secured service or a trusted local proxy that authenticates its upstream and protects the remote connection. Do not expose the local listener on the network.</p>
-<p>The MySQL client supports the fast path of <code>caching_sha2_password</code> and the legacy <code>mysql_native_password</code> plugin for compatible installations. It refuses a request for a full password exchange. A server can require this after a restart or cache miss. Keep server authentication policy in place and use a compatible transport when required.</p>
+<p>Use verified TLS whenever possible. The PostgreSQL and MySQL <code>connect</code>, <code>query</code> and <code>transaction</code> calls use unencrypted TCP on <code>127.0.0.1</code>. Reserve these for a trusted local service on a host where other processes cannot impersonate that endpoint. A local address alone does not authenticate the server.</p>
+<p>The MySQL driver supports <code>caching_sha2_password</code> and the legacy <code>mysql_native_password</code> plugin. A cache miss with <code>caching_sha2_password</code> can require full authentication. RustV sends the password for this exchange only inside a verified TLS session. The unencrypted path refuses the request.</p>
+<h2 id="connect-with-verified-tls">Connect with verified TLS</h2>
+<p>Choose the expected DNS name or IP address from trusted project configuration. The driver uses that same name to connect and to verify the server certificate. Keep the password in the project <a href="toolchain.html#configure-project-settings"><code>.env</code></a>. Never accept the destination or the trust anchor from a submitted form.</p>
+<ol>
+<li>Construct <a href="module-db.html#topic-choose-a-tls-endpoint"><code>db.remote</code></a> with the address, port, user, database, timeout and trust policy. Use <a href="module-core.html#none"><code>none()</code></a> for the SDK's bundled roots. For an internal service, pass <a href="module-core.html#some"><code>some(ca)</code></a> with a single DER-encoded CA certificate. This replaces the root list for that connection. Keep the certificate separate from its private key.</li>
+<li>Call <a href="module-postgres.html#topic-verify-the-server"><code>postgres.query_tls</code></a>, <a href="module-mysql.html#topic-verify-the-server"><code>mysql.query_tls</code></a> or <a href="module-mssql.html#topic-query-sql-server-directly"><code>mssql.query_tls</code></a> for one bound statement. Choose <code>transaction_tls</code> for a group or <code>connect_tls</code> when you need to keep session state.</li>
+<li>Treat a refused upgrade, expired certificate, name mismatch or untrusted issuer as a connection failure. Check the configured endpoint, certificate chain and clock. The driver never retries a TLS request over plaintext.</li>
+</ol>
+<p>A PostgreSQL server must accept the protocol's SSLRequest. A MySQL server must advertise SSL support and accept the selected login plugin. A SQL Server must accept full-session encryption, a verified TLS handshake and SQL logins. The initial protocol negotiation is visible on the network. RustV waits for certificate verification before sending the database login. The connection timeout covers negotiation and authentication. All three drivers require server verification for remote connections.</p>
+<h2 id="authenticate-with-a-client-certificate">Authenticate with a client certificate</h2>
+<p><a href="module-postgres.html#topic-present-a-client-certificate">PostgreSQL</a> and
+<a href="module-mysql.html#topic-present-a-client-certificate">MySQL or MariaDB</a> can also
+present a client certificate. SQL Server currently uses server
+authentication and a SQL login.</p>
+<ol>
+<li>Require client authentication on the server. For example, configure
+PostgreSQL with a matching client identity and <code>clientcert=verify-full</code>
+on the intended <code>hostssl</code> rule, or set <code>REQUIRE X509</code> on the MySQL
+account. Keep the usual database login and permissions in place.</li>
+<li>Build the <a href="api-types.html#dbremote"><code>db.Remote</code></a> endpoint as above. Read the DER client chain and
+matching private key from access-controlled files outside the repository.
+Call <a href="module-net.html#topic-require-client-certificates"><code>net.client_tls(peer.hostname, peer.authority, chain, key)</code></a>.
+The authority here verifies the <strong>server</strong>. The database server holds
+the CA that verifies the <strong>client</strong>.</li>
+<li>Pass the identity between the endpoint and password in <code>connect_mtls</code>,
+<code>query_mtls</code> or <code>transaction_mtls</code>. A hostname or trust policy mismatch
+fails before DNS lookup. The binding does not restrict the port.</li>
+<li>To rotate the client certificate, load a new handle and open a fresh
+session. Existing sessions keep their original authentication. Keep
+the old key out of logs and remove it when the transition is complete.</li>
+</ol>
+<p>Use the <a href="sources/tests/stages/database/README.md.html">disposable database checks</a>
+to confirm that the service requires a trusted client certificate.</p>
 <h2 id="configure-a-local-project">Configure a local project</h2>
 <p>In the directory of a <a href="toolchain.html#configure-project-settings">RustV project</a>, run <code>rustv env</code>. Add the keys below and fill in the values locally. Use a dedicated database account with only the required privileges. Keep the actual <code>.env</code> file out of version control and deployment bundles. Share only an empty template.</p>
 <pre><code tabindex="0" class="language-text">DB_PORT=
@@ -110,10 +150,10 @@ DB_PASSWORD=
 <h2 id="set-limits-and-handle-failures">Set limits and handle failures</h2>
 <ul>
 <li>Use <code>query</code> for one request or serialize access to a reused connection. Close the handle on every path. Reconnect after an exchange error.</li>
-<li>Bound results in SQL. One PostgreSQL or MySQL exchange accepts up to 16 MiB of response frames, 1024 columns, 65536 rows and 262144 cells. These wire limits do not specify the memory size of the decoded table.</li>
+<li>Bound results in SQL. One PostgreSQL, MySQL or SQL Server exchange accepts up to 16 MiB of response frames, 1024 columns, 65536 rows and 262144 cells. These wire limits do not specify the memory size of the decoded table.</li>
 <li>A transaction accepts up to 128 commands with one shared deadline and an additional aggregate result budget. Use transactional statements and storage. Some database operations commit implicitly. A failed connection while committing can leave the outcome unknown. Confirm the outcome before retrying.</li>
 <li>Bind plain text or null. Explicit casts help the server resolve types. Use SQL conversion functions for other encodings. In the MySQL binary protocol, select arbitrary binary columns as <code>HEX(column)</code> when their contents may be invalid UTF-8.</li>
-<li>For SQL Server, configure the service to expose only the necessary entities and operations. Pass a trusted service root to <a href="module-mssql.html#mssql.client"><code>mssql.client</code></a>. The REST client uses HTTP paths and JSON, while <a href="module-mssql.html#mssql.rpc"><code>mssql.rpc</code></a> emits TDS packets for an existing session. Neither API implements native SQL Server login.</li>
+<li>For SQL Server, choose <a href="module-mssql.html#mssql.query_tls"><code>mssql.query_tls</code></a> for a native SQL login. For a Data API builder deployment, configure the service to expose only the necessary entities and operations and pass a trusted service root to <a href="module-mssql.html#mssql.client"><code>mssql.client</code></a>. The standalone <a href="module-mssql.html#mssql.rpc"><code>mssql.rpc</code></a> encoder is for callers managing their own TDS connection.</li>
 </ul>
 <nav class="pager" aria-label="Chapters"><a rel="prev" href="text-models.html">← Build text models</a><a rel="next" href="sqlite.html">SQLite snapshots →</a></nav></article></main>
 <footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>

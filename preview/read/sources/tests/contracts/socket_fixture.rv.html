@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/socket_fixture.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/contracts/socket_fixture.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-database-result-limits">← Run contract tests</a></div><h1 class="read-file">tests/contracts/socket_fixture.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// An in-memory writer exposes the hint, pending poll, short write and</span>
+<span class="tok-comment">// error independently. No scheduler timing or network is involved.</span>
+<span class="tok-keyword">use</span> rustv_std::prelude::*;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{io::{<span class="tok-keyword">self</span>, <span class="tok-type">IoSlice</span>}, pin::<span class="tok-type">Pin</span>, sync::<span class="tok-type">Arc</span>, task::{<span class="tok-type">Context</span>, <span class="tok-type">Poll</span>, <span class="tok-type">Waker</span>}};
+<span class="tok-keyword">use</span> wire::<span class="tok-type">AsyncWrite</span>;
+
+mod wire;
+mod host {
+    <span class="tok-keyword">use</span> super::*;
+
+    <span class="tok-comment">// Leave both scatter/gather methods at their trait defaults. A</span>
+    <span class="tok-comment">// scalar transport can accept bytes from just one part per poll.</span>
+    #[<span class="tok-method">derive</span>(<span class="tok-type">Default</span>)]
+    <span class="tok-keyword">struct</span> <span class="tok-type">ShortScalar</span> { usize limit, usize calls, <span class="tok-type">Vec</span>&lt;u8&gt; data, <span class="tok-type">bool</span> flushed, <span class="tok-type">bool</span> closed }
+
+    <span class="tok-keyword">impl</span> <span class="tok-type">AsyncWrite</span> <span class="tok-keyword">for</span> <span class="tok-type">ShortScalar</span> {
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_write</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; _cx,
+                      &amp;[u8] data) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;usize&gt;&gt; {
+            <span class="tok-keyword">self</span>.calls += <span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.closed { <span class="tok-keyword">return</span> <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">BrokenPipe</span>.<span class="tok-method">into</span>())); }
+            <span class="tok-keyword">let</span> n = <span class="tok-method">len</span>(data).<span class="tok-method">min</span>(<span class="tok-keyword">self</span>.limit);
+            <span class="tok-keyword">self</span>.data.<span class="tok-method">extend_from_slice</span>(&amp;data[..n]);
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(n))
+        }
+
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_flush</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; _cx) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;()&gt;&gt; {
+            assert!(!<span class="tok-keyword">self</span>.closed &amp;&amp; !<span class="tok-keyword">self</span>.flushed);
+            <span class="tok-keyword">self</span>.flushed = <span class="tok-number">true</span>;
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(()))
+        }
+
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_shutdown</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; _cx) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;()&gt;&gt; {
+            assert!(!<span class="tok-keyword">self</span>.closed &amp;&amp; <span class="tok-keyword">self</span>.flushed);
+            <span class="tok-keyword">self</span>.closed = <span class="tok-number">true</span>;
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(()))
+        }
+    }
+
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_socket_scalar</span>(<span class="tok-type">Arc</span>&lt;[u8]&gt; first, <span class="tok-type">Arc</span>&lt;[u8]&gt; second, <span class="tok-type">int</span> capacity) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sink = <span class="tok-type">ShortScalar</span> { limit: capacity <span class="tok-keyword">as</span> usize, ..<span class="tok-type">ShortScalar</span>::<span class="tok-method">default</span>() };
+        <span class="tok-keyword">let</span> (_, <span class="tok-keyword">mut</span> writer) = wire::<span class="tok-method">split</span>(wire::<span class="tok-method">join</span>((), <span class="tok-type">Box</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> sink)));
+        <span class="tok-keyword">if</span> writer.<span class="tok-method">is_write_vectored</span>() { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;scalar sink advertised scatter/gather&quot;</span>.<span class="tok-method">into</span>()); }
+        <span class="tok-keyword">let</span> pieces = [<span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(&amp;[]), <span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(&amp;first), <span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(&amp;[]), <span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(&amp;second)];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cx = <span class="tok-type">Context</span>::<span class="tok-method">from_waker</span>(<span class="tok-type">Waker</span>::<span class="tok-method">noop</span>());
+        <span class="tok-keyword">let</span> <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(n)) = <span class="tok-type">Pin</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> writer).<span class="tok-method">poll_write_vectored</span>(&amp;<span class="tok-keyword">mut</span> cx, &amp;pieces) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;scalar fallback failed&quot;</span>.<span class="tok-method">into</span>());
+        };
+        <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">flush</span>(&amp;<span class="tok-keyword">mut</span> writer)).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+        <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">shutdown</span>(&amp;<span class="tok-keyword">mut</span> writer)).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(issue) = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">send</span>(&amp;<span class="tok-keyword">mut</span> writer, &amp;[<span class="tok-number">42</span>])) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;write after shutdown&quot;</span>.<span class="tok-method">into</span>());
+        };
+        <span class="tok-method">drop</span>(writer);
+        <span class="tok-keyword">if</span> !sink.closed || sink.calls != <span class="tok-number">2</span> || n != <span class="tok-method">len</span>(sink.data) || issue.<span class="tok-method">kind</span>() != io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">BrokenPipe</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;wrong fallback length, poll count or shutdown error&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(sink.data.<span class="tok-method">into</span>())
+    }
+
+    <span class="tok-keyword">struct</span> <span class="tok-type">Source</span> { <span class="tok-type">Arc</span>&lt;[u8]&gt; body, usize bound, usize calls }
+
+    <span class="tok-keyword">impl</span> wire::<span class="tok-type">AsyncRead</span> <span class="tok-keyword">for</span> <span class="tok-type">Source</span> {
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_read</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; cx,
+                     &amp;<span class="tok-keyword">mut</span> [u8] target) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;usize&gt;&gt; {
+            <span class="tok-keyword">self</span>.calls += <span class="tok-number">1</span>;
+            <span class="tok-comment">// Scribble on every lent byte, even on pending, failure and EOF.</span>
+            target.<span class="tok-method">fill</span>(<span class="tok-number">0xa5</span>);
+            <span class="tok-keyword">let</span> room = <span class="tok-method">len</span>(target);
+            <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.calls == <span class="tok-number">4</span> {
+                assert_eq!(room, <span class="tok-number">16384</span>);
+                <span class="tok-keyword">return</span> <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-number">0</span>));
+            }
+            assert_eq!(room, <span class="tok-keyword">self</span>.bound);
+            <span class="tok-keyword">match</span> <span class="tok-keyword">self</span>.calls {
+                <span class="tok-number">1</span> =&gt; { cx.<span class="tok-method">waker</span>().<span class="tok-method">wake_by_ref</span>(); <span class="tok-type">Poll</span>::<span class="tok-type">Pending</span> }
+                <span class="tok-number">2</span> =&gt; <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">ConnectionReset</span>.<span class="tok-method">into</span>())),
+                <span class="tok-number">3</span> =&gt; {
+                    <span class="tok-keyword">let</span> n = <span class="tok-method">len</span>(target).<span class="tok-method">min</span>(<span class="tok-method">len</span>(<span class="tok-keyword">self</span>.body));
+                    target[..n].<span class="tok-method">copy_from_slice</span>(&amp;<span class="tok-keyword">self</span>.body[..n]);
+                    <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(n))
+                }
+                _ =&gt; panic!(<span class="tok-string">&quot;unexpected read&quot;</span>),
+            }
+        }
+    }
+
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_socket_window</span>(<span class="tok-type">Arc</span>&lt;[u8]&gt; prefix, <span class="tok-type">Arc</span>&lt;[u8]&gt; body, <span class="tok-type">int</span> capacity) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::future::<span class="tok-type">Future</span>;
+        <span class="tok-keyword">let</span> limit = capacity <span class="tok-keyword">as</span> usize;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> source = <span class="tok-type">Source</span> { body, bound: limit, calls: <span class="tok-number">0</span> };
+        <span class="tok-keyword">let</span> (<span class="tok-keyword">mut</span> reader, _) = wire::<span class="tok-method">split</span>(wire::<span class="tok-method">join</span>(<span class="tok-type">Box</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> source), ()));
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = <span class="tok-type">Vec</span>::<span class="tok-method">with_capacity</span>(<span class="tok-number">32768</span>);
+        data.<span class="tok-method">extend_from_slice</span>(&amp;prefix);
+        {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pending = <span class="tok-type">Box</span>::<span class="tok-method">pin</span>(wire::<span class="tok-method">extend</span>(&amp;<span class="tok-keyword">mut</span> reader, &amp;<span class="tok-keyword">mut</span> data, limit + <span class="tok-number">1</span>, limit));
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cx = <span class="tok-type">Context</span>::<span class="tok-method">from_waker</span>(<span class="tok-type">Waker</span>::<span class="tok-method">noop</span>());
+            <span class="tok-keyword">if</span> pending.<span class="tok-method">as_mut</span>().<span class="tok-method">poll</span>(&amp;<span class="tok-keyword">mut</span> cx).<span class="tok-method">is_ready</span>() { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;lost pending read&quot;</span>.<span class="tok-method">into</span>()); }
+        }
+        <span class="tok-keyword">if</span> data.<span class="tok-method">as_slice</span>() != &amp;*prefix { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;cancelled read changed prefix&quot;</span>.<span class="tok-method">into</span>()); }
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(issue) = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">extend</span>(&amp;<span class="tok-keyword">mut</span> reader, &amp;<span class="tok-keyword">mut</span> data, limit + <span class="tok-number">1</span>, limit)) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;lost read error&quot;</span>.<span class="tok-method">into</span>());
+        };
+        <span class="tok-keyword">if</span> issue.<span class="tok-method">kind</span>() != io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">ConnectionReset</span> || data.<span class="tok-method">as_slice</span>() != &amp;*prefix {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;failed read committed bytes or changed error&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> n = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">extend</span>(&amp;<span class="tok-keyword">mut</span> reader, &amp;<span class="tok-keyword">mut</span> data, limit + <span class="tok-number">1</span>, limit)).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+        <span class="tok-keyword">if</span> <span class="tok-method">len</span>(data) != <span class="tok-method">len</span>(prefix) + n || n &gt; limit { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;read outside reservation&quot;</span>.<span class="tok-method">into</span>()); }
+        <span class="tok-keyword">let</span> end = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">append</span>(&amp;<span class="tok-keyword">mut</span> reader, &amp;<span class="tok-keyword">mut</span> data)).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+        <span class="tok-method">drop</span>(reader);
+        <span class="tok-keyword">if</span> end != <span class="tok-number">0</span> || source.calls != <span class="tok-number">4</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected poll count or EOF&quot;</span>.<span class="tok-method">into</span>()); }
+        <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(data.<span class="tok-method">into</span>())
+    }
+
+    <span class="tok-keyword">struct</span> <span class="tok-type">Sink</span> { <span class="tok-type">bool</span> hint, usize limit, usize calls, <span class="tok-type">Vec</span>&lt;u8&gt; data }
+
+    <span class="tok-keyword">impl</span> <span class="tok-type">AsyncWrite</span> <span class="tok-keyword">for</span> <span class="tok-type">Sink</span> {
+        <span class="tok-keyword">fn</span> <span class="tok-method">is_write_vectored</span>(&amp;<span class="tok-keyword">self</span>) -&gt; <span class="tok-type">bool</span> { <span class="tok-keyword">self</span>.hint }
+
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_write</span>(<span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; _cx, &amp;[u8] _data) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;usize&gt;&gt; {
+            panic!(<span class="tok-string">&quot;a vectored write was changed into a scalar write&quot;</span>);
+        }
+
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_write_vectored</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; cx,
+                               &amp;[<span class="tok-type">IoSlice</span>&lt;&#39;_&gt;] chunks) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;usize&gt;&gt; {
+            <span class="tok-keyword">self</span>.calls += <span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.calls == <span class="tok-number">1</span> {
+                cx.<span class="tok-method">waker</span>().<span class="tok-method">wake_by_ref</span>();
+                <span class="tok-keyword">return</span> <span class="tok-type">Poll</span>::<span class="tok-type">Pending</span>;
+            }
+            <span class="tok-keyword">if</span> <span class="tok-keyword">self</span>.calls &gt; <span class="tok-number">2</span> { <span class="tok-keyword">return</span> <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">BrokenPipe</span>.<span class="tok-method">into</span>())); }
+            <span class="tok-keyword">for</span> chunk <span class="tok-keyword">in</span> chunks {
+                <span class="tok-keyword">let</span> n = <span class="tok-method">len</span>(chunk).<span class="tok-method">min</span>(<span class="tok-keyword">self</span>.limit - <span class="tok-method">len</span>(<span class="tok-keyword">self</span>.data));
+                <span class="tok-keyword">self</span>.data.<span class="tok-method">extend_from_slice</span>(&amp;chunk[..n]);
+            }
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-method">len</span>(<span class="tok-keyword">self</span>.data)))
+        }
+
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_flush</span>(<span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; _cx) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;()&gt;&gt; {
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(()))
+        }
+
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_shutdown</span>(<span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; _cx) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;()&gt;&gt; {
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(()))
+        }
+    }
+
+    <span class="tok-keyword">struct</span> <span class="tok-type">Reader</span> { usize calls, <span class="tok-type">Arc</span>&lt;[u8]&gt; data }
+
+    <span class="tok-keyword">impl</span> wire::<span class="tok-type">AsyncRead</span> <span class="tok-keyword">for</span> <span class="tok-type">Reader</span> {
+        <span class="tok-comment">// Touch all scratch space. The caller may keep only bytes actually read.</span>
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_read</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; cx,
+                     &amp;<span class="tok-keyword">mut</span> [u8] target) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;usize&gt;&gt; {
+            <span class="tok-keyword">self</span>.calls += <span class="tok-number">1</span>;
+            target.<span class="tok-method">fill</span>(<span class="tok-number">0xcc</span>);
+            <span class="tok-keyword">match</span> <span class="tok-keyword">self</span>.calls {
+                <span class="tok-number">1</span> =&gt; { cx.<span class="tok-method">waker</span>().<span class="tok-method">wake_by_ref</span>(); <span class="tok-type">Poll</span>::<span class="tok-type">Pending</span> }
+                <span class="tok-number">2</span> =&gt; <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">ConnectionReset</span>.<span class="tok-method">into</span>())),
+                _ =&gt; {
+                    <span class="tok-keyword">let</span> n = target.<span class="tok-method">len</span>().<span class="tok-method">min</span>(<span class="tok-keyword">self</span>.data.<span class="tok-method">len</span>());
+                    target[..n].<span class="tok-method">copy_from_slice</span>(&amp;<span class="tok-keyword">self</span>.data[..n]);
+                    <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(n))
+                }
+            }
+        }
+    }
+
+    #[<span class="tok-method">derive</span>(<span class="tok-type">Default</span>)]
+    <span class="tok-keyword">struct</span> <span class="tok-type">Scalar</span> { <span class="tok-type">Vec</span>&lt;u8&gt; data, <span class="tok-type">bool</span> flushed, <span class="tok-type">bool</span> closed }
+
+    <span class="tok-keyword">impl</span> <span class="tok-type">AsyncWrite</span> <span class="tok-keyword">for</span> <span class="tok-type">Scalar</span> {
+        <span class="tok-comment">// Leave the trait&#39;s vectored fallback in use.</span>
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_write</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; _cx,
+                      &amp;[u8] <span class="tok-type">bytes</span>) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;usize&gt;&gt; {
+            <span class="tok-keyword">self</span>.data.<span class="tok-method">extend_from_slice</span>(<span class="tok-type">bytes</span>);
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-type">bytes</span>.<a class="code-ref" href="../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>()))
+        }
+
+        <span class="tok-comment">// Record the order of the last two operations.</span>
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_flush</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; _cx) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;()&gt;&gt; {
+            <span class="tok-keyword">self</span>.flushed = <span class="tok-number">true</span>;
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(()))
+        }
+
+        <span class="tok-comment">// Finishing the writer must leave the reader available.</span>
+        <span class="tok-keyword">fn</span> <span class="tok-method">poll_shutdown</span>(<span class="tok-keyword">mut</span> <span class="tok-keyword">self</span>: <span class="tok-type">Pin</span>&lt;&amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">Self</span>&gt;, &amp;<span class="tok-keyword">mut</span> <span class="tok-type">Context</span>&lt;&#39;_&gt; _cx) -&gt; <span class="tok-type">Poll</span>&lt;io::<span class="tok-type">Result</span>&lt;()&gt;&gt; {
+            <span class="tok-keyword">self</span>.closed = <span class="tok-keyword">self</span>.flushed;
+            <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(()))
+        }
+    }
+
+    <span class="tok-comment">// Combine an owned reader and a borrowed writer. Check cancellation</span>
+    <span class="tok-comment">// while the reader has reserved space and a write can still proceed.</span>
+    <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">duplex</span>(&amp;<span class="tok-type">Arc</span>&lt;[u8]&gt; first, &amp;<span class="tok-type">Arc</span>&lt;[u8]&gt; second, usize maximum) -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::future::<span class="tok-type">Future</span>;
+        <span class="tok-keyword">let</span> source: <span class="tok-type">Box</span>&lt;dyn wire::<span class="tok-type">AsyncRead</span> + <span class="tok-type">Send</span> + <span class="tok-type">Unpin</span>&gt; =
+            <span class="tok-type">Box</span>::<span class="tok-method">new</span>(<span class="tok-type">Reader</span> { calls: <span class="tok-number">0</span>, data: second.<span class="tok-method">clone</span>() });
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> target = <span class="tok-type">Scalar</span>::<span class="tok-method">default</span>();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = first.<span class="tok-method">to_vec</span>();
+        <span class="tok-keyword">let</span> (<span class="tok-keyword">mut</span> reader, <span class="tok-keyword">mut</span> writer) = wire::<span class="tok-method">split</span>(wire::<span class="tok-method">join</span>(source, &amp;<span class="tok-keyword">mut</span> target));
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pending = <span class="tok-type">Box</span>::<span class="tok-method">pin</span>(wire::<span class="tok-method">extend</span>(&amp;<span class="tok-keyword">mut</span> reader, &amp;<span class="tok-keyword">mut</span> data, maximum, maximum));
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cx = <span class="tok-type">Context</span>::<span class="tok-method">from_waker</span>(<span class="tok-type">Waker</span>::<span class="tok-method">noop</span>());
+        <span class="tok-keyword">if</span> pending.<span class="tok-method">as_mut</span>().<span class="tok-method">poll</span>(&amp;<span class="tok-keyword">mut</span> cx).<span class="tok-method">is_ready</span>() { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a pending read&quot;</span>.<span class="tok-method">into</span>()); }
+        <span class="tok-keyword">if</span> writer.<span class="tok-method">is_write_vectored</span>() { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected vector support&quot;</span>.<span class="tok-method">into</span>()); }
+        <span class="tok-keyword">let</span> parts = [<span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(&amp;[]), <span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(first), <span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(second)];
+        <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> first.<span class="tok-method">is_empty</span>() { &amp;**second } <span class="tok-keyword">else</span> { &amp;**first };
+        <span class="tok-keyword">let</span> <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(n)) = <span class="tok-type">Pin</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> writer).<span class="tok-method">poll_write_vectored</span>(&amp;<span class="tok-keyword">mut</span> cx, &amp;parts) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a scalar write&quot;</span>.<span class="tok-method">into</span>());
+        };
+        <span class="tok-keyword">if</span> n != expected.<span class="tok-method">len</span>() { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;wrong scalar fallback length&quot;</span>.<span class="tok-method">into</span>()); }
+        <span class="tok-method">drop</span>(pending);
+        <span class="tok-keyword">if</span> data != **first { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;cancelled read changed the prefix&quot;</span>.<span class="tok-method">into</span>()); }
+        <span class="tok-keyword">let</span> failed = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">extend</span>(&amp;<span class="tok-keyword">mut</span> reader, &amp;<span class="tok-keyword">mut</span> data, maximum, maximum));
+        <span class="tok-keyword">if</span> failed.<span class="tok-method">err</span>().<span class="tok-type">map</span>(|e| e.<span class="tok-method">kind</span>()) != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">ConnectionReset</span>) || data != **first {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;failed read changed the prefix&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">send</span>(&amp;<span class="tok-keyword">mut</span> writer, first)).<span class="tok-method">ok</span>() != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(first.<span class="tok-method">len</span>()) ||
+           <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">flush</span>(&amp;<span class="tok-keyword">mut</span> writer)).<span class="tok-method">is_err</span>() ||
+           <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">shutdown</span>(&amp;<span class="tok-keyword">mut</span> writer)).<span class="tok-method">is_err</span>() {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;writer did not finish&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> count = second.<span class="tok-method">len</span>().<span class="tok-method">min</span>(maximum);
+        <span class="tok-keyword">let</span> read = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">extend</span>(&amp;<span class="tok-keyword">mut</span> reader, &amp;<span class="tok-keyword">mut</span> data, maximum, maximum));
+        <span class="tok-keyword">if</span> read.<span class="tok-method">ok</span>() != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(count) ||
+           data != [&amp;**first, &amp;second[..count]].<span class="tok-method">concat</span>() {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;prefix changed after write shutdown&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> appended = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(wire::<span class="tok-method">append</span>(&amp;<span class="tok-keyword">mut</span> reader, &amp;<span class="tok-keyword">mut</span> data));
+        <span class="tok-method">drop</span>(reader);
+        <span class="tok-method">drop</span>(writer);
+        <span class="tok-keyword">if</span> appended.<span class="tok-method">ok</span>() != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(second.<span class="tok-method">len</span>()) ||
+           data != [&amp;**first, &amp;second[..count], &amp;**second].<span class="tok-method">concat</span>() ||
+           !target.closed || target.data != [expected, &amp;**first].<span class="tok-method">concat</span>() {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;partial data or shutdown state changed&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    }
+
+    <span class="tok-comment">// Poll the vectored path after checking the scalar default.</span>
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_socket_prefix</span>(<span class="tok-type">Arc</span>&lt;[u8]&gt; first, <span class="tok-type">Arc</span>&lt;[u8]&gt; second, <span class="tok-type">int</span> capacity) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+        <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">duplex</span>(&amp;first, &amp;second, capacity <span class="tok-keyword">as</span> usize))?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> sink = <span class="tok-type">Sink</span> { hint: capacity % <span class="tok-number">2</span> == <span class="tok-number">0</span>, limit: capacity <span class="tok-keyword">as</span> usize, calls: <span class="tok-number">0</span>, data: <span class="tok-type">Vec</span>::<span class="tok-method">new</span>() };
+        <span class="tok-keyword">let</span> hint = sink.hint;
+        <span class="tok-keyword">let</span> (_, <span class="tok-keyword">mut</span> writer) = wire::<span class="tok-method">split</span>(wire::<span class="tok-method">join</span>((),&amp;<span class="tok-keyword">mut</span> sink));
+        <span class="tok-keyword">if</span> writer.<span class="tok-method">is_write_vectored</span>() != hint { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;lost scatter/gather hint&quot;</span>.<span class="tok-method">into</span>()); }
+        <span class="tok-keyword">let</span> pieces = [<span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(&amp;[]),<span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(&amp;first),<span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(&amp;[]),<span class="tok-type">IoSlice</span>::<span class="tok-method">new</span>(&amp;second)];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cx = <span class="tok-type">Context</span>::<span class="tok-method">from_waker</span>(<span class="tok-type">Waker</span>::<span class="tok-method">noop</span>());
+        <span class="tok-keyword">if</span> <span class="tok-type">Pin</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> writer).<span class="tok-method">poll_write_vectored</span>(&amp;<span class="tok-keyword">mut</span> cx,&amp;pieces).<span class="tok-method">is_ready</span>() {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;lost pending write&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(n)) = <span class="tok-type">Pin</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> writer).<span class="tok-method">poll_write_vectored</span>(&amp;<span class="tok-keyword">mut</span> cx,&amp;pieces) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;second poll must accept a prefix&quot;</span>.<span class="tok-method">into</span>());
+        };
+        <span class="tok-keyword">let</span> <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(<a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(issue)) = <span class="tok-type">Pin</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> writer).<span class="tok-method">poll_write_vectored</span>(&amp;<span class="tok-keyword">mut</span> cx,&amp;pieces) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;lost write error&quot;</span>.<span class="tok-method">into</span>());
+        };
+        <span class="tok-method">drop</span>(writer);
+        <span class="tok-keyword">if</span> issue.<span class="tok-method">kind</span>() != io::<span class="tok-type">ErrorKind</span>::<span class="tok-type">BrokenPipe</span> || sink.calls != <span class="tok-number">3</span> || n != <span class="tok-method">len</span>(sink.data) || n &gt; sink.limit {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;poll count, prefix length or error kind changed&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(sink.data.<span class="tok-method">into</span>())
+    }
+}
+
+include!(<span class="tok-string">&quot;contract.rs&quot;</span>);
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-keyword">std</span>::process::<span class="tok-type">ExitCode</span> {
+    rustv_std::prelude::parallel::<span class="tok-method">run_app</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">let</span> status = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">rv_test_socket_vector_prefix</span>());
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(issue) = status {
+            eprintln!(<span class="tok-string">&quot;{issue}&quot;</span>);
+            eprintln!(<span class="tok-string">&quot;FAILED  test_socket_vector_prefix&quot;</span>);
+            <span class="tok-keyword">return</span> <span class="tok-keyword">std</span>::process::<span class="tok-type">ExitCode</span>::<span class="tok-type">FAILURE</span>;
+        }
+        eprintln!(<span class="tok-string">&quot;ok  test_socket_vector_prefix&quot;</span>);
+        <span class="tok-keyword">std</span>::process::<span class="tok-type">ExitCode</span>::<span class="tok-type">SUCCESS</span>
+    }))
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

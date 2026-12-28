@@ -1,0 +1,17 @@
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["image","filter","matrix"])?;
+    g = ad.depthwise2d(g,"features","image","filter",1,0)?;
+    g = ad.affine_grid2d(g,"grid","matrix",1,1,true)?;
+    g = ad.grid_sample2d(g,"pixel","features","grid",true,true)?;
+    let x = t.create([1,2,2,1],[1f64,3f64,5f64,7f64])?;
+    let kernel = t.filled([1,1,1,1],1f64)?;
+    let matrix = t.create([1,2,3],[1f64,0f64,0f64,0f64,1f64,0f64])?;
+    let run = ad.run(g,map["image"=>x,"filter"=>kernel,"matrix"=>matrix],"pixel")?;
+    let slopes = ad.backward(run,t.filled([1,1,1,1],1f64)?)?;
+    let a = t.data(ad.gradient(slopes,"matrix")?);
+    print(f"center {t.data(ad.output(run))[0]:.0}   shifts {a[2]:.0} and {a[5]:.0}");
+    ok(())
+}

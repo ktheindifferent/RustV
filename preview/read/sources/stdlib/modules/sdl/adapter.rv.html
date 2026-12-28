@@ -1,0 +1,838 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>stdlib/modules/sdl/adapter.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/stdlib/modules/sdl/adapter.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../sdl.html#mix-samples-and-inspect-bytes">← RustV-SDL</a></div><h1 class="read-file">stdlib/modules/sdl/adapter.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Portable RustV-SDL operations shared by the SDK and the playground.</span>
+<span class="tok-comment">// The included functions come from the same pinned RustV sources that</span>
+<span class="tok-comment">// implement the native SDL entry points in the Linux Lantern SDK.</span>
+<span class="tok-keyword">use</span> rustv_std::{worker, <span class="tok-type">Image</span>, <span class="tok-type">RvList</span>};
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::sync::<span class="tok-type">Arc</span>;
+
+<span class="tok-comment">// The same RustV sources implement the optional SDL C bindings. Borrow</span>
+<span class="tok-comment">// byte slices only for the duration of one synchronous call.</span>
+#[<span class="tok-method">allow</span>(non_snake_case)]
+mod host {
+    <span class="tok-keyword">use</span> super::{
+        policy::native::{<span class="tok-type">Buffer</span>, <span class="tok-type">View</span>},
+        <span class="tok-type">Image</span>,
+    };
+    <span class="tok-comment">// Borrow both names and both text arguments for one synchronous call.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> rv__names&lt;<span class="tok-type">T</span>&gt;(
+        <span class="tok-type">text</span> from,
+        <span class="tok-type">text</span> input,
+        <span class="tok-type">text</span> to,
+        <span class="tok-type">text</span> output,
+        <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>, <span class="tok-type">View</span>, <span class="tok-type">View</span>, <span class="tok-type">View</span>) -&gt; <span class="tok-type">T</span> call,
+    ) -&gt; <span class="tok-type">T</span> {
+        <span class="tok-method">call</span>(
+            <span class="tok-type">View</span>::<span class="tok-type">Read</span>(from.<span class="tok-method">as_bytes</span>()),
+            <span class="tok-type">View</span>::<span class="tok-type">Read</span>(input.<span class="tok-method">as_bytes</span>()),
+            <span class="tok-type">View</span>::<span class="tok-type">Read</span>(to.<span class="tok-method">as_bytes</span>()),
+            <span class="tok-type">View</span>::<span class="tok-type">Read</span>(output.<span class="tok-method">as_bytes</span>()),
+        )
+    }
+
+    <span class="tok-comment">// Return the target&#39;s scratch-space ceiling for raster operations.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__draw_limit</span>() -&gt; <span class="tok-type">int</span> {
+        super::<span class="tok-type">DRAW_LIMIT</span>
+    }
+
+    <span class="tok-comment">// Apply the host raster dimensions and allocation limits to this plane.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__sized</span>(<span class="tok-type">int</span> w, <span class="tok-type">int</span> h) -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; {
+        super::super::raster::<span class="tok-method">size</span>(w, h).<span class="tok-type">map</span>(|_| ())
+    }
+
+    <span class="tok-comment">// Read both image dimensions after checking that the raster fits the host.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__shape</span>(<span class="tok-type">Image</span> source) -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">int</span>, <span class="tok-type">int</span>), <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">let</span> (w, h) = source.<span class="tok-method">dimensions</span>();
+        <span class="tok-method">rv__sized</span>(w <span class="tok-keyword">as</span> <span class="tok-type">int</span>, h <span class="tok-keyword">as</span> <span class="tok-type">int</span>)?;
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>((w <span class="tok-keyword">as</span> <span class="tok-type">int</span>, h <span class="tok-keyword">as</span> <span class="tok-type">int</span>))
+    }
+
+    <span class="tok-comment">// Construct an image from checked rows of red, green, blue and alpha bytes.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__from_rgba</span>(<span class="tok-type">int</span> w, <span class="tok-type">int</span> h, <span class="tok-type">Arc</span>&lt;[u8]&gt; data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+        <span class="tok-type">Image</span>::<span class="tok-method">from_rgba</span>(w, h, &amp;data)
+    }
+
+    <span class="tok-comment">// Release the image handle before lending the copied pixels and dimensions.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> rv__rgba&lt;<span class="tok-type">T</span>&gt;(
+        <span class="tok-type">Image</span> source,
+        <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>, <span class="tok-type">int</span>, <span class="tok-type">int</span>) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">T</span>, <span class="tok-type">text</span>&gt; read,
+    ) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">T</span>, <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">let</span> (w, h, data) = source.<span class="tok-method">rgba_pixels</span>();
+        <span class="tok-method">drop</span>(source);
+        <span class="tok-method">rv__sized</span>(w <span class="tok-keyword">as</span> <span class="tok-type">int</span>, h <span class="tok-keyword">as</span> <span class="tok-type">int</span>)?;
+        <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;data), w <span class="tok-keyword">as</span> <span class="tok-type">int</span>, h <span class="tok-keyword">as</span> <span class="tok-type">int</span>)
+    }
+
+    <span class="tok-comment">// Allocate a zeroed RGBA plane and scratch buffer for one drawing pass.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__canvas</span>(
+        <span class="tok-type">int</span> w,
+        <span class="tok-type">int</span> h,
+        <span class="tok-type">int</span> work,
+        <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">Buffer</span>, <span class="tok-type">Buffer</span>) -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; draw,
+    ) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+        <span class="tok-method">rv__sized</span>(w, h)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <span class="tok-type">list</span>![<span class="tok-number">0</span>; (w * h * <span class="tok-number">4</span>) <span class="tok-keyword">as</span> usize];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> scratch = <span class="tok-type">list</span>![<span class="tok-number">0</span>; work <span class="tok-keyword">as</span> usize];
+        <span class="tok-method">draw</span>(<span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> out), <span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> scratch))?;
+        <span class="tok-type">Image</span>::<span class="tok-method">from_rgba</span>(w, h, &amp;out)
+    }
+
+    <span class="tok-comment">// Edit an owned pixel copy so a failed draw preserves the original image.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__edit</span>(
+        <span class="tok-type">Image</span> source,
+        <span class="tok-type">int</span> work,
+        <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">Buffer</span>, <span class="tok-type">int</span>, <span class="tok-type">int</span>, <span class="tok-type">Buffer</span>) -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; draw,
+    ) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">let</span> (w, h, <span class="tok-keyword">mut</span> data) = source.<span class="tok-method">rgba_pixels</span>();
+        <span class="tok-method">drop</span>(source);
+        <span class="tok-keyword">let</span> (w, h) = (w <span class="tok-keyword">as</span> <span class="tok-type">int</span>, h <span class="tok-keyword">as</span> <span class="tok-type">int</span>);
+        <span class="tok-method">rv__sized</span>(w, h)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> scratch = <span class="tok-type">list</span>![<span class="tok-number">0</span>; work <span class="tok-keyword">as</span> usize];
+        <span class="tok-method">draw</span>(<span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> data), w, h, <span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> scratch))?;
+        <span class="tok-type">Image</span>::<span class="tok-method">from_rgba</span>(w, h, &amp;data)
+    }
+
+    <span class="tok-comment">// Copy only the source crop and visible destination region for one tiled draw.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__tiles</span>(
+        <span class="tok-type">Image</span> canvas,
+        <span class="tok-type">Image</span> source,
+        super::policy::rv_StampPlan plan,
+        <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>, <span class="tok-type">Buffer</span>) -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; draw,
+    ) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">let</span> [from, visible] = super::stamp::<span class="tok-method">rects</span>(plan);
+        <span class="tok-keyword">let</span> sprite = source.<span class="tok-method">rgba_region</span>(from)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> dest = canvas.<span class="tok-method">rgba_region</span>(visible)?;
+        <span class="tok-method">draw</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;sprite), <span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> dest))?;
+        canvas.<span class="tok-method">with_rgba_region</span>(visible, &amp;dest)
+    }
+
+    <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::sync::<span class="tok-type">Arc</span>;
+
+    <span class="tok-comment">// Borrow the UTF-8 representation until the callback returns.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> rv__string_view&lt;<span class="tok-type">T</span>&gt;(<span class="tok-type">text</span> <span class="tok-type">text</span>, <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>) -&gt; <span class="tok-type">T</span> read) -&gt; <span class="tok-type">T</span> {
+        <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(<span class="tok-type">text</span>.<span class="tok-method">as_bytes</span>()))
+    }
+
+    <span class="tok-comment">// Keep the shared allocation alive for one synchronous read.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> rv__byte_view&lt;<span class="tok-type">T</span>&gt;(<span class="tok-type">Arc</span>&lt;[u8]&gt; data, <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>) -&gt; <span class="tok-type">T</span> read) -&gt; <span class="tok-type">T</span> {
+        <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;data))
+    }
+
+    <span class="tok-comment">// Fill a fresh byte buffer and scratch area before sharing the completed result.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__render</span>(
+        <span class="tok-type">int</span> size,
+        <span class="tok-type">int</span> work,
+        <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">Buffer</span>, <span class="tok-type">Buffer</span>) -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; fill,
+    ) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <span class="tok-type">list</span>![<span class="tok-number">0</span>; size <span class="tok-keyword">as</span> usize];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> scratch = <span class="tok-type">list</span>![<span class="tok-number">0</span>; work <span class="tok-keyword">as</span> usize];
+        <span class="tok-method">fill</span>(<span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> out), <span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> scratch))?;
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(out.<span class="tok-method">into</span>())
+    }
+
+    <span class="tok-comment">// Convert a borrowed diagnostic to owned text and replace invalid UTF-8.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__message</span>(<span class="tok-type">View</span>&lt;&#39;_&gt; data) -&gt; <span class="tok-type">text</span> {
+        <span class="tok-type">String</span>::<span class="tok-method">from_utf8_lossy</span>(&amp;<span class="tok-method">rv__copied</span>(data)).<span class="tok-method">into_owned</span>()
+    }
+
+    <span class="tok-comment">// Borrow either input alone if possible. The allocation is temporary</span>
+    <span class="tok-comment">// and the retained suffix never holds the full recording alive.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> rv__audio_window&lt;<span class="tok-type">T</span>&gt;(
+        <span class="tok-type">Arc</span>&lt;[u8]&gt; prefix,
+        <span class="tok-type">Arc</span>&lt;[u8]&gt; input,
+        <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">View</span>) -&gt; <span class="tok-type">T</span> read,
+    ) -&gt; <span class="tok-type">T</span> {
+        <span class="tok-keyword">if</span> <span class="tok-method">is_empty</span>(prefix) {
+            <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;input))
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-method">is_empty</span>(input) {
+            <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;prefix))
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-method">read</span>(<span class="tok-type">View</span>::<span class="tok-type">Read</span>(&amp;[&amp;prefix[..], &amp;input[..]].<span class="tok-method">concat</span>()))
+        }
+    }
+
+    <span class="tok-comment">// Initialize the shared filter coefficients once and remember an initialization</span>
+    <span class="tok-comment">// failure.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__audio_table</span>(<span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">Buffer</span>) -&gt; <span class="tok-type">bool</span> init) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+        static <span class="tok-type">TABLE</span>: <span class="tok-keyword">std</span>::sync::<span class="tok-type">OnceLock</span>&lt;<span class="tok-type">option</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;&gt;&gt; = <span class="tok-keyword">std</span>::sync::<span class="tok-type">OnceLock</span>::<span class="tok-method">new</span>();
+        <span class="tok-type">TABLE</span>
+            .<span class="tok-method">get_or_init</span>(|| {
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = [<span class="tok-number">0</span>; <span class="tok-number">1536</span>];
+                <span class="tok-method">init</span>(<span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> data)).<span class="tok-method">then</span>(|| <span class="tok-type">Arc</span>::<span class="tok-method">from</span>(data))
+            })
+            .<span class="tok-method">clone</span>()
+            .<span class="tok-method">ok_or_else</span>(|| <span class="tok-string">&quot;SDL audio filter initialization failed&quot;</span>.<span class="tok-method">into</span>())
+    }
+
+    <span class="tok-comment">// Own a snapshot of either borrowed bytes or mutable buffer cells.</span>
+    <span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv__copied</span>(<span class="tok-type">View</span>&lt;&#39;_&gt; input) -&gt; <span class="tok-type">Arc</span>&lt;[u8]&gt; {
+        <span class="tok-keyword">match</span> input {
+            <span class="tok-type">View</span>::<span class="tok-type">Read</span>(data) =&gt; data.<span class="tok-method">into</span>(),
+            <span class="tok-type">View</span>::<span class="tok-type">Cells</span>(data) =&gt; data.<span class="tok-method">iter</span>().<span class="tok-type">map</span>(<span class="tok-keyword">std</span>::cell::<span class="tok-type">Cell</span>::get).<span class="tok-method">collect</span>(),
+        }
+    }
+}
+#[<span class="tok-method">allow</span>(unused, nonstandard_style)]
+mod policy {
+    <span class="tok-keyword">use</span> super::<span class="tok-type">Image</span>;
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/sdl_api.rs&quot;</span>));
+}
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> policy::{rv_DateTime <span class="tok-keyword">as</span> <span class="tok-type">DateTime</span>, rv_DayInfo <span class="tok-keyword">as</span> <span class="tok-type">DayInfo</span>, rv_Roll <span class="tok-keyword">as</span> <span class="tok-type">Roll</span>};
+<span class="tok-keyword">impl</span> <span class="tok-type">Eq</span> <span class="tok-keyword">for</span> <span class="tok-type">DateTime</span> {}
+<span class="tok-keyword">impl</span> <span class="tok-type">Eq</span> <span class="tok-keyword">for</span> <span class="tok-type">DayInfo</span> {}
+
+mod audio_stream {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/sdl_host_audio_stream.rs&quot;</span>));
+}
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> audio_stream::<span class="tok-type">AudioStream</span>;
+<span class="tok-keyword">pub</span>(super) mod bitmap {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/sdl_host_bitmap.rs&quot;</span>));
+}
+<span class="tok-keyword">pub</span> mod index {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/sdl_host_index.rs&quot;</span>));
+}
+<span class="tok-keyword">pub</span> mod mesh {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/sdl_host_mesh.rs&quot;</span>));
+}
+<span class="tok-keyword">pub</span> mod stamp {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/sdl_host_stamp.rs&quot;</span>));
+}
+mod stream {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/sdl_host_stream.rs&quot;</span>));
+}
+#[<span class="tok-method">doc</span>(hidden)]
+<span class="tok-keyword">pub</span> mod wave {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/sdl_host_wave.rs&quot;</span>));
+}
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> stream::<span class="tok-type">Stream</span>;
+
+<span class="tok-comment">/// Open an independent copy of the bytes at position zero.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_memory</span>(<span class="tok-type">Arc</span>&lt;[u8]&gt; data, <span class="tok-type">text</span> mode) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Stream</span>, <span class="tok-type">text</span>&gt; {
+    <span class="tok-type">Stream</span>::<span class="tok-method">open</span>(&amp;data, &amp;mode, stream::<span class="tok-type">LIMIT</span>)
+}
+
+<span class="tok-comment">/// Start with an empty growable file.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_writer</span>() -&gt; <span class="tok-type">Stream</span> {
+    <span class="tok-type">Stream</span>::<span class="tok-method">writer</span>(stream::<span class="tok-type">LIMIT</span>)
+}
+
+<span class="tok-comment">// Read the zero-based position of the next byte.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_tell</span>(<span class="tok-type">Stream</span> stream) -&gt; <span class="tok-type">int</span> {
+    stream.<span class="tok-method">tell</span>()
+}
+
+<span class="tok-comment">// Return the length in bytes.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_stream_size</span>(<span class="tok-type">Stream</span> stream) -&gt; <span class="tok-type">int</span> {
+    stream.<span class="tok-method">size</span>()
+}
+
+<span class="tok-comment">// Move by a signed byte offset from `&quot;start&quot;`, `&quot;current&quot;` or `&quot;end&quot;`.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_seek</span>(<span class="tok-type">Stream</span> stream, <span class="tok-type">i64</span> offset, <span class="tok-type">text</span> origin) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    stream.<span class="tok-method">seek</span>(offset, origin)
+}
+
+<span class="tok-comment">/// Return a snapshot without changing the cursor.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_contents</span>(<span class="tok-type">Stream</span> stream) -&gt; <span class="tok-type">Arc</span>&lt;[u8]&gt; {
+    stream.<span class="tok-method">contents</span>()
+}
+
+<span class="tok-comment">// Consume up to the requested number of bytes.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_read_bytes</span>(<span class="tok-type">Stream</span> stream, <span class="tok-type">int</span> count) -&gt; <span class="tok-type">Arc</span>&lt;[u8]&gt; {
+    stream.<span class="tok-method">read</span>(count)
+}
+
+<span class="tok-comment">// Consume exactly the requested number of bytes or return an error without moving the</span>
+<span class="tok-comment">// cursor.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_read_exact</span>(<span class="tok-type">Stream</span> stream, <span class="tok-type">int</span> count) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    stream.<span class="tok-method">read_exact</span>(count)
+}
+
+<span class="tok-comment">// Write bytes from the current position.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_write_bytes</span>(<span class="tok-type">Stream</span> stream, <span class="tok-type">Arc</span>&lt;[u8]&gt; data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    stream.<span class="tok-method">write</span>(&amp;data)
+}
+
+<span class="tok-comment">// Read an unsigned integer.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_read_uint</span>(<span class="tok-type">Stream</span> stream, <span class="tok-type">text</span> format) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    stream.<span class="tok-method">read_uint</span>(format)
+}
+
+<span class="tok-comment">// Read a signed, two’s complement word and sign-extend it to `i64`.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_read_int</span>(<span class="tok-type">Stream</span> stream, <span class="tok-type">text</span> format) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">i64</span>, <span class="tok-type">text</span>&gt; {
+    stream.<span class="tok-method">read_int</span>(format)
+}
+
+<span class="tok-comment">// Write an unsigned value with a specified byte order.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_write_uint</span>(<span class="tok-type">Stream</span> stream, <span class="tok-type">text</span> format, <span class="tok-type">int</span> value) -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; {
+    stream.<span class="tok-method">write_uint</span>(format, value)
+}
+
+<span class="tok-comment">// Write an `i64` in a signed format.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_write_int</span>(<span class="tok-type">Stream</span> stream, <span class="tok-type">text</span> format, <span class="tok-type">i64</span> value) -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; {
+    stream.<span class="tok-method">write_int</span>(format, value)
+}
+
+<span class="tok-keyword">const</span> <span class="tok-type">DRAW_LIMIT</span>: <span class="tok-type">int</span> = <span class="tok-keyword">if</span> cfg!(target_family = <span class="tok-string">&quot;wasm&quot;</span>) {
+    <span class="tok-number">2</span> * <span class="tok-number">1024</span> * <span class="tok-number">1024</span>
+} <span class="tok-keyword">else</span> {
+    <span class="tok-number">64</span> * <span class="tok-number">1024</span> * <span class="tok-number">1024</span>
+};
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> policy::{
+    rv_IndexSpec <span class="tok-keyword">as</span> <span class="tok-type">IndexSpec</span>, rv_PixelSpec <span class="tok-keyword">as</span> <span class="tok-type">PixelSpec</span>, rv_Point <span class="tok-keyword">as</span> <span class="tok-type">Point</span>, rv_Rect <span class="tok-keyword">as</span> <span class="tok-type">Rect</span>,
+    rv_Vertex <span class="tok-keyword">as</span> <span class="tok-type">Vertex</span>,
+};
+
+<span class="tok-comment">// Build a pixel position.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_point</span>(<span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y) -&gt; <span class="tok-type">Point</span> {
+    policy::<span class="tok-method">rv_point</span>(x, y)
+}
+
+<span class="tok-comment">// Build a box from a position and the number of pixels across and down.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_rect</span>(<span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">int</span> width, <span class="tok-type">int</span> height) -&gt; <span class="tok-type">Rect</span> {
+    policy::<span class="tok-method">rv_rect</span>(x, y, width, height)
+}
+
+<span class="tok-comment">// Create a solid image with positive pixel dimensions.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_surface</span>(<span class="tok-type">int</span> width, <span class="tok-type">int</span> height, <span class="tok-type">int</span> rgba) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_surface</span>(width, height, rgba)))
+}
+
+<span class="tok-comment">// Scale an entire source image into the target box using nearest-neighbor sampling.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_blit</span>(
+    <span class="tok-type">Image</span> canvas,
+    <span class="tok-type">Image</span> source,
+    <span class="tok-type">Rect</span> target,
+    <span class="tok-type">int</span> tint,
+    <span class="tok-type">text</span> mode,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_blit</span>(canvas, source, target, tint, mode)))
+}
+
+<span class="tok-comment">// Copy a box from a sprite sheet into a box on the canvas.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_blit_region</span>(
+    <span class="tok-type">Image</span> canvas,
+    <span class="tok-type">Image</span> source,
+    <span class="tok-type">Rect</span> crop,
+    <span class="tok-type">Rect</span> target,
+    <span class="tok-type">int</span> tint,
+    <span class="tok-type">text</span> mode,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_blit_region</span>(canvas, source, crop, target, tint, mode)))
+}
+
+<span class="tok-comment">// Plot up to 4096 positions on a copy of the input image.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_draw_points</span>(
+    <span class="tok-type">Image</span> canvas,
+    <span class="tok-type">RvList</span>&lt;<span class="tok-type">Point</span>&gt; points,
+    <span class="tok-type">int</span> rgba,
+    <span class="tok-type">text</span> mode,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_draw_points</span>(
+            canvas,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(points.<span class="tok-method">into_shared</span>()),
+            rgba,
+            mode,
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">// Connect two to 4096 points in order.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_draw_lines</span>(
+    <span class="tok-type">Image</span> canvas,
+    <span class="tok-type">RvList</span>&lt;<span class="tok-type">Point</span>&gt; points,
+    <span class="tok-type">int</span> rgba,
+    <span class="tok-type">text</span> mode,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_draw_lines</span>(
+            canvas,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(points.<span class="tok-method">into_shared</span>()),
+            rgba,
+            mode,
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">// Paint a list of up to 4096 boxes in order.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_fill_rects</span>(
+    <span class="tok-type">Image</span> canvas,
+    <span class="tok-type">RvList</span>&lt;<span class="tok-type">Rect</span>&gt; rects,
+    <span class="tok-type">int</span> rgba,
+    <span class="tok-type">text</span> mode,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_fill_rects</span>(
+            canvas,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(rects.<span class="tok-method">into_shared</span>()),
+            rgba,
+            mode,
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">// Create a vertex at a canvas position in pixels.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_vertex</span>(<span class="tok-type">f32</span> x, <span class="tok-type">f32</span> y, <span class="tok-type">f32</span> u, <span class="tok-type">f32</span> v, <span class="tok-type">int</span> rgba) -&gt; <span class="tok-type">Vertex</span> {
+    policy::<span class="tok-method">rv_vertex</span>(x, y, u, v, rgba)
+}
+
+<span class="tok-comment">// Draw groups of three indices into a copy of the canvas and return the new image.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_geometry</span>(
+    <span class="tok-type">Image</span> canvas,
+    <span class="tok-type">Image</span> source,
+    <span class="tok-type">RvList</span>&lt;<span class="tok-type">Vertex</span>&gt; vertices,
+    <span class="tok-type">RvList</span>&lt;<span class="tok-type">int</span>&gt; indices,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_geometry</span>(
+            canvas,
+            source,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(vertices.<span class="tok-method">into_shared</span>()),
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(indices.<span class="tok-method">into_shared</span>()),
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">// Get the label printed at a face position on a controller model.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_gamepad_label</span>(<span class="tok-type">text</span> model, <span class="tok-type">text</span> button) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">text</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_gamepad_label</span>(model, button)
+}
+
+<span class="tok-comment">// Convert one signed raw sample into a button or axis value using SDL&#39;s polling rules.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_gamepad_value</span>(<span class="tok-type">text</span> control, <span class="tok-type">text</span> element, <span class="tok-type">i64</span> raw) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">i64</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_gamepad_value</span>(control, element, raw)
+}
+
+<span class="tok-comment">// Draw a reproducible integer in the half-open range from zero to `limit` and return</span>
+<span class="tok-comment">// `value` with the next `state`.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_roll</span>(<span class="tok-type">int</span> state, <span class="tok-type">int</span> limit) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Roll</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_roll</span>(state, limit)
+}
+
+<span class="tok-comment">// Compute a 16-bit cyclic redundancy check for the bytes.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_crc16</span>(<span class="tok-type">int</span> seed, <span class="tok-type">Arc</span>&lt;[u8]&gt; data) -&gt; <span class="tok-type">int</span> {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_crc16</span>(seed, data)))
+}
+
+<span class="tok-comment">// Compute a 32-bit cyclic redundancy check.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_crc32</span>(<span class="tok-type">int</span> seed, <span class="tok-type">Arc</span>&lt;[u8]&gt; data) -&gt; <span class="tok-type">int</span> {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_crc32</span>(seed, data)))
+}
+
+<span class="tok-comment">// Compute a seeded Murmur3 hash of one byte buffer.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_murmur3</span>(<span class="tok-type">Arc</span>&lt;[u8]&gt; data, <span class="tok-type">int</span> seed) -&gt; <span class="tok-type">int</span> {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_murmur3</span>(data, seed)))
+}
+
+<span class="tok-comment">// Resize a panel without distorting its corners.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_nine_slice</span>(
+    <span class="tok-type">Image</span> source,
+    <span class="tok-type">int</span> width,
+    <span class="tok-type">int</span> height,
+    <span class="tok-type">int</span> left,
+    <span class="tok-type">int</span> top,
+    <span class="tok-type">int</span> right,
+    <span class="tok-type">int</span> bottom,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_nine_slice</span>(source, width, height, left, top, right, bottom)))
+}
+
+<span class="tok-comment">// Scale an image to an exact width and height with `nearest` or `linear` sampling.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_resize</span>(
+    <span class="tok-type">Image</span> source,
+    <span class="tok-type">int</span> width,
+    <span class="tok-type">int</span> height,
+    <span class="tok-type">text</span> filter,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_resize</span>(source, width, height, filter)))
+}
+
+<span class="tok-comment">// Rotation samples all four channels independently. Lantern can pass its</span>
+<span class="tok-comment">// packed ARGB pixels directly in native byte order. The playground uses RGBA.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">fn</span> <span class="tok-method">rotate_pixels</span>(
+    &amp;[u8] <span class="tok-type">bytes</span>,
+    usize w,
+    usize h,
+    <span class="tok-type">f32</span> degrees,
+    &amp;str filter,
+) -&gt; <span class="tok-type">result</span>&lt;(usize, usize, <span class="tok-type">list</span>&lt;u8&gt;), <span class="tok-type">text</span>&gt; {
+    <span class="tok-method">rotate_checked</span>(<span class="tok-type">bytes</span>, w, h, degrees, filter, |w, h| {
+        <a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded."><span class="tok-method">is_ok</span></a>(super::raster::<span class="tok-method">size</span>(w, h))
+    })
+}
+
+<span class="tok-comment">// A frozen playground frame can be wider than a standard image. Check</span>
+<span class="tok-comment">// both the original and the rotated bounding box against the caller&#39;s cap.</span>
+<span class="tok-keyword">pub</span>(crate) <span class="tok-keyword">fn</span> <span class="tok-method">rotate_checked</span>(
+    &amp;[u8] <span class="tok-type">bytes</span>,
+    usize w,
+    usize h,
+    <span class="tok-type">f32</span> degrees,
+    &amp;str filter,
+    <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">int</span>, <span class="tok-type">int</span>) -&gt; <span class="tok-type">bool</span> fits,
+) -&gt; <span class="tok-type">result</span>&lt;(usize, usize, <span class="tok-type">list</span>&lt;u8&gt;), <span class="tok-type">text</span>&gt; {
+    <span class="tok-keyword">use</span> policy::native::{<span class="tok-type">Buffer</span>, <span class="tok-type">View</span>};
+    <span class="tok-keyword">let</span> (w, h) = (w <span class="tok-keyword">as</span> <span class="tok-type">int</span>, h <span class="tok-keyword">as</span> <span class="tok-type">int</span>);
+    <span class="tok-keyword">if</span> !<span class="tok-method">fits</span>(w, h) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid image dimensions&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">let</span> src = <span class="tok-type">View</span>::<span class="tok-type">Read</span>(<span class="tok-type">bytes</span>);
+    <span class="tok-keyword">let</span> turn = policy::<span class="tok-method">rv__turn</span>(src, w, h, degrees, filter.<span class="tok-method">into</span>())?;
+    <span class="tok-keyword">let</span> (width, height) = (turn.p_width, turn.p_height);
+    <span class="tok-keyword">if</span> !<span class="tok-method">fits</span>(width, height) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;invalid image dimensions&quot;</span>.<span class="tok-method">into</span>());
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> out = <span class="tok-type">list</span>![<span class="tok-number">0</span>; (width * height * <span class="tok-number">4</span>) <span class="tok-keyword">as</span> usize];
+    policy::<span class="tok-method">rv__rotate_into</span>(src, w, h, turn, <span class="tok-type">Buffer</span>::<span class="tok-method">new</span>(&amp;<span class="tok-keyword">mut</span> out))?;
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((width <span class="tok-keyword">as</span> usize, height <span class="tok-keyword">as</span> usize, out))
+}
+
+<span class="tok-comment">// Turn an image about its center by a finite angle in degrees.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_rotate</span>(<span class="tok-type">Image</span> source, <span class="tok-type">f32</span> degrees, <span class="tok-type">text</span> filter) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_rotate</span>(source, degrees, filter)))
+}
+
+<span class="tok-comment">// Reflect a copy horizontally, vertically or on both axes according to the two flags.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_flip</span>(<span class="tok-type">Image</span> source, <span class="tok-type">bool</span> horizontal, <span class="tok-type">bool</span> vertical) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_flip</span>(source, horizontal, vertical)))
+}
+
+<span class="tok-comment">// Return the zero-based index of the closest RGBA color in a palette of 1 through 256</span>
+<span class="tok-comment">// entries.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_closest</span>(<span class="tok-type">RvList</span>&lt;<span class="tok-type">int</span>&gt; palette, <span class="tok-type">int</span> rgba) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_closest</span>(policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(palette.<span class="tok-method">into_shared</span>()), rgba)
+}
+
+<span class="tok-comment">// Replace every pixel with its nearest RGBA palette entry.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_quantize</span>(<span class="tok-type">Image</span> source, <span class="tok-type">RvList</span>&lt;<span class="tok-type">int</span>&gt; palette) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_quantize</span>(source, policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(palette.<span class="tok-method">into_shared</span>())))
+        .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">// Choose 1, 2, 4 or 8 bits per pixel and an order of `&quot;msb&quot;` or `&quot;lsb&quot;`.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_index_spec</span>(<span class="tok-type">int</span> bits, <span class="tok-type">text</span> order) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">IndexSpec</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_index_spec</span>(bits, order)
+}
+
+<span class="tok-comment">// Count the bytes in the tile.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_index_bytes</span>(<span class="tok-type">int</span> width, <span class="tok-type">int</span> height, <span class="tok-type">IndexSpec</span> spec) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_index_bytes</span>(width, height, spec)
+}
+
+<span class="tok-comment">// Pack one byte per pixel into the selected bit depth.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pack_indices</span>(
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; indices,
+    <span class="tok-type">int</span> width,
+    <span class="tok-type">int</span> height,
+    <span class="tok-type">IndexSpec</span> spec,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_pack_indices</span>(indices, width, height, spec)))
+}
+
+<span class="tok-comment">// Expand the packed rows to one byte per index, ignoring row padding.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_unpack_indices</span>(
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; data,
+    <span class="tok-type">int</span> width,
+    <span class="tok-type">int</span> height,
+    <span class="tok-type">IndexSpec</span> spec,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_unpack_indices</span>(data, width, height, spec)))
+}
+
+<span class="tok-comment">// Pick each pixel’s closest color by squared RGBA distance.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_encode_indexed</span>(
+    <span class="tok-type">Image</span> source,
+    <span class="tok-type">IndexSpec</span> spec,
+    <span class="tok-type">RvList</span>&lt;<span class="tok-type">int</span>&gt; palette,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_encode_indexed</span>(
+            source,
+            spec,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(palette.<span class="tok-method">into_shared</span>()),
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">// Replace each index with its `0xRRGGBBAA` color.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_indexed_image</span>(
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; data,
+    <span class="tok-type">int</span> width,
+    <span class="tok-type">int</span> height,
+    <span class="tok-type">IndexSpec</span> spec,
+    <span class="tok-type">RvList</span>&lt;<span class="tok-type">int</span>&gt; palette,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_indexed_image</span>(
+            data,
+            width,
+            height,
+            spec,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(palette.<span class="tok-method">into_shared</span>()),
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">// Describe the order of the channels and how to interpret their brightness.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pixel_spec</span>(<span class="tok-type">text</span> format, <span class="tok-type">text</span> space) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">PixelSpec</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_pixel_spec</span>(format, space)
+}
+
+<span class="tok-comment">// Get the exact number of bytes in a tightly packed image.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pixel_bytes</span>(<span class="tok-type">int</span> width, <span class="tok-type">int</span> height, <span class="tok-type">PixelSpec</span> spec) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_pixel_bytes</span>(width, height, spec)
+}
+
+<span class="tok-comment">// Find the minimum distance in bytes between rows.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pixel_pitch</span>(<span class="tok-type">int</span> width, <span class="tok-type">PixelSpec</span> spec) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_pixel_pitch</span>(width, spec)
+}
+
+<span class="tok-comment">// Copy active pixels to a tightly packed buffer.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pack_rows</span>(
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; data,
+    <span class="tok-type">int</span> width,
+    <span class="tok-type">int</span> height,
+    <span class="tok-type">int</span> pitch,
+    <span class="tok-type">PixelSpec</span> spec,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_pack_rows</span>(data, width, height, pitch, spec)))
+}
+
+<span class="tok-comment">// Replace a rectangle in a tightly packed image.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_update_pixels</span>(
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; data,
+    <span class="tok-type">int</span> width,
+    <span class="tok-type">int</span> height,
+    <span class="tok-type">PixelSpec</span> spec,
+    <span class="tok-type">Rect</span> area,
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; patch,
+    <span class="tok-type">int</span> pitch,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_update_pixels</span>(data, width, height, spec, area, patch, pitch)))
+}
+
+<span class="tok-comment">// Write an sRGB image as raw bytes in the requested format and space.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_encode_pixels</span>(<span class="tok-type">Image</span> source, <span class="tok-type">PixelSpec</span> to) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_encode_pixels</span>(source, to)))
+}
+
+<span class="tok-comment">// Read a raw buffer into a fresh 8-bit sRGB image.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_decode_pixels</span>(
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; data,
+    <span class="tok-type">int</span> width,
+    <span class="tok-type">int</span> height,
+    <span class="tok-type">PixelSpec</span> from,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Image</span>, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_decode_pixels</span>(data, width, height, from)))
+}
+
+<span class="tok-comment">// Convert rows directly from one pixel specification to another.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_convert_pixels</span>(
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; data,
+    <span class="tok-type">int</span> width,
+    <span class="tok-type">int</span> height,
+    <span class="tok-type">PixelSpec</span> from,
+    <span class="tok-type">PixelSpec</span> to,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_convert_pixels</span>(data, width, height, from, to)))
+}
+
+<span class="tok-comment">// Convert a 32-bit RGBA value into a named packed format such as `rgb565` or `argb8888`.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pack</span>(<span class="tok-type">text</span> format, <span class="tok-type">int</span> rgba) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_pack</span>(format, rgba)
+}
+
+<span class="tok-comment">// Decode a pixel into `0xRRGGBBAA` using the same format as the encoder.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_unpack</span>(<span class="tok-type">text</span> format, <span class="tok-type">int</span> pixel) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_unpack</span>(format, pixel)
+}
+
+<span class="tok-keyword">const</span> <span class="tok-type">AUDIO_MIB</span>: <span class="tok-type">int</span> = <span class="tok-keyword">if</span> cfg!(target_arch = <span class="tok-string">&quot;wasm32&quot;</span>) { <span class="tok-number">8</span> } <span class="tok-keyword">else</span> { <span class="tok-number">32</span> };
+
+<span class="tok-keyword">pub</span> <span class="tok-keyword">use</span> policy::{rv_AudioSpec <span class="tok-keyword">as</span> <span class="tok-type">AudioSpec</span>, rv_Wave <span class="tok-keyword">as</span> <span class="tok-type">Wave</span>};
+
+<span class="tok-comment">// The old host records implemented Debug. RustV derives equality</span>
+<span class="tok-comment">// independently of Debug for records containing owned strings.</span>
+macro_rules! debug_record {
+    ($name:ident, $($field:ident),+) =&gt; {
+        <span class="tok-keyword">impl</span> <span class="tok-keyword">std</span>::fmt::<span class="tok-type">Debug</span> <span class="tok-keyword">for</span> $name {
+            <span class="tok-comment">// Display the public fields of each generated SDL record for diagnostics.</span>
+            <span class="tok-keyword">fn</span> <span class="tok-method">fmt</span>(&amp;<span class="tok-keyword">self</span>, out: &amp;<span class="tok-keyword">mut</span> <span class="tok-keyword">std</span>::fmt::<span class="tok-type">Formatter</span>&lt;&#39;_&gt;) -&gt; <span class="tok-keyword">std</span>::fmt::<span class="tok-type">Result</span> {
+                out.<span class="tok-method">debug_struct</span>(stringify!($name))
+                    $(.<span class="tok-method">field</span>(stringify!($field), &amp;<span class="tok-keyword">self</span>.$field))+
+                    .<span class="tok-method">finish</span>()
+            }
+        }
+    };
+}
+
+debug_record!(<span class="tok-type">AudioSpec</span>, p_format, p_channels, p_rate);
+debug_record!(<span class="tok-type">Wave</span>, p_spec, p_frames, p_encoding, p_bits, p_samples);
+debug_record!(<span class="tok-type">PixelSpec</span>, p_format, p_space);
+debug_record!(<span class="tok-type">IndexSpec</span>, p_bits, p_order);
+
+<span class="tok-comment">// Read a WAV file into an `sdl.Wave`.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_load_wav</span>(<span class="tok-type">Arc</span>&lt;[u8]&gt; data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Wave</span>, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_load_wav</span>(data, <span class="tok-type">AUDIO_MIB</span>)))
+}
+
+<span class="tok-comment">// Write complete interleaved sample frames into a WAV byte buffer.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_save_wav</span>(<span class="tok-type">Arc</span>&lt;[u8]&gt; samples, <span class="tok-type">AudioSpec</span> spec) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_save_wav</span>(samples, spec, <span class="tok-type">AUDIO_MIB</span>)))
+}
+
+<span class="tok-comment">// Validate a raw audio layout and return its `format`, `channels` and `rate`.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_audio_spec</span>(<span class="tok-type">text</span> format, <span class="tok-type">int</span> channels, <span class="tok-type">int</span> rate) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">AudioSpec</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_audio_spec</span>(format, channels, rate)
+}
+
+<span class="tok-comment">// Count complete interleaved frames using the specified format and channel count.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_audio_frames</span>(<span class="tok-type">Arc</span>&lt;[u8]&gt; data, <span class="tok-type">AudioSpec</span> spec) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv__count_frames</span>(data, spec)
+}
+
+<span class="tok-comment">/// Start a reusable converter for interleaved PCM sample frames.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_audio_stream</span>(<span class="tok-type">AudioSpec</span> from, <span class="tok-type">AudioSpec</span> to) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">AudioStream</span>, <span class="tok-type">text</span>&gt; {
+    <span class="tok-type">AudioStream</span>::<span class="tok-method">open</span>(from, to, <span class="tok-type">AUDIO_MIB</span> * <span class="tok-number">1024</span> * <span class="tok-number">1024</span>)
+}
+
+<span class="tok-comment">/// Return all complete output available without padding the recording.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_push_audio</span>(<span class="tok-type">AudioStream</span> stream, <span class="tok-type">Arc</span>&lt;[u8]&gt; data) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(stream, <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(data))))
+}
+
+<span class="tok-comment">/// Drain the filter and reset the stream for the next recording.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_finish_audio</span>(<span class="tok-type">AudioStream</span> stream) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(stream, <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>())))
+}
+
+<span class="tok-comment">/// Each output lane selects a zero-based input channel or -1 for silence.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_remap_audio</span>(
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; data,
+    <span class="tok-type">AudioSpec</span> spec,
+    <span class="tok-type">RvList</span>&lt;<span class="tok-type">i64</span>&gt; channels,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <span class="tok-method">worker</span>(move || {
+        policy::<span class="tok-method">rv_remap_audio</span>(
+            data,
+            spec,
+            policy::<span class="tok-type">RvList</span>::<span class="tok-method">from_shared</span>(channels.<span class="tok-method">into_shared</span>()),
+            <span class="tok-type">AUDIO_MIB</span>,
+        )
+    })
+    .<span class="tok-keyword">await</span>
+}
+
+<span class="tok-comment">// Convert a complete interleaved clip between sample types, channel counts and rates.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_convert_audio</span>(
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; data,
+    <span class="tok-type">AudioSpec</span> from,
+    <span class="tok-type">AudioSpec</span> to,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_convert_audio</span>(data, from, to, <span class="tok-type">AUDIO_MIB</span>)))
+}
+
+<span class="tok-comment">// Add the source samples to a copy of the base at a gain from zero through one.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_mix</span>(
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; base,
+    <span class="tok-type">Arc</span>&lt;[u8]&gt; source,
+    <span class="tok-type">text</span> format,
+    <span class="tok-type">f32</span> volume,
+) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Arc</span>&lt;[u8]&gt;, <span class="tok-type">text</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">worker</span>(move || policy::<span class="tok-method">rv_mix</span>(base, source, format, volume)))
+}
+
+<span class="tok-comment">// Decode a normalized sRGB channel into linear light.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_srgb_to_linear</span>(<span class="tok-type">f32</span> value) -&gt; <span class="tok-type">f32</span> {
+    policy::<span class="tok-method">rv_srgb_to_linear</span>(value)
+}
+
+<span class="tok-comment">// Encode a linear-light channel with the sRGB transfer curve for display.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_srgb_from_linear</span>(<span class="tok-type">f32</span> value) -&gt; <span class="tok-type">f32</span> {
+    policy::<span class="tok-method">rv_srgb_from_linear</span>(value)
+}
+
+<span class="tok-comment">// Decode a normalized PQ signal to brightness in nits.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pq_to_nits</span>(<span class="tok-type">f32</span> value) -&gt; <span class="tok-type">f32</span> {
+    policy::<span class="tok-method">rv_pq_to_nits</span>(value)
+}
+
+<span class="tok-comment">// Convert brightness in nits to a normalized perceptual quantizer signal.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_pq_from_nits</span>(<span class="tok-type">f32</span> value) -&gt; <span class="tok-type">f32</span> {
+    policy::<span class="tok-method">rv_pq_from_nits</span>(value)
+}
+
+<span class="tok-comment">// Create midnight UTC for a Gregorian year, month and day.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_date</span>(<span class="tok-type">i64</span> year, <span class="tok-type">int</span> month, <span class="tok-type">int</span> day) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">DateTime</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_date</span>(year, month, day)
+}
+
+<span class="tok-comment">// Read the written date’s weekday, day of year, month length and signed day count since</span>
+<span class="tok-comment">// January 1, 1970.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_day_info</span>(<span class="tok-type">DateTime</span> date) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">DayInfo</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_day_info</span>(date)
+}
+
+<span class="tok-comment">// Split signed nanoseconds since the Unix epoch into UTC fields.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_utc</span>(<span class="tok-type">i64</span> nanos) -&gt; <span class="tok-type">DateTime</span> {
+    policy::<span class="tok-method">rv_utc</span>(nanos)
+}
+
+<span class="tok-comment">// Convert a date and time to signed nanoseconds since the Unix epoch.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_timestamp</span>(<span class="tok-type">DateTime</span> date) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">i64</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_timestamp</span>(date)
+}
+
+<span class="tok-comment">// Convert signed Unix nanoseconds into Windows ticks of 100 nanoseconds since 1601.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_to_filetime</span>(<span class="tok-type">i64</span> nanos) -&gt; <span class="tok-type">int</span> {
+    policy::<span class="tok-method">rv_to_filetime</span>(nanos)
+}
+
+<span class="tok-comment">// Convert a Windows tick count to Unix nanoseconds.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_from_filetime</span>(<span class="tok-type">int</span> ticks) -&gt; <span class="tok-type">i64</span> {
+    policy::<span class="tok-method">rv_from_filetime</span>(ticks)
+}
+
+<span class="tok-comment">// Scale the unsigned difference between two counter readings to whole nanoseconds.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_ticks_ns</span>(<span class="tok-type">int</span> start, <span class="tok-type">int</span> now, <span class="tok-type">int</span> frequency) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_ticks_ns</span>(start, now, frequency)
+}
+
+<span class="tok-comment">// Measure the same interval in whole milliseconds.</span>
+<span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_ticks_ms</span>(<span class="tok-type">int</span> start, <span class="tok-type">int</span> now, <span class="tok-type">int</span> frequency) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>, <span class="tok-type">text</span>&gt; {
+    policy::<span class="tok-method">rv_ticks_ms</span>(start, now, frequency)
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

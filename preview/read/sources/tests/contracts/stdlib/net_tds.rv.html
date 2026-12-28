@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/net_tds.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/net_tds.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-database-result-limits">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/net_tds.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> wire;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+
+<span class="tok-comment">// Only full-session encryption modes may reach a client handshake.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_tds_prelogin_directory</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> fields = hex<span class="tok-string">&quot;00000b00060100110001ff100000000000&quot;</span>;
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> mode = n % <span class="tok-number">256</span>;
+        <span class="tok-keyword">let</span> data = wire.<a class="code-ref" href="../../../../module-bytes.html#bytes.concat" title="Append the bytes of b to those of a in a new buffer."><span class="tok-method">concat</span></a>(fields,encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.uint_le" title="Write an unsigned value in one through eight bytes, least significant byte first."><span class="tok-method">uint_le</span></a>(mode,<span class="tok-number">1</span>)?);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(<span class="tok-method">_tds_encrypted</span>(data),mode == <span class="tok-number">1</span> || mode == <span class="tok-number">3</span>);
+        <span class="tok-keyword">for</span> end <span class="tok-keyword">in</span> <span class="tok-number">0</span>..wire.<span class="tok-method">len</span>(data) { test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(!<span class="tok-method">_tds_encrypted</span>(data[..end]),<span class="tok-string">&quot;truncated PRELOGIN&quot;</span>); }
+        <span class="tok-keyword">for</span> bad <span class="tok-keyword">in</span> [hex<span class="tok-string">&quot;00000b000601000f0001ff10000000010001&quot;</span>,
+                    hex<span class="tok-string">&quot;010011000100000b0006ff10000000000001&quot;</span>,
+                    hex<span class="tok-string">&quot;00000b00060100110001fe10000000000001&quot;</span>,
+                    hex<span class="tok-string">&quot;00000b00060100020001ff10000000000001&quot;</span>,
+                    hex<span class="tok-string">&quot;00000b000601ffff0001ff10000000000001&quot;</span>,
+                    hex<span class="tok-string">&quot;000010000601001600010100170001ff1000000000000101&quot;</span>] {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">_tds_encrypted</span>(bad),<span class="tok-string">&quot;ambiguous PRELOGIN directory&quot;</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Independently walk packet boundaries, including sequence wrap.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_tds_tls_flight</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> size = <span class="tok-keyword">match</span> n % <span class="tok-number">128</span> {
+            <span class="tok-number">0</span> { <span class="tok-number">1048576</span> } <span class="tok-number">1</span> { <span class="tok-number">4088</span> } <span class="tok-number">2</span> { <span class="tok-number">4089</span> } _ { <span class="tok-number">1</span> + (n % <span class="tok-number">8051</span>) }
+        };
+        <span class="tok-keyword">let</span> <span class="tok-type">bytes</span> = encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer."><span class="tok-type">bytes</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.repeat" title="Concatenate count copies of the entire string."><span class="tok-method">repeat</span></a>(<span class="tok-string">&quot;x&quot;</span>,size));
+        <span class="tok-keyword">let</span> data = <span class="tok-method">_tds_flight</span>(<span class="tok-type">bytes</span>)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pos = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> count = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> number = <span class="tok-number">1</span>;
+        <span class="tok-keyword">while</span> pos &lt; wire.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(data) {
+            <span class="tok-keyword">let</span> length = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.read_uint_be" title="Read the most significant byte first."><span class="tok-method">read_uint_be</span></a>(data,pos + <span class="tok-number">2</span>,<span class="tok-number">2</span>),<span class="tok-string">&quot;short packet&quot;</span>)?;
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(length &gt; <span class="tok-number">8</span> &amp;&amp; length &lt;= <span class="tok-number">4096</span> &amp;&amp; length &lt;= wire.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(data)-pos,<span class="tok-string">&quot;handshake size&quot;</span>);
+            <span class="tok-keyword">let</span> final = pos + length == wire.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(data);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(wire.<a class="code-ref" href="../../../../module-bytes.html#bytes.index" title="Read a byte as an integer from 0 through 255."><span class="tok-method">index</span></a>(data,pos),<span class="tok-number">18</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(wire.<a class="code-ref" href="../../../../module-bytes.html#bytes.index" title="Read a byte as an integer from 0 through 255." tabindex="-1"><span class="tok-method">index</span></a>(data,pos+<span class="tok-number">1</span>),<span class="tok-keyword">if</span> final { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(wire.<a class="code-ref" href="../../../../module-bytes.html#bytes.index" title="Read a byte as an integer from 0 through 255." tabindex="-1"><span class="tok-method">index</span></a>(data,pos+<span class="tok-number">6</span>),number);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(data[pos+<span class="tok-number">8</span>..pos+length],<span class="tok-type">bytes</span>[count..count+length-<span class="tok-number">8</span>]);
+            count += length - <span class="tok-number">8</span>;
+            pos += length;
+            number = (number + <span class="tok-number">1</span>) &amp; <span class="tok-number">255</span>;
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(count,size);
+        <span class="tok-keyword">if</span> n % <span class="tok-number">128</span> == <span class="tok-number">0</span> {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error."><span class="tok-method">is_err</span></a>(<span class="tok-method">_tds_flight</span>(b<span class="tok-string">&quot;&quot;</span>)),<span class="tok-string">&quot;empty flight&quot;</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(<span class="tok-method">_tds_flight</span>(wire.<a class="code-ref" href="../../../../module-bytes.html#bytes.concat" title="Append the bytes of b to those of a in a new buffer." tabindex="-1"><span class="tok-method">concat</span></a>(<span class="tok-type">bytes</span>,b<span class="tok-string">&quot;x&quot;</span>))),<span class="tok-string">&quot;oversized flight&quot;</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Simulate two fragments of one server flight and an optional final write.</span>
+<span class="tok-comment">// No keys or TLS implementation are needed to exercise packet handling.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_tds_tls_transport</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> mode = n%<span class="tok-number">10</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> reads = [hex<span class="tok-string">&quot;0401001a00000100&quot;</span>,hex<span class="tok-string">&quot;00000b00060100110001ff10000000000003&quot;</span>,
+                         hex<span class="tok-string">&quot;1200000a0000ff00&quot;</span>,b<span class="tok-string">&quot;AB&quot;</span>,hex<span class="tok-string">&quot;1201000900000000&quot;</span>,b<span class="tok-string">&quot;C&quot;</span>];
+        <span class="tok-keyword">match</span> mode {
+            <span class="tok-number">1</span> { reads[<span class="tok-number">0</span>] = hex<span class="tok-string">&quot;0401000800000100&quot;</span>; }
+            <span class="tok-number">2</span> { reads[<span class="tok-number">1</span>] = hex<span class="tok-string">&quot;00000b00060100110001ff10000000000000&quot;</span>; }
+            <span class="tok-number">3</span> { reads[<span class="tok-number">2</span>] = hex<span class="tok-string">&quot;0400000a0000ff00&quot;</span>; }
+            <span class="tok-number">4</span> { reads[<span class="tok-number">2</span>] = hex<span class="tok-string">&quot;1200000a0000ff01&quot;</span>; }
+            <span class="tok-number">5</span> { reads[<span class="tok-number">3</span>] = b<span class="tok-string">&quot;A&quot;</span>; }
+            <span class="tok-number">6</span> { reads[<span class="tok-number">4</span>] = hex<span class="tok-string">&quot;1201000900000100&quot;</span>; }
+            <span class="tok-number">7</span> { reads[<span class="tok-number">4</span>] = hex<span class="tok-string">&quot;1203100100000000&quot;</span>; }
+            <span class="tok-number">8</span> { reads[<span class="tok-number">5</span>] = b<span class="tok-string">&quot;&quot;</span>; }
+            _ {}
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> index = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> writes = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">bytes</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> exchanges = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> outcome = <span class="tok-method">_framed_handshake</span>(|op| -&gt; <span class="tok-type">result</span>&lt;(<span class="tok-type">bytes</span>,<span class="tok-type">bool</span>)&gt; {
+            <span class="tok-keyword">match</span> op {
+                _Handshake::<span class="tok-type">Send</span>(value) {
+                    <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(writes,value);
+                    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((b<span class="tok-string">&quot;&quot;</span>,<span class="tok-number">false</span>))
+                }
+                _Handshake::<span class="tok-type">Receive</span>(size) {
+                    <span class="tok-keyword">if</span> index &gt;= <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(reads) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;extra read&quot;</span>); }
+                    <span class="tok-keyword">let</span> data = reads[index];
+                    index += <span class="tok-number">1</span>;
+                    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((data,<span class="tok-number">false</span>))
+                }
+                _Handshake::<span class="tok-type">Exchange</span>(chunk) {
+                    exchanges += <span class="tok-number">1</span>;
+                    <span class="tok-keyword">if</span> exchanges == <span class="tok-number">1</span> {
+                        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(chunk,b<span class="tok-string">&quot;&quot;</span>);
+                        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((b<span class="tok-string">&quot;HI&quot;</span>,<span class="tok-number">false</span>));
+                    }
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(chunk,b<span class="tok-string">&quot;ABC&quot;</span>);
+                    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((<span class="tok-keyword">if</span> mode == <span class="tok-number">9</span> { b<span class="tok-string">&quot;end&quot;</span> } <span class="tok-keyword">else</span> { b<span class="tok-string">&quot;&quot;</span> },<span class="tok-number">true</span>))
+                }
+            }
+        });
+        <span class="tok-keyword">let</span> good = mode == <span class="tok-number">0</span> || mode == <span class="tok-number">9</span>;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#is_err" title="Test whether a result contains an error." tabindex="-1"><span class="tok-method">is_err</span></a>(outcome),!good);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(writes[<span class="tok-number">0</span>],hex<span class="tok-string">&quot;1201001a0000010000000b00060100110001ff10000000000001&quot;</span>);
+        <span class="tok-keyword">if</span> good {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(index,<span class="tok-number">6</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(exchanges,<span class="tok-number">2</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(writes[<span class="tok-number">1</span>],hex<span class="tok-string">&quot;1201000a000001004849&quot;</span>);
+            <span class="tok-keyword">if</span> mode == <span class="tok-number">9</span> { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(writes[<span class="tok-number">2</span>],hex<span class="tok-string">&quot;1201000b00000100656e64&quot;</span>); }
+        } <span class="tok-keyword">else</span> { test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(exchanges &lt; <span class="tok-number">2</span>,<span class="tok-string">&quot;incomplete server bytes reached TLS&quot;</span>); }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

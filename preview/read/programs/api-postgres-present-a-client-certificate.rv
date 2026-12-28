@@ -1,0 +1,30 @@
+use std db;
+use std net;
+use std postgres;
+
+fn identity(db.Remote peer, bytes leaf, bytes key) -> result<net.ClientTls> {
+    net.client_tls(peer.hostname, peer.authority, [leaf], key)
+}
+
+fn read_one(db.Remote peer, net.ClientTls client, text password, db.Statement cmd) -> result<db.Table> {
+    postgres.query_mtls(peer, client, password, cmd)
+}
+
+fn read_pair(db.Remote peer, net.ClientTls client, text password,
+             list<db.Statement> commands) -> result<list<db.Table>> {
+    postgres.transaction_mtls(peer, client, password, commands)
+}
+
+fn session(db.Remote peer, net.ClientTls client, text password, db.Statement cmd) -> result<db.Table> {
+    let stream = postgres.connect_mtls(peer, client, password)?;
+    defer postgres.close(stream);
+    postgres.execute(stream, cmd, peer.config.timeout_ms)
+}
+
+fn main() -> result<unit> {
+    let peer = db.remote("sql.example.org", 5432, "reader", "catalog", 30000, none())?;
+    let cmd = db.statement("SELECT $1::text AS label", [some("Birch")])?;
+    print(peer.hostname);
+    print(cmd.sql);
+    ok(())
+}

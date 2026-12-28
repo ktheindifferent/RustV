@@ -21,6 +21,7 @@
 </div></header>
 <main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#check-parquet-pages">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/parquet_storage.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
 <span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> encoding <span class="tok-keyword">as</span> enc;
 <span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
 <span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
 
@@ -156,6 +157,205 @@
             <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(problem) = <span class="tok-method">_columns</span>(over,<span class="tok-method">_absent</span>()) <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;257 physical levels&quot;</span>); };
             test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(problem,<span class="tok-string">&quot;invalid Parquet schema depth&quot;</span>);
         }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// The same repeated scalar can represent a legacy list or the element</span>
+<span class="tok-comment">// of an explicit LIST. Only an ordinary one-child group is a wrapper.</span>
+<span class="tok-comment">// The reserved array and parent_tuple names retain the record layer.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_parquet_list_shapes</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> first = <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">4096</span>;
+        <span class="tok-keyword">let</span> optional = n%<span class="tok-number">2</span>==<span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> (outer,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;35001801761502150600&quot;</span>)?; <span class="tok-comment">// required v, LIST</span>
+        <span class="tok-keyword">let</span> (repeated,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;1500250418046974656d00&quot;</span>)?; <span class="tok-comment">// repeated Boolean item</span>
+        <span class="tok-keyword">let</span> (implicit,stop) = <span class="tok-method">_branch</span>([repeated],<span class="tok-number">0</span>,first,<span class="tok-method">_absent</span>())?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((stop,implicit.first,implicit.span),(<span class="tok-number">1</span>,first,<span class="tok-number">1</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((implicit.definition,implicit.repetition,implicit.repeated),(<span class="tok-number">1</span>,<span class="tok-number">1</span>,<span class="tok-number">true</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(implicit.title,<span class="tok-string">&quot;List(non-null Boolean)&quot;</span>);
+        <span class="tok-keyword">let</span> (pair,end) = <span class="tok-method">_branch</span>([outer,repeated],<span class="tok-number">0</span>,first,<span class="tok-method">_absent</span>())?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((end,pair.title,pair.span),(<span class="tok-number">2</span>,implicit.title,<span class="tok-number">1</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_paths</span>([pair])[<span class="tok-number">0</span>].names,[<span class="tok-string">&quot;v&quot;</span>,<span class="tok-string">&quot;item&quot;</span>]);
+
+        <span class="tok-keyword">let</span> (leaf,_) = <span class="tok-method">_thrift</span>(<span class="tok-keyword">if</span> optional { hex<span class="tok-string">&quot;1500250218046974656d00&quot;</span> }
+                               <span class="tok-keyword">else</span> { hex<span class="tok-string">&quot;1500250018046974656d00&quot;</span> })?;
+        <span class="tok-keyword">let</span> (middle,_) = <span class="tok-method">_thrift</span>(<span class="tok-keyword">match</span> (n/<span class="tok-number">2</span>)%<span class="tok-number">3</span> {
+            <span class="tok-number">0</span> { hex<span class="tok-string">&quot;350418046c697374150200&quot;</span> }
+            <span class="tok-number">1</span> { hex<span class="tok-string">&quot;350418056172726179150200&quot;</span> }
+            _ { hex<span class="tok-string">&quot;35041807765f7475706c65150200&quot;</span> }
+        })?;
+        <span class="tok-keyword">let</span> name = [<span class="tok-string">&quot;list&quot;</span>,<span class="tok-string">&quot;array&quot;</span>,<span class="tok-string">&quot;v_tuple&quot;</span>][(n/<span class="tok-number">2</span>)%<span class="tok-number">3</span>];
+        <span class="tok-keyword">let</span> (root,after) = <span class="tok-method">_branch</span>([outer,middle,leaf],<span class="tok-number">0</span>,first,<span class="tok-method">_absent</span>())?;
+        <span class="tok-keyword">let</span> child = root.children[<span class="tok-number">0</span>].children[<span class="tok-number">0</span>];
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((after,child.first,child.span),(<span class="tok-number">3</span>,first,<span class="tok-number">1</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((child.repetition,child.definition),(<span class="tok-number">1</span>,<span class="tok-keyword">if</span> optional { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> }));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((child.nullable,child.repeated),(optional,<span class="tok-number">false</span>));
+        <span class="tok-keyword">let</span> paths = <span class="tok-method">_paths</span>([root]);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(paths),<span class="tok-number">1</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(paths[<span class="tok-number">0</span>].names,[<span class="tok-string">&quot;v&quot;</span>,name,<span class="tok-string">&quot;item&quot;</span>]);
+        <span class="tok-keyword">let</span> description = <span class="tok-keyword">if</span> optional { <span class="tok-string">&quot;Boolean&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;non-null Boolean&quot;</span> };
+        <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> name==<span class="tok-string">&quot;list&quot;</span> { <span class="tok-string">&quot;List(&quot;</span>+description+<span class="tok-string">&quot;)&quot;</span> } <span class="tok-keyword">else</span> {
+            <span class="tok-string">&quot;List(non-null Struct(\&quot;item\&quot;: &quot;</span>+description+<span class="tok-string">&quot;), field: &#39;&quot;</span>+name+<span class="tok-string">&quot;&#39;)&quot;</span>
+        };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(root.title,expected);
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(problem) = <span class="tok-method">_branch</span>([outer,leaf],<span class="tok-number">0</span>,first,<span class="tok-method">_absent</span>()) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;LIST with no repeated child&quot;</span>);
+        };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(problem,<span class="tok-string">&quot;invalid Parquet LIST&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// A repeated scalar takes its dictionary from the child hint. The</span>
+<span class="tok-comment">// offsets below point to the sole child, then its integer key type.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_parquet_list_hints</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> (leaf,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;1500250418046974656d00&quot;</span>)?;
+        <span class="tok-keyword">let</span> width = <span class="tok-number">8</span> &lt;&lt; (n%<span class="tok-number">4</span>);
+        <span class="tok-keyword">let</span> signed = (n/<span class="tok-number">4</span>)%<span class="tok-number">2</span>;
+        <span class="tok-keyword">let</span> start = n%<span class="tok-number">64</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.join" title="Concatenate a list of buffers with the given separator between adjacent parts."><span class="tok-method">join</span></a>([
+            hex<span class="tok-string">&quot;1000080000000000000000000000040010000000040000000100000014000000&quot;</span>,
+            hex<span class="tok-string">&quot;0e000800000000000000000004000000100000000c000000&quot;</span>,
+            hex<span class="tok-string">&quot;0800080000000400080000000c000000&quot;</span>,
+            hex<span class="tok-string">&quot;08000c000400080008000000&quot;</span>,enc.<a class="code-ref" href="../../../../module-encoding.html#encoding.uint_le" title="Write an unsigned value in one through eight bytes, least significant byte first."><span class="tok-method">uint_le</span></a>(width,<span class="tok-number">4</span>)?,enc.<a class="code-ref" href="../../../../module-encoding.html#encoding.uint_le" title="Write an unsigned value in one through eight bytes, least significant byte first." tabindex="-1"><span class="tok-method">uint_le</span></a>(signed,<span class="tok-number">4</span>)?
+        ],b<span class="tok-string">&quot;&quot;</span>);
+        <span class="tok-keyword">let</span> (field,end) = <span class="tok-method">_branch</span>([leaf],<span class="tok-number">0</span>,start,<span class="tok-method">_Hint</span>(data,<span class="tok-number">16</span>))?;
+        <span class="tok-keyword">let</span> key = <span class="tok-keyword">if</span> signed==<span class="tok-number">0</span> { <span class="tok-string">&quot;UInt&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;Int&quot;</span> };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((field.first,field.span,end),(start,<span class="tok-number">1</span>,<span class="tok-number">1</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(field.title,<span class="tok-string">&quot;List(non-null Dictionary(&quot;</span>+key+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(width)+<span class="tok-string">&quot;, Boolean))&quot;</span>);
+        <span class="tok-keyword">let</span> (at,bad,why) = <span class="tok-keyword">match</span> (n/<span class="tok-number">8</span>)%<span class="tok-number">8</span> {
+            <span class="tok-number">0</span> { (<span class="tok-number">20</span>,<span class="tok-number">0</span>,<span class="tok-string">&quot;invalid Arrow offset&quot;</span>) }
+            <span class="tok-number">1</span> { (<span class="tok-number">24</span>,<span class="tok-number">0</span>,<span class="tok-string">&quot;missing Arrow field&quot;</span>) }
+            <span class="tok-number">2</span> { (<span class="tok-number">28</span>,<span class="tok-number">0</span>,<span class="tok-string">&quot;invalid Arrow offset&quot;</span>) }
+            <span class="tok-number">3</span> { (<span class="tok-number">52</span>,<span class="tok-number">0</span>,<span class="tok-string">&quot;invalid Arrow offset&quot;</span>) }
+            <span class="tok-number">4</span> { (<span class="tok-number">68</span>,<span class="tok-number">0</span>,<span class="tok-string">&quot;invalid Arrow offset&quot;</span>) }
+            <span class="tok-number">5</span> { (<span class="tok-number">76</span>,<span class="tok-number">9</span>,<span class="tok-string">&quot;invalid Arrow field&quot;</span>) } <span class="tok-comment">// Short integer width</span>
+            <span class="tok-number">6</span> { (<span class="tok-number">78</span>,<span class="tok-number">12</span>,<span class="tok-string">&quot;invalid Arrow field&quot;</span>) } <span class="tok-comment">// Missing sign</span>
+            _ { (<span class="tok-number">84</span>,width+<span class="tok-number">1</span>,<span class="tok-string">&quot;invalid Arrow dictionary key&quot;</span>) }
+        };
+        data[at] = bad;
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(detail) = <span class="tok-method">_branch</span>([leaf],<span class="tok-number">0</span>,start,<span class="tok-method">_Hint</span>(data,<span class="tok-number">16</span>)) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;accepted broken list hint&quot;</span>);
+        };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(detail,why);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// A short Arrow field descriptor with a union tag and a link to</span>
+<span class="tok-comment">// the fixed-size list length or the map&#39;s keysSorted flag.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">parquet_type_hint</span>(<span class="tok-type">int</span> tag, <span class="tok-type">int</span> value) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">bytes</span>&gt; {
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.join" title="Concatenate a list of buffers with the given separator between adjacent parts." tabindex="-1"><span class="tok-method">join</span></a>([hex<span class="tok-string">&quot;0c000c0000000000040008000c000000&quot;</span>,enc.<a class="code-ref" href="../../../../module-encoding.html#encoding.uint_le" title="Write an unsigned value in one through eight bytes, least significant byte first." tabindex="-1"><span class="tok-method">uint_le</span></a>(tag,<span class="tok-number">4</span>)?,
+                 hex<span class="tok-string">&quot;0c000000060008000400000008000000&quot;</span>,enc.<a class="code-ref" href="../../../../module-encoding.html#encoding.uint_le" title="Write an unsigned value in one through eight bytes, least significant byte first." tabindex="-1"><span class="tok-method">uint_le</span></a>(value,<span class="tok-number">4</span>)?],b<span class="tok-string">&quot;&quot;</span>))
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_parquet_list_titles</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> size = [<span class="tok-number">1</span>,<span class="tok-number">255</span>,<span class="tok-number">256</span>,<span class="tok-number">65536</span>,<span class="tok-number">2147483647</span>][(n/<span class="tok-number">5</span>)%<span class="tok-number">5</span>];
+        <span class="tok-keyword">let</span> (tag,title) = <span class="tok-keyword">match</span> n%<span class="tok-number">5</span> {
+            <span class="tok-number">0</span> { (<span class="tok-number">12</span>,<span class="tok-string">&quot;List(&quot;</span>) }
+            <span class="tok-number">1</span> { (<span class="tok-number">21</span>,<span class="tok-string">&quot;LargeList(&quot;</span>) }
+            <span class="tok-number">2</span> { (<span class="tok-number">25</span>,<span class="tok-string">&quot;ListView(&quot;</span>) }
+            <span class="tok-number">3</span> { (<span class="tok-number">26</span>,<span class="tok-string">&quot;LargeListView(&quot;</span>) }
+            _ { (<span class="tok-number">16</span>,<span class="tok-string">&quot;FixedSizeList(&quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(size)+<span class="tok-string">&quot; x &quot;</span>) }
+        };
+        <span class="tok-keyword">let</span> (item,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;1500250418046974656d00&quot;</span>)?;
+        <span class="tok-keyword">let</span> (node,after) = <span class="tok-method">_branch</span>([item],<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-method">_Hint</span>(<span class="tok-method">parquet_type_hint</span>(tag,size)?,<span class="tok-number">12</span>))?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((node.title,after),(title+<span class="tok-string">&quot;non-null Boolean)&quot;</span>,<span class="tok-number">1</span>));
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> hint = <span class="tok-method">parquet_type_hint</span>(<span class="tok-number">16</span>,size)?;
+        <span class="tok-keyword">let</span> (at,value,why) = <span class="tok-keyword">match</span> (n/<span class="tok-number">25</span>)%<span class="tok-number">3</span> {
+            <span class="tok-number">0</span> { (<span class="tok-number">8</span>,<span class="tok-number">12</span>,<span class="tok-string">&quot;invalid Arrow field&quot;</span>) } <span class="tok-comment">// Tag lies outside the table.</span>
+            <span class="tok-number">1</span> { (<span class="tok-number">20</span>,<span class="tok-number">3</span>,<span class="tok-string">&quot;invalid Arrow offset&quot;</span>) }
+            _ { (<span class="tok-number">28</span>,<span class="tok-number">5</span>,<span class="tok-string">&quot;invalid Arrow field&quot;</span>) } <span class="tok-comment">// Only three bytes for the size.</span>
+        };
+        hint[at] = value;
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(detail) = <span class="tok-method">_branch</span>([item],<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-method">_Hint</span>(hint,<span class="tok-number">12</span>)) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;accepted damaged list type&quot;</span>);
+        };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(detail,why);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_parquet_map_shapes</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> first = <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">4096</span>;
+        <span class="tok-keyword">let</span> (outer,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;35001801761502150200&quot;</span>)?; <span class="tok-comment">// v, MAP</span>
+        <span class="tok-keyword">let</span> (pair,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;35041807656e7472696573150400&quot;</span>)?;
+        <span class="tok-keyword">let</span> (key,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;1500250018036b657900&quot;</span>)?;
+        <span class="tok-keyword">let</span> (value,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;15002502180576616c756500&quot;</span>)?;
+        <span class="tok-keyword">let</span> schema = [outer,pair,key,value];
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = <span class="tok-method">parquet_type_hint</span>(<span class="tok-number">17</span>,n%<span class="tok-number">2</span>)?;
+        <span class="tok-keyword">let</span> (node,end) = <span class="tok-method">_branch</span>(schema,<span class="tok-number">0</span>,first,<span class="tok-method">_Hint</span>(data,<span class="tok-number">12</span>))?;
+        <span class="tok-keyword">let</span> order = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">1</span> { <span class="tok-string">&quot;sorted&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;unsorted&quot;</span> };
+        <span class="tok-keyword">let</span> fields = <span class="tok-string">&quot;\&quot;key\&quot;: non-null Boolean, \&quot;value\&quot;: Boolean&quot;</span>;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(node.title,<span class="tok-string">&quot;Map(\&quot;entries\&quot;: non-null Struct(&quot;</span>+fields+<span class="tok-string">&quot;), &quot;</span>+order+<span class="tok-string">&quot;)&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((end,node.first,node.span),(<span class="tok-number">4</span>,first,<span class="tok-number">2</span>));
+        <span class="tok-keyword">let</span> children = node.children[<span class="tok-number">0</span>].children;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((children[<span class="tok-number">0</span>].first,children[<span class="tok-number">1</span>].first),(first,first+<span class="tok-number">1</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((children[<span class="tok-number">0</span>].definition,children[<span class="tok-number">1</span>].definition),(<span class="tok-number">1</span>,<span class="tok-number">2</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((children[<span class="tok-number">0</span>].repetition,children[<span class="tok-number">1</span>].repetition),(<span class="tok-number">1</span>,<span class="tok-number">1</span>));
+        <span class="tok-keyword">let</span> paths = <span class="tok-method">_paths</span>([node]);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(paths),<span class="tok-number">2</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(paths[<span class="tok-number">0</span>].names,[<span class="tok-string">&quot;v&quot;</span>,<span class="tok-string">&quot;entries&quot;</span>,<span class="tok-string">&quot;key&quot;</span>]);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(paths[<span class="tok-number">1</span>].names,[<span class="tok-string">&quot;v&quot;</span>,<span class="tok-string">&quot;entries&quot;</span>,<span class="tok-string">&quot;value&quot;</span>]);
+
+        <span class="tok-keyword">let</span> (short,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;35041807656e7472696573150200&quot;</span>)?;
+        <span class="tok-keyword">let</span> broken = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">0</span> { [outer,key] } <span class="tok-keyword">else</span> { [outer,short,key] };
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(problem) = <span class="tok-method">_branch</span>(broken,<span class="tok-number">0</span>,first,<span class="tok-method">_absent</span>()) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;expected a repeated group with key and value&quot;</span>);
+        };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(problem,<span class="tok-string">&quot;invalid Parquet MAP&quot;</span>);
+        <span class="tok-keyword">let</span> (at,bad,why) = <span class="tok-keyword">if</span> (n/<span class="tok-number">2</span>)%<span class="tok-number">2</span>==<span class="tok-number">0</span> { (<span class="tok-number">20</span>,<span class="tok-number">0</span>,<span class="tok-string">&quot;invalid Arrow offset&quot;</span>) }
+                           <span class="tok-keyword">else</span> { (<span class="tok-number">28</span>,<span class="tok-number">8</span>,<span class="tok-string">&quot;invalid Arrow field&quot;</span>) };
+        data[at] = bad;
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(detail) = <span class="tok-method">_branch</span>(schema,<span class="tok-number">0</span>,first,<span class="tok-method">_Hint</span>(data,<span class="tok-number">12</span>)) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;accepted damaged map order hint&quot;</span>);
+        };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(detail,why);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Give the compact reader a complete table each time. These errors</span>
+<span class="tok-comment">// come from the schema fields, after decoding the Thrift container.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_parquet_branch_fields</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> (encoded,why) = <span class="tok-keyword">match</span> n%<span class="tok-number">10</span> {
+            <span class="tok-number">0</span> { (hex<span class="tok-string">&quot;1500250000&quot;</span>,<span class="tok-string">&quot;missing Parquet field 4&quot;</span>) }
+            <span class="tok-number">1</span> { (hex<span class="tok-string">&quot;150038017600&quot;</span>,<span class="tok-string">&quot;missing Parquet field 3&quot;</span>) }
+            <span class="tok-number">2</span> { (hex<span class="tok-string">&quot;1500250618017600&quot;</span>,<span class="tok-string">&quot;invalid Parquet repetition&quot;</span>) }
+            <span class="tok-number">3</span> { (hex<span class="tok-string">&quot;1800250018017600&quot;</span>,<span class="tok-string">&quot;invalid Parquet integer&quot;</span>) } <span class="tok-comment">// Type</span>
+            <span class="tok-number">4</span> { (hex<span class="tok-string">&quot;15001800150018017600&quot;</span>,<span class="tok-string">&quot;invalid Parquet integer&quot;</span>) } <span class="tok-comment">// Width</span>
+            <span class="tok-number">5</span> { (hex<span class="tok-string">&quot;15002500180176180000&quot;</span>,<span class="tok-string">&quot;invalid Parquet integer&quot;</span>) } <span class="tok-comment">// Children</span>
+            <span class="tok-number">6</span> { (hex<span class="tok-string">&quot;15002500180176280000&quot;</span>,<span class="tok-string">&quot;invalid Parquet integer&quot;</span>) } <span class="tok-comment">// Converted type</span>
+            <span class="tok-number">7</span> { (hex<span class="tok-string">&quot;150025001801766c0000&quot;</span>,<span class="tok-string">&quot;expected one Parquet logical type&quot;</span>) }
+            <span class="tok-number">8</span> { (hex<span class="tok-string">&quot;150e15021500180176252a00&quot;</span>,<span class="tok-string">&quot;invalid Parquet interval length&quot;</span>) }
+            _ { (hex<span class="tok-string">&quot;1500250118017600&quot;</span>,<span class="tok-string">&quot;negative Parquet size&quot;</span>) }
+        };
+        <span class="tok-keyword">let</span> (bad,end) = <span class="tok-method">_thrift</span>(encoded)?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(end,buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(encoded));
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(detail) = <span class="tok-method">_branch</span>([bad],<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-method">_absent</span>()) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;accepted invalid schema field&quot;</span>);
+        };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(detail,why);
+
+        <span class="tok-keyword">let</span> (outer,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;3500180176150200&quot;</span>)?;
+        <span class="tok-keyword">let</span> (leaf,_) = <span class="tok-method">_thrift</span>(hex<span class="tok-string">&quot;1500250018017600&quot;</span>)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = hex<span class="tok-string">&quot;10000800000000000000000000000400100000000400000000000000&quot;</span>;
+        <span class="tok-keyword">let</span> (offset,issue) = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">0</span> { (<span class="tok-number">3</span>,<span class="tok-string">&quot;invalid Arrow offset&quot;</span>) }
+                              <span class="tok-keyword">else</span> { (<span class="tok-number">4</span>,<span class="tok-string">&quot;missing Arrow field&quot;</span>) };
+        data[<span class="tok-number">20</span>] = offset;
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(link) = <span class="tok-method">_branch</span>([outer,leaf],<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-method">_Hint</span>(data,<span class="tok-number">16</span>)) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;accepted incomplete child vector&quot;</span>);
+        };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(link,issue);
+        <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(depth) = <span class="tok-method">_branch</span>([leaf],<span class="tok-number">1</span>,<span class="tok-number">0</span>,<span class="tok-method">_absent</span>()) <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;read a field beyond the schema&quot;</span>);
+        };
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(depth,<span class="tok-string">&quot;invalid Parquet schema depth&quot;</span>);
         <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
     })
 }

@@ -1,0 +1,20 @@
+use sdk sqlite;
+use sdk sqlite_store;
+use std fs;
+use std json;
+
+fn main() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"tasks.db");
+    let base = ["CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT)"];
+    let _ = await_rust(sqlite_store.create(file,42,1,base,[]))?;
+
+    let tag = sqlite_store.change("INSERT INTO tags VALUES(?1)",[json.value("work")?],1);
+    let tags = sqlite_store.migration(2,["CREATE TABLE tags(label TEXT NOT NULL)"],[tag]);
+    let lookup = sqlite_store.migration(3,["CREATE UNIQUE INDEX labels ON tags(label)"],[]);
+    let receipts = await_rust(sqlite_store.migrate(file,42,1,[tags,lookup]))?;
+    let saved = await_rust(sqlite.read_snapshot(file,"SELECT label FROM tags",[],4,512))?;
+    print(int_text(saved.user_version));
+    print(int_text(receipts[0].total_changes));
+    ok(())
+}

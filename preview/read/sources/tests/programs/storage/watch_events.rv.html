@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/programs/storage/watch_events.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/programs/storage/watch_events.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#interpret-function-entries">← Run contract tests</a></div><h1 class="read-file">tests/programs/storage/watch_events.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Exercise every part of the watcher that can run on the build host.</span>
+#[<span class="tok-type">path</span> = <span class="tok-string">&quot;watch_linux.rs&quot;</span>]
+mod linux;
+mod queue {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/host_watch_events.rs&quot;</span>));
+}
+
+<span class="tok-comment">// Run the snapshot worker on every host, including the BSD kqueue backend.</span>
+<span class="tok-keyword">use</span> queue::{<span class="tok-type">Change</span>, <span class="tok-type">Events</span>};
+<span class="tok-keyword">use</span> rustv_modules::{fs, task_clock};
+
+<span class="tok-comment">// The watcher uses crate-local semaphore operations. Compile the same</span>
+<span class="tok-comment">// RustV modules here so the test keeps the SDK&#39;s visibility boundaries.</span>
+#[<span class="tok-method">allow</span>(dead_code)]
+mod task_cache {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/task_cache.rs&quot;</span>));
+}
+#[<span class="tok-method">allow</span>(dead_code)]
+mod task_gate {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/task_gate.rs&quot;</span>));
+}
+mod native_core {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/native_core.rs&quot;</span>));
+}
+mod snapshot {
+    include!(concat!(env!(<span class="tok-string">&quot;RUSTV_CORE_DIR&quot;</span>), <span class="tok-string">&quot;/host_watch_poll.rs&quot;</span>));
+}
+
+<span class="tok-comment">// Model a watch timeout on either side of delivery. Check the actual</span>
+<span class="tok-comment">// wakeup before polling the next reader, which could otherwise find an</span>
+<span class="tok-comment">// event left in the queue and hide a lost notification.</span>
+<span class="tok-comment">// Deliver a pending notification to the next reader after cancellation.</span>
+#[test]
+<span class="tok-keyword">fn</span> <span class="tok-method">cancelled_reader_passes_the_notification_to_the_next_reader</span>() {
+    <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{
+        future::<span class="tok-type">Future</span>,
+        sync::{
+            atomic::{<span class="tok-type">AtomicUsize</span>, <span class="tok-type">Ordering</span>},
+            <span class="tok-type">Arc</span>,
+        },
+        task::{<span class="tok-type">Context</span>, <span class="tok-type">Poll</span>, <span class="tok-type">Wake</span>, <span class="tok-type">Waker</span>},
+    };
+
+    #[<span class="tok-method">derive</span>(<span class="tok-type">Default</span>)]
+    <span class="tok-keyword">struct</span> <span class="tok-type">Signal</span>(<span class="tok-type">AtomicUsize</span>);
+    <span class="tok-keyword">impl</span> <span class="tok-type">Wake</span> <span class="tok-keyword">for</span> <span class="tok-type">Signal</span> {
+        <span class="tok-keyword">fn</span> <span class="tok-method">wake</span>(<span class="tok-keyword">self</span>: <span class="tok-type">Arc</span>&lt;<span class="tok-keyword">Self</span>&gt;) {
+            <span class="tok-keyword">self</span>.<span class="tok-number">0</span>.<span class="tok-method">fetch_add</span>(<span class="tok-number">1</span>, <span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>);
+        }
+    }
+
+    <span class="tok-keyword">for</span> first_mode <span class="tok-keyword">in</span> [<span class="tok-number">false</span>, <span class="tok-number">true</span>] {
+        <span class="tok-keyword">for</span> next_mode <span class="tok-keyword">in</span> [<span class="tok-number">false</span>, <span class="tok-number">true</span>] {
+            <span class="tok-keyword">for</span> delivered <span class="tok-keyword">in</span> [<span class="tok-number">false</span>, <span class="tok-number">true</span>] {
+                <span class="tok-keyword">let</span> events = <span class="tok-type">Events</span>::<span class="tok-method">default</span>();
+                <span class="tok-keyword">let</span> first = <span class="tok-type">Arc</span>::<span class="tok-method">new</span>(<span class="tok-type">Signal</span>::<span class="tok-method">default</span>());
+                <span class="tok-keyword">let</span> next = <span class="tok-type">Arc</span>::<span class="tok-method">new</span>(<span class="tok-type">Signal</span>::<span class="tok-method">default</span>());
+                <span class="tok-keyword">let</span> first_waker = <span class="tok-type">Waker</span>::<span class="tok-method">from</span>(first.<span class="tok-method">clone</span>());
+                <span class="tok-keyword">let</span> next_waker = <span class="tok-type">Waker</span>::<span class="tok-method">from</span>(next.<span class="tok-method">clone</span>());
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> first_cx = <span class="tok-type">Context</span>::<span class="tok-method">from_waker</span>(&amp;first_waker);
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> next_cx = <span class="tok-type">Context</span>::<span class="tok-method">from_waker</span>(&amp;next_waker);
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cancelled = <span class="tok-type">Box</span>::<span class="tok-method">pin</span>(events.<span class="tok-method">take</span>(first_mode));
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> waiting = <span class="tok-type">Box</span>::<span class="tok-method">pin</span>(events.<span class="tok-method">take</span>(next_mode));
+                assert!(cancelled.<span class="tok-method">as_mut</span>().<span class="tok-method">poll</span>(&amp;<span class="tok-keyword">mut</span> first_cx).<span class="tok-method">is_pending</span>());
+                assert!(waiting.<span class="tok-method">as_mut</span>().<span class="tok-method">poll</span>(&amp;<span class="tok-keyword">mut</span> next_cx).<span class="tok-method">is_pending</span>());
+
+                <span class="tok-keyword">let</span> report = || <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(events, <span class="tok-type">Change</span>::<span class="tok-method">rescan</span>(<span class="tok-string">&quot;once&quot;</span>.<span class="tok-method">into</span>()));
+                <span class="tok-keyword">if</span> delivered {
+                    <span class="tok-method">report</span>();
+                    assert_eq!(first.<span class="tok-number">0</span>.<span class="tok-method">load</span>(<span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>), <span class="tok-number">1</span>);
+                    assert_eq!(next.<span class="tok-number">0</span>.<span class="tok-method">load</span>(<span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>), <span class="tok-number">0</span>);
+                }
+                <span class="tok-method">drop</span>(cancelled);
+                <span class="tok-keyword">if</span> !delivered {
+                    <span class="tok-method">report</span>();
+                    assert_eq!(first.<span class="tok-number">0</span>.<span class="tok-method">load</span>(<span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>), <span class="tok-number">0</span>);
+                }
+                assert_eq!(next.<span class="tok-number">0</span>.<span class="tok-method">load</span>(<span class="tok-type">Ordering</span>::<span class="tok-type">SeqCst</span>), <span class="tok-number">1</span>);
+                <span class="tok-keyword">let</span> <span class="tok-type">Poll</span>::<span class="tok-type">Ready</span>(item) = waiting.<span class="tok-method">as_mut</span>().<span class="tok-method">poll</span>(&amp;<span class="tok-keyword">mut</span> next_cx) <span class="tok-keyword">else</span> {
+                    panic!(<span class="tok-string">&quot;the pending event was lost&quot;</span>);
+                };
+                assert_eq!(item.p_message, <span class="tok-string">&quot;once&quot;</span>);
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> empty = <span class="tok-keyword">std</span>::pin::pin!(events.<span class="tok-method">take</span>(<span class="tok-number">false</span>));
+                assert!(empty.<span class="tok-method">as_mut</span>().<span class="tok-method">poll</span>(&amp;<span class="tok-keyword">mut</span> next_cx).<span class="tok-method">is_pending</span>());
+            }
+        }
+    }
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

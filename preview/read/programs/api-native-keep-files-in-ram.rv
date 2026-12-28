@@ -1,0 +1,24 @@
+use native;
+
+export fn scratch(native.Buffer memory, native.Buffer out) -> int {
+    let some(bytes) = native.ram_bytes(2,4,64) else { return 1; };
+    if native.capacity(memory)<bytes || native.capacity(out)<5 ||
+            native.overlaps(native.view(memory),native.view(out)) { return 2; }
+    let state = native.region(memory,0,bytes);
+    let tree = native.view(state);
+    native.fill_u8(state,0,48,0);
+    if !native.ram_init(state,2,4,64,1) { return 3; }
+    let some(root) = native.ram_root(state) else { return 4; };
+    let some(file) = native.ram_create(state,root,b"draft",false) else { return 5; };
+    if !native.ram_write(state,file,0,b"hello!") || !native.ram_resize(state,file,5) { return 6; }
+    if !native.ram_move(state,root,b"draft",root,b"ready") { return 7; }
+    if !native.ram_replace(state,root,b"ready",root,b"note") { return 8; }
+    let some(item) = native.ram_next(tree,root,0,out) else { return 9; };
+    if item!=native.RamEntry(1,4,5,false,false) { return 10; }
+    let some(reader) = native.ram_open(state,root,b"/note") else { return 11; };
+    if !native.ram_close(state,file) || !native.ram_unlink(state,root,b"note") { return 12; }
+    if native.ram_info(tree,reader)!=some(native.RamInfo(5,false,false)) { return 13; }
+    if native.ram_read(tree,reader,0,out)!=some(5) { return 14; }
+    if !native.ram_close(state,reader) || !native.ram_close(state,root) { return 15; }
+    0
+}

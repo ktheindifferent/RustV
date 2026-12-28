@@ -46,12 +46,34 @@
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(retry.changed,last);
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(retry.pending,[<span class="tok-number">0</span>,<span class="tok-number">1</span>]);
     }
-    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-comment">// Equal source positions visit the field before its projection.</span>
+        <span class="tok-comment">// Only blocked fields survive, even at the last position.</span>
+        <span class="tok-keyword">let</span> count = <span class="tok-number">1</span>+n%<span class="tok-number">32</span>;
+        <span class="tok-keyword">let</span> start = <span class="tok-type">MAX_INT</span>-(count-<span class="tok-number">1</span>);
+        <span class="tok-keyword">let</span> resolved = <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%count;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;(<span class="tok-type">int</span>,<span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt;)&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-method">deferred_reads</span>(count,count,|i| start+i,|i| start+i,|edge,field| {
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(visited,(edge,field));
+            <span class="tok-keyword">if</span> field==<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(resolved) { <span class="tok-keyword">return</span> <span class="tok-type">ReadProgress</span>::<span class="tok-type">Resolved</span>; }
+            <span class="tok-type">ReadProgress</span>::<span class="tok-type">Blocked</span>
+        });
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(visited),<span class="tok-number">2</span>*count);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pending = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(visited[<span class="tok-number">2</span>*i],(start+i,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(i)));
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(visited[<span class="tok-number">2</span>*i+<span class="tok-number">1</span>],(start+i,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option.">none</a>::&lt;<span class="tok-type">int</span>&gt;()));
+            <span class="tok-keyword">if</span> i!=resolved { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pending,i); }
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-type">result</span>.pending,pending);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-type">result</span>.changed,<span class="tok-string">&quot;a field resolved&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
 }
 
 <span class="tok-keyword">fn</span> <span class="tok-method">test_deferred_order</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
     <span class="tok-method">trials</span>(|n| {
-        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> fields = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> fields = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
         <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> projected = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
         <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> order = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;(<span class="tok-type">int</span>,<span class="tok-type">option</span>&lt;<span class="tok-type">int</span>&gt;)&gt;();
         <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> pending = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
@@ -67,13 +89,13 @@
                 _ { <span class="tok-method">draw</span>(n,i+<span class="tok-number">131</span>)%<span class="tok-number">2</span> == <span class="tok-number">0</span> }
             };
             <span class="tok-keyword">if</span> field {
-                <span class="tok-keyword">let</span> slot = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(fields);
-                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(fields,edge);
-                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(order,(edge,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(slot)));
+                <span class="tok-keyword">let</span> slot = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(fields);
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(fields,edge);
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(order,(edge,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(slot)));
                 <span class="tok-keyword">if</span> edge % <span class="tok-number">3</span> == <span class="tok-number">0</span> { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(pending,slot); }
             } <span class="tok-keyword">else</span> {
                 <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(projected,edge);
-                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(order,(edge,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>()));
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(order,(edge,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()));
             }
             <span class="tok-keyword">if</span> edge % <span class="tok-number">3</span> == <span class="tok-number">2</span> { progress = <span class="tok-number">true</span>; }
         }

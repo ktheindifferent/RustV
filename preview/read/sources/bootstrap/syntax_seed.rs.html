@@ -995,6 +995,332 @@
         (format!(<span class="tok-string">&quot;{name}: std::sync::Arc&lt;{ty}&gt;&quot;</span>), format!(<span class="tok-string">&quot;std::sync::Arc::new({name})&quot;</span>))
     }
 }
+
+<span class="tok-comment">// Independent seed for compiler/call_values.rv. The parser supplies</span>
+<span class="tok-comment">// resolved names and evaluated argument expressions to both stages.</span>
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_sort_callback</span>(target: <span class="tok-type">String</span>) -&gt; (u64, <span class="tok-type">bool</span>) {
+    <span class="tok-keyword">if</span> target == <span class="tok-string">&quot;rv_sorted_with&quot;</span> { (<span class="tok-number">2</span>, <span class="tok-number">false</span>) } <span class="tok-keyword">else</span> { (<span class="tok-number">1</span>, <span class="tok-number">true</span>) }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_retry_expression</span>(routine: <span class="tok-type">String</span>, named: <span class="tok-type">bool</span>, arguments: <span class="tok-type">String</span>) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">let</span> call = <span class="tok-keyword">if</span> named { routine.<span class="tok-method">as_str</span>() } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;rustv_modules::__rustv_attempts!&quot;</span> };
+    format!(<span class="tok-string">&quot;Box::pin({call}({arguments})).await&quot;</span>)
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_sort_expression</span>(
+    by_key: <span class="tok-type">bool</span>, types: <span class="tok-type">String</span>, items: <span class="tok-type">String</span>, key: <span class="tok-type">String</span>, limit: <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;,
+    stored: <span class="tok-type">bool</span>, synchronous: <span class="tok-type">bool</span>,
+) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">let</span> wait = <span class="tok-keyword">if</span> synchronous { <span class="tok-string">&quot;&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;.await&quot;</span> };
+    <span class="tok-keyword">if</span> !by_key {
+        <span class="tok-keyword">return</span> format!(<span class="tok-string">&quot;rv_sort_with{types}({items}, {key}){wait}&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(limit) = limit <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> format!(<span class="tok-string">&quot;rv_sort_keys{types}({items}, {key}){wait}&quot;</span>);
+    };
+    <span class="tok-keyword">if</span> stored {
+        format!(<span class="tok-string">&quot;{{let items = {items}; let key = {key}; let limit = {limit}; rv_sort_keys_limit{types}(items, key, limit){wait}}}&quot;</span>)
+    } <span class="tok-keyword">else</span> {
+        format!(<span class="tok-string">&quot;{{let items = {items}; let limit = {limit}; rv_sort_keys_limit{types}(items, {key}, limit){wait}}}&quot;</span>)
+    }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">struct</span> rv_ValueConstructor {
+    <span class="tok-keyword">pub</span>(super) p_optional: <span class="tok-type">bool</span>,
+    variant: &amp;&#39;static str,
+    <span class="tok-keyword">pub</span>(super) p_input: <span class="tok-type">Option</span>&lt;u64&gt;,
+    <span class="tok-keyword">pub</span>(super) p_default_error: <span class="tok-type">bool</span>,
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_value_constructor</span>(target: <span class="tok-type">String</span>, width: u64) -&gt; <span class="tok-type">Option</span>&lt;rv_ValueConstructor&gt; {
+    <span class="tok-keyword">let</span> (p_optional, variant, p_input) = <span class="tok-keyword">match</span> target.<span class="tok-method">as_str</span>() {
+        <span class="tok-string">&quot;rv_none&quot;</span> =&gt; (<span class="tok-number">true</span>, <span class="tok-string">&quot;None&quot;</span>, <span class="tok-type">None</span>),
+        <span class="tok-string">&quot;rv_some&quot;</span> =&gt; (<span class="tok-number">true</span>, <span class="tok-string">&quot;Some&quot;</span>, <span class="tok-type">Some</span>(<span class="tok-number">0</span>)),
+        <span class="tok-string">&quot;rv_ok&quot;</span> =&gt; (<span class="tok-number">false</span>, <span class="tok-string">&quot;Ok&quot;</span>, <span class="tok-type">Some</span>(<span class="tok-number">0</span>)),
+        <span class="tok-string">&quot;rv_err&quot;</span> =&gt; (<span class="tok-number">false</span>, <span class="tok-string">&quot;Err&quot;</span>, <span class="tok-type">Some</span>(<span class="tok-number">1</span>)),
+        _ =&gt; <span class="tok-keyword">return</span> <span class="tok-type">None</span>,
+    };
+    <span class="tok-type">Some</span>(rv_ValueConstructor {
+        p_optional, variant, p_input,
+        p_default_error: !p_optional &amp;&amp; width == <span class="tok-number">1</span>,
+    })
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_value_expression</span>(form: rv_ValueConstructor, types: <span class="tok-type">String</span>, value: <span class="tok-type">String</span>) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">let</span> owner = <span class="tok-keyword">if</span> form.p_optional { <span class="tok-string">&quot;Option&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;Result&quot;</span> };
+    <span class="tok-keyword">let</span> <span class="tok-type">path</span> = format!(<span class="tok-string">&quot;{owner}::&lt;{types}&gt;::{}&quot;</span>, form.variant);
+    <span class="tok-keyword">if</span> form.p_input.<span class="tok-method">is_none</span>() { <span class="tok-type">path</span> } <span class="tok-keyword">else</span> { format!(<span class="tok-string">&quot;{path}({value})&quot;</span>) }
+}
+
+<span class="tok-comment">// The seed uses the same source positions and delayed scope queries as</span>
+<span class="tok-comment">// compiler/subscripts.rv without embedding any generated scanner code.</span>
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">struct</span> rv_IndexInput {
+    <span class="tok-keyword">pub</span> p_value: <span class="tok-type">String</span>,
+    <span class="tok-keyword">pub</span> p_offset: <span class="tok-type">String</span>,
+    <span class="tok-keyword">pub</span> p_sequence: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_local: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">pub</span> p_external: <span class="tok-type">bool</span>,
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">subscript_value</span>(
+    words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;, first: usize, open: usize, close: usize, input: rv_IndexInput,
+    comparison: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>() -&gt; <span class="tok-type">bool</span>, stable: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>() -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;,
+) -&gt; (<span class="tok-type">String</span>, <span class="tok-type">bool</span>) {
+    <span class="tok-keyword">let</span> rv_IndexInput { p_value: value, p_offset: offset, p_sequence: <span class="tok-type">list</span>,
+                        p_local: <span class="tok-keyword">local</span>, p_external: external } = input;
+    <span class="tok-keyword">let</span> read = || {
+        <span class="tok-keyword">let</span> method = <span class="tok-keyword">if</span> <span class="tok-keyword">local</span> { <span class="tok-string">&quot;slice_ref&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;element_ref&quot;</span> };
+        format!(<span class="tok-string">&quot;RvList::{method}(&amp;{value},{offset})&quot;</span>)
+    };
+    <span class="tok-keyword">if</span> <span class="tok-type">list</span> &amp;&amp; first &lt; open &amp;&amp; open &lt; close &amp;&amp; words.<span class="tok-method">get</span>(close).<span class="tok-method">is_some_and</span>(|s| s == <span class="tok-string">&quot;]&quot;</span>) {
+        <span class="tok-keyword">let</span> suffix = &amp;words[close..];
+        <span class="tok-keyword">let</span> project = !external &amp;&amp; suffix.<span class="tok-method">get</span>(<span class="tok-number">1</span>).<span class="tok-method">is_some_and</span>(|s| s == <span class="tok-string">&quot;.&quot;</span>)
+            &amp;&amp; suffix.<span class="tok-method">get</span>(<span class="tok-number">3</span>).<span class="tok-method">is_some_and</span>(|s| s != <span class="tok-string">&quot;(&quot;</span> &amp;&amp; s != <span class="tok-string">&quot;:&quot;</span>);
+        <span class="tok-keyword">let</span> compare = <span class="tok-method">comparison</span>();
+        <span class="tok-keyword">let</span> binding = !external &amp;&amp; !project &amp;&amp; !compare &amp;&amp; <span class="tok-method">field_binding</span>(words, first, close);
+        <span class="tok-keyword">if</span> project || compare || binding {
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(place) = <span class="tok-method">stable</span>() {
+                <span class="tok-keyword">if</span> compare { <span class="tok-keyword">return</span> (format!(<span class="tok-string">&quot;(*{})&quot;</span>, <span class="tok-method">read</span>()), project); }
+                <span class="tok-keyword">if</span> project || place == value { <span class="tok-keyword">return</span> (<span class="tok-method">read</span>(), project); }
+            }
+        }
+    }
+    <span class="tok-keyword">if</span> <span class="tok-keyword">local</span> &amp;&amp; first &lt; open &amp;&amp; open - first == <span class="tok-number">1</span> {
+        (format!(<span class="tok-string">&quot;Clone::clone({})&quot;</span>, <span class="tok-method">read</span>()), <span class="tok-number">false</span>)
+    } <span class="tok-keyword">else</span> {
+        (format!(<span class="tok-string">&quot;({value}).element({offset})&quot;</span>), <span class="tok-number">false</span>)
+    }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_finish_projection</span>(value: <span class="tok-type">String</span>, scalar: <span class="tok-type">bool</span>) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">if</span> scalar { value } <span class="tok-keyword">else</span> { format!(<span class="tok-string">&quot;Clone::clone(&amp;{value})&quot;</span>) }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_subscript_end</span>(inclusive: <span class="tok-type">bool</span>, end: <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">match</span> end {
+        <span class="tok-type">Some</span>(value) =&gt; <span class="tok-type">Ok</span>(format!(<span class="tok-string">&quot;Some({value})&quot;</span>)),
+        <span class="tok-type">None</span> <span class="tok-keyword">if</span> inclusive =&gt; <span class="tok-type">Err</span>(<span class="tok-string">&quot;inclusive slice requires an end index&quot;</span>.<span class="tok-method">into</span>()),
+        <span class="tok-type">None</span> =&gt; <span class="tok-type">Ok</span>(<span class="tok-string">&quot;None&quot;</span>.<span class="tok-method">into</span>()),
+    }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_subscript_slice</span>(
+    value: <span class="tok-type">String</span>, start: <span class="tok-type">String</span>, end: <span class="tok-type">String</span>, inclusive: <span class="tok-type">bool</span>, borrowed: <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;,
+) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">match</span> borrowed {
+        <span class="tok-type">Some</span>(<span class="tok-type">text</span>) =&gt; format!(<span class="tok-string">&quot;RvRead::rv_text_slice({text},{start},{end},{inclusive})&quot;</span>),
+        <span class="tok-type">None</span> =&gt; format!(<span class="tok-string">&quot;RvSlice::slice({value},{start},{end},{inclusive})&quot;</span>),
+    }
+}
+
+<span class="tok-comment">// Preserve index and right-hand-side evaluation order in the Rust seed.</span>
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_assignment_index</span>(
+    place: <span class="tok-type">String</span>, pos: u64, value: <span class="tok-type">String</span>, last: <span class="tok-type">bool</span>,
+) -&gt; (<span class="tok-type">String</span>, <span class="tok-type">String</span>, <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;) {
+    <span class="tok-keyword">let</span> name = format!(<span class="tok-string">&quot;index_{pos}&quot;</span>);
+    <span class="tok-keyword">let</span> setup = format!(<span class="tok-string">&quot;let {name}: u64 = {value}; &quot;</span>);
+    <span class="tok-keyword">if</span> last {
+        (setup, place, <span class="tok-type">Some</span>(name))
+    } <span class="tok-keyword">else</span> {
+        (setup, format!(<span class="tok-string">&quot;(*({place}).element_mut({name}))&quot;</span>), <span class="tok-type">None</span>)
+    }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_assignment_code</span>(
+    op: super::<span class="tok-type">Op</span>, spelling: <span class="tok-type">String</span>, setup: <span class="tok-type">String</span>, place: <span class="tok-type">String</span>, element: <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;,
+    <span class="tok-keyword">mut</span> value: <span class="tok-type">String</span>, guard: <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;, <span class="tok-keyword">mut</span> locate: <span class="tok-keyword">impl</span> <span class="tok-type">FnMut</span>(<span class="tok-type">String</span>) -&gt; <span class="tok-type">String</span>,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">use</span> super::<span class="tok-type">Op</span>::*;
+    <span class="tok-keyword">let</span> method = <span class="tok-keyword">match</span> op {
+        v_Store =&gt; <span class="tok-type">None</span>,
+        v_Add =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;RvAdd::rv_add_assign&quot;</span>),
+        v_Subtract =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;RvNumber::rv_sub_assign&quot;</span>),
+        v_Multiply =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;RvNumber::rv_mul_assign&quot;</span>),
+        v_Divide =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;RvNumber::rv_div_assign&quot;</span>),
+        v_Remainder =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;RvNumber::rv_rem_assign&quot;</span>),
+        v_BitAnd =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;RvInteger::rv_and_assign&quot;</span>),
+        v_BitOr =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;RvInteger::rv_or_assign&quot;</span>),
+        v_BitXor =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;RvInteger::rv_xor_assign&quot;</span>),
+        v_ShiftLeft =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;RvInteger::rv_shl_assign&quot;</span>),
+        v_ShiftRight =&gt; <span class="tok-type">Some</span>(<span class="tok-string">&quot;RvInteger::rv_shr_assign&quot;</span>),
+        _ =&gt; <span class="tok-keyword">return</span> <span class="tok-type">Err</span>(format!(<span class="tok-string">&quot;unsupported assignment operator `{spelling}`&quot;</span>)),
+    };
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(check) = guard { value = format!(<span class="tok-string">&quot;if {check} {{ {value} }} else {{ 0 }}&quot;</span>); }
+    <span class="tok-keyword">if</span> element.<span class="tok-method">is_none</span>() &amp;&amp; method.<span class="tok-method">is_none</span>() &amp;&amp; setup.<span class="tok-method">is_empty</span>() {
+        <span class="tok-keyword">return</span> <span class="tok-type">Ok</span>(format!(<span class="tok-string">&quot;{place} = {value};\n&quot;</span>));
+    }
+    <span class="tok-keyword">let</span> value = <span class="tok-method">locate</span>(value);
+    <span class="tok-keyword">let</span> update = <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(index) = element {
+        <span class="tok-keyword">let</span> action = <span class="tok-keyword">match</span> method {
+            <span class="tok-type">Some</span>(name) =&gt; format!(<span class="tok-string">&quot;{name}(item, rhs)&quot;</span>),
+            <span class="tok-type">None</span> =&gt; <span class="tok-string">&quot;*item = rhs&quot;</span>.<span class="tok-method">into</span>(),
+        };
+        format!(<span class="tok-string">&quot;RvWriteIndex::update(&amp;mut {place},{index},|item| {action})&quot;</span>)
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(name) = method {
+        format!(<span class="tok-string">&quot;{name}(&amp;mut {place}, rhs)&quot;</span>)
+    } <span class="tok-keyword">else</span> {
+        format!(<span class="tok-string">&quot;{place} = rhs&quot;</span>)
+    };
+    <span class="tok-type">Ok</span>(format!(<span class="tok-string">&quot;{{{setup}let rhs = {value}; {update};}}\n&quot;</span>))
+}
+
+<span class="tok-comment">// Seed-only checks and emission for updates to collection arguments.</span>
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">struct</span> rv_MutationCall {
+    method: &amp;&#39;static str,
+    arity: usize,
+    append: <span class="tok-type">bool</span>,
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_mutation_call</span>(name: <span class="tok-type">String</span>) -&gt; <span class="tok-type">Option</span>&lt;rv_MutationCall&gt; {
+    <span class="tok-keyword">let</span> (method, arity, append) = <span class="tok-keyword">match</span> name.<span class="tok-method">as_str</span>() {
+        <span class="tok-string">&quot;push&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::append&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;put&quot;</span> =&gt; (<span class="tok-string">&quot;RvMap::insert&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;map_set&quot;</span> =&gt; (<span class="tok-string">&quot;RvMap::set&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;map_clear&quot;</span> =&gt; (<span class="tok-string">&quot;RvMap::clear&quot;</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;map_take&quot;</span> =&gt; (<span class="tok-string">&quot;RvMap::take_key&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;set_insert&quot;</span> =&gt; (<span class="tok-string">&quot;RvSet::insert&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;set_remove&quot;</span> =&gt; (<span class="tok-string">&quot;RvSet::remove&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;set_clear&quot;</span> =&gt; (<span class="tok-string">&quot;RvSet::clear&quot;</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;byte_replace&quot;</span> =&gt; (<span class="tok-string">&quot;try_replace_byte&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_replace&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::replace_at&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_pop&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::pop&quot;</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_extend&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::extend_list&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_truncate&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::truncate&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_swap&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::swap&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_reverse&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::reverse&quot;</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_dedup&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::dedup&quot;</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_sort_unstable&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::sort_unstable&quot;</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_sort&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::sort&quot;</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_insert&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::insert_at&quot;</span>, <span class="tok-number">2</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_remove&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::remove_at&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_swap_remove&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::swap_remove&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;list_split_off&quot;</span> =&gt; (<span class="tok-string">&quot;RvList::split_off&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;text_append&quot;</span> =&gt; (<span class="tok-string">&quot;String::push_str&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">true</span>),
+        <span class="tok-string">&quot;text_push_codepoint&quot;</span> =&gt; (<span class="tok-string">&quot;try_push_codepoint&quot;</span>, <span class="tok-number">1</span>, <span class="tok-number">false</span>),
+        <span class="tok-string">&quot;text_clear&quot;</span> =&gt; (<span class="tok-string">&quot;String::clear&quot;</span>, <span class="tok-number">0</span>, <span class="tok-number">false</span>),
+        _ =&gt; <span class="tok-keyword">return</span> <span class="tok-type">None</span>,
+    };
+    <span class="tok-type">Some</span>(rv_MutationCall { method, arity, append })
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">append_input</span>(
+    words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;, root: usize, start: usize, end: usize,
+    read: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>() -&gt; <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;,
+) -&gt; (<span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;, <span class="tok-type">bool</span>) {
+    <span class="tok-keyword">if</span> root &gt;= start || start &gt;= end || end &gt; words.<span class="tok-method">len</span>() { <span class="tok-keyword">return</span> (<span class="tok-type">None</span>, <span class="tok-number">false</span>); }
+    <span class="tok-keyword">let</span> suffix = &amp;words[start..end];
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> [word] = suffix {
+        <span class="tok-keyword">if</span> word.<span class="tok-method">starts_with</span>(&#39;<span class="tok-string">&quot;&#39;) { return (Some(word.clone()), false); }</span>
+    }
+    <span class="tok-keyword">if</span> suffix.<span class="tok-method">contains</span>(&amp;words[root]) { <span class="tok-keyword">return</span> (<span class="tok-type">None</span>, <span class="tok-number">false</span>); }
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(view) = <span class="tok-method">read</span>() <span class="tok-keyword">else</span> { <span class="tok-keyword">return</span> (<span class="tok-type">None</span>, <span class="tok-number">false</span>) };
+    (<span class="tok-type">Some</span>(view), suffix.<span class="tok-method">iter</span>().<span class="tok-method">any</span>(|word| word == <span class="tok-string">&quot;[&quot;</span>))
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">counter_update</span>(
+    words: <span class="tok-type">Arc</span>&lt;<span class="tok-type">Vec</span>&lt;<span class="tok-type">String</span>&gt;&gt;, first: usize, instrumented: <span class="tok-type">bool</span>,
+    same_integer: <span class="tok-keyword">impl</span> <span class="tok-type">Fn</span>(<span class="tok-type">String</span>, <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span>,
+) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">let</span> <span class="tok-type">Some</span>([open, name, op, literal, semi, close, tail @ ..]) = words.<span class="tok-method">get</span>(first..) <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> <span class="tok-number">false</span>;
+    };
+    !instrumented &amp;&amp; open == <span class="tok-string">&quot;{&quot;</span> &amp;&amp; semi == <span class="tok-string">&quot;;&quot;</span> &amp;&amp; close == <span class="tok-string">&quot;}&quot;</span>
+        &amp;&amp; matches!(op.<span class="tok-method">as_str</span>(), <span class="tok-string">&quot;+=&quot;</span> | <span class="tok-string">&quot;-=&quot;</span>)
+        &amp;&amp; tail.<span class="tok-method">first</span>().<span class="tok-method">is_none_or</span>(|word| word != <span class="tok-string">&quot;else&quot;</span>)
+        &amp;&amp; <span class="tok-method">same_integer</span>(name.<span class="tok-method">clone</span>(), literal.<span class="tok-method">clone</span>())
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_mutation_expression</span>(
+    call: rv_MutationCall, setup: <span class="tok-type">String</span>, place: <span class="tok-type">String</span>, <span class="tok-keyword">local</span>: <span class="tok-type">bool</span>,
+    <span class="tok-keyword">mut</span> argument: <span class="tok-keyword">impl</span> <span class="tok-type">FnMut</span>(<span class="tok-type">bool</span>) -&gt; <span class="tok-type">Result</span>&lt;(<span class="tok-type">String</span>, <span class="tok-type">Option</span>&lt;<span class="tok-type">String</span>&gt;, <span class="tok-type">bool</span>), <span class="tok-type">String</span>&gt;,
+) -&gt; <span class="tok-type">Result</span>&lt;<span class="tok-type">String</span>, <span class="tok-type">String</span>&gt; {
+    <span class="tok-keyword">let</span> rv_MutationCall { method, arity, append } = call;
+    <span class="tok-keyword">let</span> code = <span class="tok-keyword">if</span> arity == <span class="tok-number">0</span> {
+        format!(<span class="tok-string">&quot;{method}(&amp;mut {place})&quot;</span>)
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">let</span> (arg, view, indexed) = <span class="tok-method">argument</span>(append)?;
+        <span class="tok-keyword">if</span> append {
+            <span class="tok-keyword">match</span> view {
+                <span class="tok-type">Some</span>(read) <span class="tok-keyword">if</span> indexed =&gt; format!(<span class="tok-string">&quot;{{let suffix = {read}; String::push_str(&amp;mut {place},suffix)}}&quot;</span>),
+                <span class="tok-type">Some</span>(read) =&gt; format!(<span class="tok-string">&quot;String::push_str(&amp;mut {place},{read})&quot;</span>),
+                <span class="tok-type">None</span> =&gt; format!(<span class="tok-string">&quot;{{let text = {arg}; String::push_str(&amp;mut {place},&amp;text)}}&quot;</span>),
+            }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> arity == <span class="tok-number">2</span> {
+            <span class="tok-keyword">let</span> (second, _, _) = <span class="tok-method">argument</span>(<span class="tok-number">false</span>)?;
+            format!(<span class="tok-string">&quot;{{let args = ({arg},{second}); {method}(&amp;mut {place},args.0,args.1)}}&quot;</span>)
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> method = <span class="tok-keyword">if</span> <span class="tok-keyword">local</span> &amp;&amp; method == <span class="tok-string">&quot;RvList::append&quot;</span> { <span class="tok-string">&quot;Vec::push&quot;</span> } <span class="tok-keyword">else</span> { method };
+            format!(<span class="tok-string">&quot;{{let arg = {arg}; {method}(&amp;mut {place},arg)}}&quot;</span>)
+        }
+    };
+    <span class="tok-type">Ok</span>(<span class="tok-keyword">if</span> setup.<span class="tok-method">is_empty</span>() { code } <span class="tok-keyword">else</span> { format!(<span class="tok-string">&quot;{{{setup}{code}}}&quot;</span>) })
+}
+
+<span class="tok-comment">// Stage zero has no generated call planner. Mirror compiler/invocations.rv</span>
+<span class="tok-comment">// while using the independently checked entry from the Rust seed.</span>
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_loop_target</span>(target: <span class="tok-type">String</span>) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">match</span> target.<span class="tok-method">as_str</span>() {
+        <span class="tok-string">&quot;rustv_modules::text::rv_lines&quot;</span> =&gt; <span class="tok-string">&quot;rustv_modules::text::rv_iter_lines&quot;</span>.<span class="tok-method">into</span>(),
+        <span class="tok-string">&quot;rustv_modules::text::rv_codepoints&quot;</span> =&gt; <span class="tok-string">&quot;rustv_modules::text::rv_iter_codepoints&quot;</span>.<span class="tok-method">into</span>(),
+        <span class="tok-string">&quot;rustv_modules::bytes::rv_first_lines&quot;</span> =&gt; <span class="tok-string">&quot;rustv_modules::bytes::rv_iter_first_lines&quot;</span>.<span class="tok-method">into</span>(),
+        <span class="tok-string">&quot;rustv_modules::bytes::rv_line_range&quot;</span> =&gt; <span class="tok-string">&quot;rustv_modules::bytes::rv_iter_line_range&quot;</span>.<span class="tok-method">into</span>(),
+        _ =&gt; target,
+    }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_invocation_expression</span>(
+    entry: super::<span class="tok-type">Invocation</span>, target: <span class="tok-type">String</span>, types: <span class="tok-type">String</span>, arguments: <span class="tok-type">String</span>,
+    relay: <span class="tok-type">bool</span>, omitted: <span class="tok-type">bool</span>, widening: <span class="tok-type">String</span>, assertion: <span class="tok-type">Option</span>&lt;u64&gt;, site: <span class="tok-type">Option</span>&lt;u64&gt;,
+) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">use</span> super::<span class="tok-type">Invocation</span>::*;
+    <span class="tok-keyword">match</span> entry {
+        v_Widen =&gt; format!(<span class="tok-string">&quot;::core::option::Option::Some(&lt;{widening}&gt;::from({arguments}))&quot;</span>),
+        v_Scalar =&gt; {
+            <span class="tok-keyword">let</span> value = format!(<span class="tok-string">&quot;__scalar_{target}{types}({arguments})&quot;</span>);
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(i) = site {
+                format!(<span class="tok-string">&quot;{{ rustv_std::trace::at(&amp;__RUSTV_SITES[{i}]); {value} }}&quot;</span>)
+            } <span class="tok-keyword">else</span> { value }
+        }
+        _ =&gt; {
+            <span class="tok-keyword">let</span> relay = <span class="tok-keyword">if</span> relay { <span class="tok-string">&quot;__relay_&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;&quot;</span> };
+            <span class="tok-keyword">let</span> defaults = <span class="tok-keyword">if</span> omitted { <span class="tok-string">&quot;__defaults_&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;&quot;</span> };
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> call = format!(<span class="tok-string">&quot;{relay}{defaults}{target}{types}({arguments})&quot;</span>);
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(i) = assertion {
+                call = format!(<span class="tok-string">&quot;__rustv_assert(__RUSTV_TEST_SITES[{i}], {call})&quot;</span>);
+            }
+            <span class="tok-keyword">if</span> matches!(entry, v_Plain) { <span class="tok-keyword">return</span> call; }
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <span class="tok-type">Some</span>(i) = site {
+                call = format!(<span class="tok-string">&quot;rustv_std::trace::located(&amp;__RUSTV_SITES[{i}], {call})&quot;</span>);
+            }
+            <span class="tok-keyword">if</span> matches!(entry, v_Direct) { format!(<span class="tok-string">&quot;{call}.await&quot;</span>) }
+            <span class="tok-keyword">else</span> { format!(<span class="tok-string">&quot;Box::pin({call}).await&quot;</span>) }
+        }
+    }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_error_target</span>(target: <span class="tok-type">String</span>) -&gt; <span class="tok-type">bool</span> {
+    matches!(target.<span class="tok-method">as_str</span>(), <span class="tok-string">&quot;rustv_modules::error::rv_here&quot;</span> | <span class="tok-string">&quot;rustv_modules::error::rv_trace&quot;</span>)
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_error_call</span>(index: u64, arguments: <span class="tok-type">String</span>) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">let</span> site = format!(<span class="tok-string">&quot;__RUSTV_ERROR_SITES[{index}]&quot;</span>);
+    <span class="tok-keyword">if</span> arguments.<span class="tok-method">is_empty</span>() {
+        format!(<span class="tok-string">&quot;rustv_modules::error::here({site})&quot;</span>)
+    } <span class="tok-keyword">else</span> {
+        format!(<span class="tok-string">&quot;rustv_modules::error::trace({arguments},{site})&quot;</span>)
+    }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_error_value</span>(index: u64, arguments: <span class="tok-type">String</span>, synchronous: <span class="tok-type">bool</span>) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">let</span> call = <span class="tok-method">rv_error_call</span>(index, arguments);
+    <span class="tok-keyword">if</span> synchronous { call } <span class="tok-keyword">else</span> { format!(<span class="tok-string">&quot;std::future::ready({call})&quot;</span>) }
+}
+
+<span class="tok-keyword">pub</span>(super) <span class="tok-keyword">fn</span> <span class="tok-method">rv_error_reference</span>(index: u64, arity: u64, synchronous: <span class="tok-type">bool</span>) -&gt; <span class="tok-type">String</span> {
+    <span class="tok-keyword">let</span> args = (<span class="tok-number">0</span>..arity).<span class="tok-type">map</span>(|i| format!(<span class="tok-string">&quot;arg{i}&quot;</span>)).collect::&lt;<span class="tok-type">Vec</span>&lt;_&gt;&gt;().<span class="tok-method">join</span>(<span class="tok-string">&quot;,&quot;</span>);
+    <span class="tok-keyword">let</span> call = <span class="tok-method">rv_error_value</span>(index, args.<span class="tok-method">clone</span>(), synchronous);
+    format!(<span class="tok-string">&quot;|{args}| {call}&quot;</span>)
+}
 </code></pre></article></main>
 <footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>

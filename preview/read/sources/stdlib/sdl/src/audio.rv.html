@@ -126,6 +126,30 @@ export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_convert_
                             <span class="tok-type">SdlChannels</span> from, <span class="tok-type">SdlChannels</span> to,
                             native.<span class="tok-type">View</span> input_map, native.<span class="tok-type">View</span> output_map,
                             <span class="tok-type">f32</span> gain, <span class="tok-type">int</span> rounding, <span class="tok-type">bool</span> sse3) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> <span class="tok-method">sdl_apply_audio_conversion</span>(dst,src,work,from,to,input_map,output_map,gain,rounding,sse3,<span class="tok-number">false</span>);
+}
+
+<span class="tok-comment">// Use contracted channel sums for the optimized Linux ARM64 adapter.</span>
+<span class="tok-comment">// Keep the PCM rounding mode independent of the channel arithmetic.</span>
+export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_convert_audio_arm64</span>(native.<span class="tok-type">Buffer</span> dst, native.<span class="tok-type">View</span> src, native.<span class="tok-type">Buffer</span> work,
+                            <span class="tok-type">SdlChannels</span> from, <span class="tok-type">SdlChannels</span> to,
+                            native.<span class="tok-type">View</span> input_map, native.<span class="tok-type">View</span> output_map,
+                            <span class="tok-type">f32</span> gain, <span class="tok-type">int</span> rounding, <span class="tok-type">bool</span> sse3) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">return</span> <span class="tok-method">sdl_apply_audio_conversion</span>(dst,src,work,from,to,input_map,output_map,gain,rounding,sse3,<span class="tok-number">true</span>);
+}
+
+<span class="tok-comment">// Combine two weighted channels. The separately rounded product depends</span>
+<span class="tok-comment">// on the converter&#39;s layout and whether it has entered a vector loop.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">channel_pair</span>(<span class="tok-type">bool</span> reverse, <span class="tok-type">f32</span> a, <span class="tok-type">f32</span> x, <span class="tok-type">f32</span> b, <span class="tok-type">f32</span> y) -&gt; <span class="tok-type">f32</span> {
+    <span class="tok-keyword">if</span> reverse { <span class="tok-keyword">return</span> <span class="tok-method">fused_sample</span>(b,y,a*x); }
+    <span class="tok-keyword">return</span> <span class="tok-method">fused_sample</span>(a,x,b*y);
+}
+
+<span class="tok-comment">// Validate the complete conversion before channel or format writes.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">sdl_apply_audio_conversion</span>(native.<span class="tok-type">Buffer</span> dst, native.<span class="tok-type">View</span> src, native.<span class="tok-type">Buffer</span> work,
+                            <span class="tok-type">SdlChannels</span> from, <span class="tok-type">SdlChannels</span> to,
+                            native.<span class="tok-type">View</span> input_map, native.<span class="tok-type">View</span> output_map,
+                            <span class="tok-type">f32</span> gain, <span class="tok-type">int</span> rounding, <span class="tok-type">bool</span> sse3, <span class="tok-type">bool</span> arm) -&gt; <span class="tok-type">bool</span> {
     <span class="tok-keyword">let</span> frames = <span class="tok-method">audio_frames</span>(native.<a class="code-ref" href="../../../../module-native.html#native.length" title="Return the readable byte count of a view." tabindex="-1"><span class="tok-method">length</span></a>(src), from);
     <span class="tok-keyword">if</span> frames == <span class="tok-number">0</span> || frames != <span class="tok-method">audio_frames</span>(native.<a class="code-ref" href="../../../../module-native.html#native.capacity" title="Return the writable byte count of a buffer."><span class="tok-method">capacity</span></a>(dst), to) { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
     <span class="tok-keyword">let</span> input = <span class="tok-method">sdl_channel_map</span>(input_map, from.count);
@@ -169,7 +193,7 @@ export <span class="tok-keyword">fn</span> <span class="tok-method">sdl_convert_
     }
     <span class="tok-keyword">if</span> change {
         <span class="tok-keyword">let</span> mixed = <span class="tok-keyword">if</span> last { native.<a class="code-ref" href="../../../../module-native.html#native.region" title="Borrow a writable window inside a buffer." tabindex="-1"><span class="tok-method">region</span></a>(work, <span class="tok-number">0</span>, frames * to.count * <span class="tok-number">4</span>) } <span class="tok-keyword">else</span> { dst };
-        <span class="tok-method">convert_channels</span>(mixed, data, frames, from.count, to.count, sse3);
+        <span class="tok-method">convert_channels</span>(mixed, data, frames, from.count, to.count, sse3, arm);
         data = native.<a class="code-ref" href="../../../../module-native.html#native.view" title="Borrow a read-only view of a writable buffer." tabindex="-1"><span class="tok-method">view</span></a>(mixed);
     }
     <span class="tok-keyword">if</span> last {

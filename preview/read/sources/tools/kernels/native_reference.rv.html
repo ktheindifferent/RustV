@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tools/kernels/native_reference.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tools/kernels/native_reference.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../toolchain.html#native-execution-speed">← Native toolchain</a></div><h1 class="read-file">tools/kernels/native_reference.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Use 64-bit unsigned values and the same masked state as RustV.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">advance</span>(<span class="tok-type">int</span> state) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> a = state ^ ((state &lt;&lt; <span class="tok-number">13</span>) &amp; <span class="tok-number">4_294_967_295</span>);
+    <span class="tok-keyword">let</span> b = a ^ (a &gt;&gt; <span class="tok-number">17</span>);
+    b ^ ((b &lt;&lt; <span class="tok-number">5</span>) &amp; <span class="tok-number">4_294_967_295</span>)
+}
+
+<span class="tok-comment">// Inline each step so the only changing value is the generator state.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">arithmetic</span>(<span class="tok-type">int</span> count, <span class="tok-keyword">mut</span> <span class="tok-type">int</span> state) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        <span class="tok-keyword">let</span> a = state ^ ((state &lt;&lt; <span class="tok-number">13</span>) &amp; <span class="tok-number">4_294_967_295</span>);
+        <span class="tok-keyword">let</span> b = a ^ (a &gt;&gt; <span class="tok-number">17</span>);
+        state = b ^ ((b &lt;&lt; <span class="tok-number">5</span>) &amp; <span class="tok-number">4_294_967_295</span>);
+    }
+    state
+}
+
+<span class="tok-comment">// Call the shared generator once per iteration.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">calls</span>(<span class="tok-type">int</span> count, <span class="tok-keyword">mut</span> <span class="tok-type">int</span> state) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        state = <span class="tok-method">advance</span>(state);
+    }
+    state
+}
+
+<span class="tok-comment">// Accumulate pseudo-random entries in the 131,072-element lookup table.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">indexed</span>(<span class="tok-type">int</span> count, <span class="tok-keyword">mut</span> <span class="tok-type">int</span> state) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> table = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">131072</span> {
+        state = <span class="tok-method">advance</span>(state);
+        table.<span class="tok-method">push</span>(state);
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> answer = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        state = <span class="tok-method">advance</span>(state);
+        answer += table[(state &amp; <span class="tok-number">131071</span>) <span class="tok-keyword">as</span> usize];
+    }
+    answer
+}
+
+<span class="tok-keyword">struct</span> <span class="tok-type">Entry</span> {
+    <span class="tok-type">text</span> name,
+    <span class="tok-type">int</span> code,
+}
+
+<span class="tok-comment">// Borrow the whole record and combine its number and decimal length.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">records</span>(<span class="tok-type">int</span> count, <span class="tok-keyword">mut</span> <span class="tok-type">int</span> state) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> entries = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4096</span> {
+        state = <span class="tok-method">advance</span>(state);
+        entries.<span class="tok-method">push</span>(<span class="tok-type">Entry</span> {
+            name: state.<span class="tok-method">to_string</span>(),
+            code: state,
+        });
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> answer = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        state = <span class="tok-method">advance</span>(state);
+        <span class="tok-keyword">let</span> item = &amp;entries[(state &amp; <span class="tok-number">4095</span>) <span class="tok-keyword">as</span> usize];
+        answer += item.code + item.name.<span class="tok-method">len</span>() <span class="tok-keyword">as</span> u64;
+    }
+    answer
+}
+
+<span class="tok-comment">// Read the code and the first character through separate field accesses.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">fields</span>(<span class="tok-type">int</span> count, <span class="tok-keyword">mut</span> <span class="tok-type">int</span> state) -&gt; <span class="tok-type">int</span> {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> entries = <span class="tok-type">Vec</span>::<span class="tok-method">new</span>();
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4096</span> {
+        state = <span class="tok-method">advance</span>(state);
+        entries.<span class="tok-method">push</span>(<span class="tok-type">Entry</span> {
+            name: state.<span class="tok-method">to_string</span>(),
+            code: state,
+        });
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> answer = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+        state = <span class="tok-method">advance</span>(state);
+        <span class="tok-keyword">let</span> slot = (state &amp; <span class="tok-number">4095</span>) <span class="tok-keyword">as</span> usize;
+        answer += entries[slot].code;
+        <span class="tok-keyword">if</span> entries[slot].name.<span class="tok-method">starts_with</span>(<span class="tok-string">&quot;1&quot;</span>) {
+            answer += <span class="tok-number">1</span>;
+        }
+    }
+    answer
+}
+
+<span class="tok-comment">// Print a single checksum for comparison with both other implementations.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> arguments = <span class="tok-keyword">std</span>::env::<a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>().<span class="tok-method">skip</span>(<span class="tok-number">1</span>);
+    <span class="tok-keyword">let</span> name = arguments.<span class="tok-method">next</span>().<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> count = arguments.<span class="tok-method">next</span>().<span class="tok-method">unwrap</span>().<span class="tok-method">parse</span>().<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> seed = arguments.<span class="tok-method">next</span>().<span class="tok-method">unwrap</span>().<span class="tok-method">parse</span>().<span class="tok-method">unwrap</span>();
+    <span class="tok-keyword">let</span> answer = <span class="tok-keyword">match</span> name.<span class="tok-method">as_str</span>() {
+        <span class="tok-string">&quot;arithmetic&quot;</span> =&gt; <span class="tok-method">arithmetic</span>(count, seed),
+        <span class="tok-string">&quot;calls&quot;</span> =&gt; <span class="tok-method">calls</span>(count, seed),
+        <span class="tok-string">&quot;indexed&quot;</span> =&gt; <span class="tok-method">indexed</span>(count, seed),
+        <span class="tok-string">&quot;records&quot;</span> =&gt; <span class="tok-method">records</span>(count, seed),
+        <span class="tok-string">&quot;fields&quot;</span> =&gt; <span class="tok-method">fields</span>(count, seed),
+        _ =&gt; panic!(<span class="tok-string">&quot;unknown kernel&quot;</span>),
+    };
+    println!(<span class="tok-string">&quot;{answer}&quot;</span>);
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

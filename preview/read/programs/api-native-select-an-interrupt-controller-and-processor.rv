@@ -1,0 +1,31 @@
+use native;
+
+// version0 and version1 come from register 1 of the corresponding controllers.
+export fn owner(native.View madt, native.Buffer samples, int version0, int version1,
+    int global) -> int {
+    if native.capacity(samples) != 32 { return ~0; }
+    let some(a) = native.io_apic(madt,0) else { return ~0; };
+    let some(b) = native.io_apic(madt,1) else { return ~0; };
+    if !native.record_io_apic(samples,0,a,version0) ||
+        !native.record_io_apic(samples,1,b,version1) { return ~0; }
+    let some(bank) = native.io_apic_bank(madt,native.view(samples),global) else { return ~0; };
+    return bank.controller.address;
+}
+
+export fn keyboard(native.View madt, native.View samples, int uid) -> int {
+    let some(cpu) = native.io_apic_destination(madt,uid) else { return ~0; };
+    let some(line) = native.io_apic_isa(madt,samples,1,49,cpu.uid,true) else { return ~0; };
+    return line.entry.selector;
+}
+
+// A raw record is useful for describing an expected result in a test.
+export fn check_bank(native.View madt, native.View samples, int uid) -> bool {
+    let some(controller) = native.io_apic(madt,0) else { return false; };
+    let some(count) = native.io_apic_inputs(0x170020) else { return false; };
+    let some(cpu) = native.io_apic_destination(madt,uid) else { return false; };
+    let bank = native.IoApicBank(controller,0,count,1);
+    let key = native.IrqRoute(1,1,false,false);
+    let entry = native.Redirection(18,0x10031,cpu.id<<24);
+    let expected = native.IoApicLine(bank,cpu,key,entry);
+    return native.io_apic_isa(madt,samples,1,49,uid,true) == some(expected);
+}

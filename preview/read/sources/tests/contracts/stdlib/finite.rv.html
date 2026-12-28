@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/finite.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/finite.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#verify-exhaustive-checks">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/finite.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Run each finite domain even with --replay. The following generated trials</span>
+<span class="tok-comment">// exercise the same checks separately and provide per-case function probes.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">bytes</span> <span class="tok-keyword">as</span> buf;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> http;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> layout;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> modbus;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> devices;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> firmware;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> forms;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> math;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> ui;
+
+<span class="tok-comment">// A two-byte string is either two ASCII scalars or one shortest-form scalar.</span>
+<span class="tok-comment">// The plain-text filter rejects selected single-byte controls only.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_ascii</span>(<span class="tok-type">int</span> byte) -&gt; <span class="tok-type">bool</span> {
+    (byte &gt;= <span class="tok-number">9</span> &amp;&amp; byte &lt;= <span class="tok-number">13</span>) || (byte &gt;= <span class="tok-number">32</span> &amp;&amp; byte &lt;= <span class="tok-number">126</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_utf8</span>(<span class="tok-type">int</span> a, <span class="tok-type">int</span> b) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> pair = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer."><span class="tok-method">from_octets</span></a>([a,b]),<span class="tok-string">&quot;octet pair&quot;</span>)?;
+    <span class="tok-keyword">let</span> scalar = a &gt;= <span class="tok-number">194</span> &amp;&amp; a &lt;= <span class="tok-number">223</span> &amp;&amp; b &gt;= <span class="tok-number">128</span> &amp;&amp; b &lt;= <span class="tok-number">191</span>;
+    <span class="tok-keyword">let</span> ascii = a &lt;= <span class="tok-number">127</span> &amp;&amp; b &lt;= <span class="tok-number">127</span>;
+    <span class="tok-keyword">if</span> buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.valid_utf8" title="Test the entire buffer for valid UTF-8."><span class="tok-method">valid_utf8</span></a>(pair) != (scalar || ascii) ||
+       buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.plain_utf8" title="Require valid UTF-8 and reject byte values 0 through 8, 14 through 31 and 127."><span class="tok-method">plain_utf8</span></a>(pair) != (scalar || (<span class="tok-method">finite_ascii</span>(a) &amp;&amp; <span class="tok-method">finite_ascii</span>(b))) {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;UTF-8 pair </span><span class="tok-keyword">{</span>a<span class="tok-keyword">}</span><span class="tok-string">, </span><span class="tok-keyword">{</span>b<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_finite_utf8_pairs</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> a <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">256</span> {
+        <span class="tok-keyword">for</span> b <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">256</span> {
+            <span class="tok-method">finite_utf8</span>(a,b)?;
+            visited += <span class="tok-number">1</span>;
+        }
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(visited,<span class="tok-number">65536</span>);
+    <span class="tok-method">trials</span>(|n| <span class="tok-method">finite_utf8</span>(n&amp;<span class="tok-number">255</span>,(n&gt;&gt;<span class="tok-number">8</span>)&amp;<span class="tok-number">255</span>))
+}
+
+<span class="tok-comment">// The function has seven payload bits and the number has eight. Both must</span>
+<span class="tok-comment">// be nonzero. Compare each successful byte directly with the expected PDU.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_exception</span>(<span class="tok-type">int</span> code, <span class="tok-type">int</span> number) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> accepted = code &gt;= <span class="tok-number">1</span> &amp;&amp; code &lt;= <span class="tok-number">127</span> &amp;&amp; number &gt;= <span class="tok-number">1</span> &amp;&amp; number &lt;= <span class="tok-number">255</span>;
+    <span class="tok-keyword">let</span> reply = modbus.<a class="code-ref" href="../../../../module-modbus.html#modbus.exception" title="Set the high bit of a function from 1 through 127 and append a nonzero one-byte exception number."><span class="tok-method">exception</span></a>(code,number);
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded."><span class="tok-method">is_ok</span></a>(reply) != accepted { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;exception range </span><span class="tok-keyword">{</span>code<span class="tok-keyword">}</span><span class="tok-string">, </span><span class="tok-keyword">{</span>number<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>); }
+    <span class="tok-keyword">if</span> accepted {
+        <span class="tok-keyword">let</span> data = reply?;
+        <span class="tok-keyword">if</span> buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer."><span class="tok-method">len</span></a>(data) != <span class="tok-number">2</span> || data[<span class="tok-number">0</span>] != <span class="tok-number">128</span>+code || data[<span class="tok-number">1</span>] != number {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;exception payload </span><span class="tok-keyword">{</span>code<span class="tok-keyword">}</span><span class="tok-string">, </span><span class="tok-keyword">{</span>number<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+        }
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_finite_exception_pairs</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> code <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">256</span> {
+        <span class="tok-keyword">for</span> number <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">256</span> {
+            <span class="tok-method">finite_exception</span>(code,number)?;
+            visited += <span class="tok-number">1</span>;
+        }
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(visited,<span class="tok-number">65536</span>);
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> number = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">255</span>;
+        <span class="tok-keyword">let</span> code = <span class="tok-number">1</span>+n%<span class="tok-number">127</span>;
+        <span class="tok-comment">// Measure the returned buffer as well as the borrowed local</span>
+        <span class="tok-comment">// in finite_exception. The compiler can inline the latter.</span>
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.len" title="Return the number of octets in the buffer." tabindex="-1"><span class="tok-method">len</span></a>(modbus.<a class="code-ref" href="../../../../module-modbus.html#modbus.exception" title="Set the high bit of a function from 1 through 127 and append a nonzero one-byte exception number." tabindex="-1"><span class="tok-method">exception</span></a>(code,number)?),<span class="tok-number">2</span>);
+        <span class="tok-method">finite_exception</span>(code,number)?;
+        <span class="tok-method">finite_exception</span>(<span class="tok-number">0</span>,number)?;
+        <span class="tok-method">finite_exception</span>(code,<span class="tok-number">0</span>)?;
+        <span class="tok-method">finite_exception</span>(code+<span class="tok-number">127</span>,number)?;
+        <span class="tok-method">finite_exception</span>(code,number+<span class="tok-number">255</span>)?;
+        <span class="tok-method">finite_exception</span>(<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>),n)
+    })
+}
+
+<span class="tok-comment">// Each origin is in 0..3 and each extent is in 1..3. Enumerate painted</span>
+<span class="tok-comment">// pixels independently of the rectangle library&#39;s edge comparisons.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_box</span>(<span class="tok-type">int</span> index) -&gt; layout.<span class="tok-type">Rect</span> {
+    layout.<a class="code-ref" href="../../../../module-layout.html#layout.Rect" title="Describe a rectangle by left, top, width and height."><span class="tok-type">Rect</span></a>(index%<span class="tok-number">3</span>,(index/<span class="tok-number">3</span>)%<span class="tok-number">3</span>,<span class="tok-number">1</span>+(index/<span class="tok-number">9</span>)%<span class="tok-number">2</span>,<span class="tok-number">1</span>+index/<span class="tok-number">18</span>)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_painted</span>(layout.<span class="tok-type">Rect</span> area, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> <span class="tok-number">0</span>..area.height {
+        <span class="tok-keyword">for</span> col <span class="tok-keyword">in</span> <span class="tok-number">0</span>..area.width {
+            <span class="tok-keyword">if</span> x == area.x+col &amp;&amp; y == area.y+row { <span class="tok-keyword">return</span> <span class="tok-number">true</span>; }
+        }
+    }
+    <span class="tok-number">false</span>
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_point</span>(layout.<span class="tok-type">Rect</span> first, layout.<span class="tok-type">Rect</span> last, <span class="tok-type">int</span> x, <span class="tok-type">int</span> y) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> back = <span class="tok-method">finite_painted</span>(first,x,y);
+    <span class="tok-keyword">let</span> front = <span class="tok-method">finite_painted</span>(last,x,y);
+    <span class="tok-keyword">let</span> wanted = <span class="tok-keyword">if</span> front { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-number">1</span>) } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> back { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">0</span>) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>() };
+    <span class="tok-keyword">if</span> layout.<a class="code-ref" href="../../../../module-layout.html#layout.contains" title="Test a position against both half-open axes of a valid rectangle."><span class="tok-method">contains</span></a>(first,x,y) != back || layout.<a class="code-ref" href="../../../../module-layout.html#layout.contains" title="Test a position against both half-open axes of a valid rectangle." tabindex="-1"><span class="tok-method">contains</span></a>(last,x,y) != front ||
+       layout.<a class="code-ref" href="../../../../module-layout.html#layout.hit" title="Search in reverse paint order, returning the last matching index or none()."><span class="tok-method">hit</span></a>([first,last],x,y) != wanted {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;overlap at </span><span class="tok-keyword">{</span>x<span class="tok-keyword">}</span><span class="tok-string">, </span><span class="tok-keyword">{</span>y<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_finite_hit_order</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> a <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">36</span> {
+        <span class="tok-keyword">for</span> b <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">36</span> {
+            <span class="tok-keyword">for</span> point <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">25</span> {
+                <span class="tok-method">finite_point</span>(<span class="tok-method">finite_box</span>(a),<span class="tok-method">finite_box</span>(b),point%<span class="tok-number">5</span>,point/<span class="tok-number">5</span>)?;
+                visited += <span class="tok-number">1</span>;
+            }
+        }
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(visited,<span class="tok-number">32400</span>);
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> area = <span class="tok-method">finite_box</span>(n%<span class="tok-number">36</span>);
+        <span class="tok-method">finite_point</span>(area,<span class="tok-method">finite_box</span>(<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">36</span>),<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">5</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">3</span>)%<span class="tok-number">5</span>)?;
+        <span class="tok-method">finite_point</span>(layout.<a class="code-ref" href="../../../../module-layout.html#layout.Rect" title="Describe a rectangle by left, top, width and height." tabindex="-1"><span class="tok-type">Rect</span></a>(n,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">1</span>),area,n,<span class="tok-number">0</span>)
+    })
+}
+
+<span class="tok-comment">// Vary one character at a fixed interior position, keeping all other</span>
+<span class="tok-comment">// bytes valid. The client call and response are local values, never sent.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_header</span>(http.<span class="tok-type">Call</span> call, http.<span class="tok-type">Reply</span> reply, <span class="tok-type">int</span> code) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> c = <span class="tok-string">&quot;&quot;</span>;
+    <a class="code-ref" href="../../../../module-core.html#text_push_codepoint" title="Append one Unicode scalar to a mutable text buffer."><span class="tok-method">text_push_codepoint</span></a>(c,code);
+    <span class="tok-keyword">let</span> token = <a class="code-ref" href="../../../../module-core.html#text_contains" title="Test for an exact, case-sensitive substring."><span class="tok-method">text_contains</span></a>(<span class="tok-string">&quot;!#$%&amp;&#39;*+-.^_\u{60}|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz&quot;</span>,c);
+    <span class="tok-keyword">let</span> value = code == <span class="tok-number">9</span> || (code &gt;= <span class="tok-number">32</span> &amp;&amp; code != <span class="tok-number">127</span>);
+    <span class="tok-keyword">let</span> field = <span class="tok-string">&quot;Xa&quot;</span>+c+<span class="tok-string">&quot;b&quot;</span>;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded." tabindex="-1"><span class="tok-method">is_ok</span></a>(http.<a class="code-ref" href="../../../../module-http.html#http.set_header" title="Replace a header by name, ignoring case."><span class="tok-method">set_header</span></a>(call,field,<span class="tok-string">&quot;v&quot;</span>)) != token ||
+       <a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded." tabindex="-1"><span class="tok-method">is_ok</span></a>(http.<a class="code-ref" href="../../../../module-http.html#http.with_header" title="Return an updated response with a header added or replaced."><span class="tok-method">with_header</span></a>(reply,field,<span class="tok-string">&quot;v&quot;</span>)) != token ||
+       <a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded." tabindex="-1"><span class="tok-method">is_ok</span></a>(http.<a class="code-ref" href="../../../../module-http.html#http.set_header" title="Replace a header by name, ignoring case." tabindex="-1"><span class="tok-method">set_header</span></a>(call,<span class="tok-string">&quot;X-Test&quot;</span>,field)) != value ||
+       <a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded." tabindex="-1"><span class="tok-method">is_ok</span></a>(http.<a class="code-ref" href="../../../../module-http.html#http.with_header" title="Return an updated response with a header added or replaced." tabindex="-1"><span class="tok-method">with_header</span></a>(reply,<span class="tok-string">&quot;X-Test&quot;</span>,field)) != value {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;HTTP field character </span><span class="tok-keyword">{</span>code<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_finite_header_ascii</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> call = http.<a class="code-ref" href="../../../../module-http.html#http.request" title="Start a reusable request."><span class="tok-method">request</span></a>(<span class="tok-string">&quot;GET&quot;</span>,<span class="tok-string">&quot;http://127.0.0.1/&quot;</span>)?;
+    <span class="tok-keyword">let</span> reply = http.<a class="code-ref" href="../../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string."><span class="tok-method">plain</span></a>(<span class="tok-number">200</span>,<span class="tok-string">&quot;&quot;</span>)?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> code <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">128</span> {
+        <span class="tok-method">finite_header</span>(call,reply,code)?;
+        visited += <span class="tok-number">4</span>;
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(visited,<span class="tok-number">512</span>);
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">local</span> = http.<a class="code-ref" href="../../../../module-http.html#http.request" title="Start a reusable request." tabindex="-1"><span class="tok-method">request</span></a>(<span class="tok-string">&quot;GET&quot;</span>,<span class="tok-keyword">f</span><span class="tok-string">&quot;http://127.0.0.1/</span><span class="tok-keyword">{</span>n<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>)?;
+        <span class="tok-keyword">let</span> response = http.<a class="code-ref" href="../../../../module-http.html#http.plain" title="Build a UTF-8 plain text response from a status and a string." tabindex="-1"><span class="tok-method">plain</span></a>(<span class="tok-number">200</span>,<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(n))?;
+        <span class="tok-method">finite_header</span>(<span class="tok-keyword">local</span>,response,n%<span class="tok-number">128</span>)?;
+        <span class="tok-method">finite_header</span>(<span class="tok-keyword">local</span>,response,<span class="tok-number">128</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">1920</span>)
+    })
+}
+
+<span class="tok-comment">// Read six samples of the two encoder lines. The oracle cancels opposite</span>
+<span class="tok-comment">// edges and drops both partial counts when the transition skips a phase.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_encoder</span>(<span class="tok-type">int</span> sequence, <span class="tok-type">int</span> edges) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> code = sequence;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> last = code % <span class="tok-number">4</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> state = devices.<a class="code-ref" href="../../../../module-devices.html#devices.encoder" title="Initialize the two lines and choose 1, 2 or 4 transitions per output step."><span class="tok-method">encoder</span></a>((last&amp;<span class="tok-number">2</span>)!=<span class="tok-number">0</span>,(last&amp;<span class="tok-number">1</span>)!=<span class="tok-number">0</span>,edges)?;
+    <span class="tok-keyword">let</span> forward = [<span class="tok-number">1</span>,<span class="tok-number">3</span>,<span class="tok-number">0</span>,<span class="tok-number">2</span>];
+    <span class="tok-keyword">let</span> reverse = [<span class="tok-number">2</span>,<span class="tok-number">0</span>,<span class="tok-number">3</span>,<span class="tok-number">1</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> up = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> down = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> index <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">6</span> {
+        code /= <span class="tok-number">4</span>;
+        <span class="tok-keyword">let</span> next = code % <span class="tok-number">4</span>;
+        <span class="tok-keyword">let</span> missed = (next ^ last) == <span class="tok-number">3</span>;
+        <span class="tok-keyword">if</span> missed {
+            up = <span class="tok-number">0</span>;
+            down = <span class="tok-number">0</span>;
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> forward[last] == next {
+            <span class="tok-keyword">if</span> down&gt;<span class="tok-number">0</span> { down-=<span class="tok-number">1</span>; } <span class="tok-keyword">else</span> { up+=<span class="tok-number">1</span>; }
+        } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> reverse[last] == next {
+            <span class="tok-keyword">if</span> up&gt;<span class="tok-number">0</span> { up-=<span class="tok-number">1</span>; } <span class="tok-keyword">else</span> { down+=<span class="tok-number">1</span>; }
+        }
+        <span class="tok-keyword">let</span> direction = <span class="tok-keyword">if</span> up==edges { devices.<span class="tok-type">Turn</span>::<span class="tok-type">Forward</span> }
+            <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> down==edges { devices.<span class="tok-type">Turn</span>::<span class="tok-type">Reverse</span> }
+            <span class="tok-keyword">else</span> { devices.<span class="tok-type">Turn</span>::<span class="tok-type">Still</span> };
+        <span class="tok-keyword">if</span> up==edges { up=<span class="tok-number">0</span>; }
+        <span class="tok-keyword">if</span> down==edges { down=<span class="tok-number">0</span>; }
+        <span class="tok-keyword">let</span> step = devices.<a class="code-ref" href="../../../../module-devices.html#devices.rotate" title="Count 00 → 01 → 11 → 10 → 00 as a forward cycle."><span class="tok-method">rotate</span></a>(state,(next&amp;<span class="tok-number">2</span>)!=<span class="tok-number">0</span>,(next&amp;<span class="tok-number">1</span>)!=<span class="tok-number">0</span>);
+        <span class="tok-keyword">if</span> step.turn!=direction || step.missed!=missed {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;encoder </span><span class="tok-keyword">{</span>sequence<span class="tok-keyword">}</span><span class="tok-string">, resolution </span><span class="tok-keyword">{</span>edges<span class="tok-keyword">}</span><span class="tok-string">, sample </span><span class="tok-keyword">{</span>index<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+        }
+        last = next;
+        state = step.encoder;
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+
+<span class="tok-comment">// Include a complete turn from every phase and every possible next sample.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_finite_encoder_steps</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> edges <span class="tok-keyword">in</span> [<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">4</span>] {
+        <span class="tok-keyword">for</span> sequence <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4096</span> {
+            <span class="tok-method">finite_encoder</span>(sequence,edges)?;
+            visited+=<span class="tok-number">1</span>;
+        }
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(visited,<span class="tok-number">12288</span>);
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> resolutions = [<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">4</span>];
+        <span class="tok-method">finite_encoder</span>(n%<span class="tok-number">4096</span>,resolutions[<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">3</span>])?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded." tabindex="-1"><span class="tok-method">is_ok</span></a>(devices.<a class="code-ref" href="../../../../module-devices.html#devices.encoder" title="Initialize the two lines and choose 1, 2 or 4 transitions per output step." tabindex="-1"><span class="tok-method">encoder</span></a>(<span class="tok-number">false</span>,<span class="tok-number">true</span>,n)),n==<span class="tok-number">1</span> || n==<span class="tok-number">2</span> || n==<span class="tok-number">4</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// The four digits in base three mean absent, programmed or erased.</span>
+<span class="tok-comment">// Keep a dense independent model. An absent patch digit preserves a</span>
+<span class="tok-comment">// previously programmed byte while an explicit erase replaces it.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_flash</span>(<span class="tok-type">int</span> code, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">result</span>&lt;(firmware.<span class="tok-type">Memory</span>,<span class="tok-type">list</span>&lt;<span class="tok-type">int</span>&gt;)&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> digits = code;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cells = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> parts = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;firmware.<span class="tok-type">Region</span>&gt;();
+    <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">4</span> {
+        <span class="tok-keyword">let</span> digit = digits%<span class="tok-number">3</span>;
+        digits /= <span class="tok-number">3</span>;
+        <span class="tok-keyword">let</span> value = <span class="tok-keyword">if</span> digit==<span class="tok-number">0</span> { <span class="tok-number">256</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> digit==<span class="tok-number">1</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">255</span> };
+        <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(cells,value);
+        <span class="tok-keyword">if</span> value!=<span class="tok-number">256</span> {
+            <span class="tok-keyword">let</span> data = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer." tabindex="-1"><span class="tok-method">from_octets</span></a>([value]),<span class="tok-string">&quot;flash byte&quot;</span>)?;
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(parts,firmware.<a class="code-ref" href="../../../../module-firmware.html#firmware.Region" title="Combine a starting byte address and a nonempty payload."><span class="tok-type">Region</span></a>(start+i,data));
+        }
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>((firmware.<a class="code-ref" href="../../../../module-firmware.html#firmware.image" title="Sort the regions, join adjacent ones and check that they do not overlap."><span class="tok-type">image</span></a>(parts,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>())?,cells))
+}
+
+<span class="tok-comment">// Define all original and replacement byte combinations at the top</span>
+<span class="tok-comment">// of the 32-bit address space. Check page order and untouched neighbors.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_patch</span>(<span class="tok-type">int</span> old, <span class="tok-type">int</span> patch, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> (original,before) = <span class="tok-method">finite_flash</span>(old,start)?;
+    <span class="tok-keyword">let</span> (update,after) = <span class="tok-method">finite_flash</span>(patch,start)?;
+    <span class="tok-keyword">for</span> width <span class="tok-keyword">in</span> [<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">4</span>] {
+        visited+=<span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;firmware.<span class="tok-type">Region</span>&gt;();
+        <span class="tok-keyword">for</span> page <span class="tok-keyword">in</span> <span class="tok-number">0</span>..(<span class="tok-number">4</span>/width) {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> values = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> changed = <span class="tok-number">false</span>;
+            <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..width {
+                <span class="tok-keyword">let</span> index = page*width+i;
+                <span class="tok-keyword">let</span> previous = <span class="tok-keyword">if</span> before[index]==<span class="tok-number">256</span> { <span class="tok-number">255</span> } <span class="tok-keyword">else</span> { before[index] };
+                <span class="tok-keyword">let</span> new = <span class="tok-keyword">if</span> after[index]==<span class="tok-number">256</span> { previous } <span class="tok-keyword">else</span> { after[index] };
+                <span class="tok-keyword">if</span> new!=previous { changed=<span class="tok-number">true</span>; }
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(values,new);
+            }
+            <span class="tok-keyword">if</span> changed {
+                <span class="tok-keyword">let</span> data = <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(buf.<a class="code-ref" href="../../../../module-bytes.html#bytes.from_octets" title="Convert a list of unsigned integers into a contiguous buffer." tabindex="-1"><span class="tok-method">from_octets</span></a>(values),<span class="tok-string">&quot;flash page&quot;</span>)?;
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(expected,firmware.<a class="code-ref" href="../../../../module-firmware.html#firmware.Region" title="Combine a starting byte address and a nonempty payload." tabindex="-1"><span class="tok-type">Region</span></a>(start+page*width,data));
+            }
+        }
+        <span class="tok-keyword">if</span> firmware.<a class="code-ref" href="../../../../module-firmware.html#firmware.changed_pages" title="Overlay a patch on the original contents of each touched page and return only pages whose bytes change."><span class="tok-method">changed_pages</span></a>(original,update,width,<span class="tok-number">255</span>)?!=expected {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;firmware </span><span class="tok-keyword">{</span>old<span class="tok-keyword">}</span><span class="tok-string">, patch </span><span class="tok-keyword">{</span>patch<span class="tok-keyword">}</span><span class="tok-string">, page </span><span class="tok-keyword">{</span>width<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+        }
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(visited)
+}
+
+<span class="tok-comment">// The highest possible page ends exactly at the exclusive address limit.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_finite_flash_pages</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> old <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">81</span> {
+        <span class="tok-keyword">for</span> patch <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">81</span> {
+            visited += <span class="tok-method">finite_patch</span>(old,patch,<span class="tok-number">0xfffffffc</span>)?;
+        }
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(visited,<span class="tok-number">19683</span>);
+    <span class="tok-method">trials</span>(|n| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">finite_patch</span>(n%<span class="tok-number">81</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">81</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)&amp;<span class="tok-number">0xfffffffc</span>)?,<span class="tok-number">3</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// A cell stores its original coordinates as decimal digits. Recover them</span>
+<span class="tok-comment">// with the inverse permutation, independently of tensor stride arithmetic.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_tensor</span>(<span class="tok-type">int</span> shape, <span class="tok-type">int</span> order) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> dims = [<span class="tok-number">1</span>+shape%<span class="tok-number">3</span>,<span class="tok-number">1</span>+(shape/<span class="tok-number">3</span>)%<span class="tok-number">3</span>,<span class="tok-number">1</span>+shape/<span class="tok-number">9</span>];
+    <span class="tok-keyword">let</span> axes = [[<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>],[<span class="tok-number">0</span>,<span class="tok-number">2</span>,<span class="tok-number">1</span>],[<span class="tok-number">1</span>,<span class="tok-number">0</span>,<span class="tok-number">2</span>],[<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">0</span>],[<span class="tok-number">2</span>,<span class="tok-number">0</span>,<span class="tok-number">1</span>],[<span class="tok-number">2</span>,<span class="tok-number">1</span>,<span class="tok-number">0</span>]];
+    <span class="tok-keyword">let</span> pick = axes[order];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> data = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">f64</span>&gt;();
+    <span class="tok-keyword">for</span> a <span class="tok-keyword">in</span> <span class="tok-number">0</span>..dims[<span class="tok-number">0</span>] {
+        <span class="tok-keyword">for</span> b <span class="tok-keyword">in</span> <span class="tok-number">0</span>..dims[<span class="tok-number">1</span>] {
+            <span class="tok-keyword">for</span> c <span class="tok-keyword">in</span> <span class="tok-number">0</span>..dims[<span class="tok-number">2</span>] { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(data,math.<a class="code-ref" href="../../../../module-math.html#math.real" title="Convert an unsigned integer to f64."><span class="tok-method">real</span></a>(a*<span class="tok-number">100</span>+b*<span class="tok-number">10</span>+c)); }
+        }
+    }
+    <span class="tok-keyword">let</span> source = tensor.<a class="code-ref" href="../../../../module-tensor.html#tensor.create" title="Build from a shape and an exact number of flat values."><span class="tok-method">create</span></a>(dims,data)?;
+    <span class="tok-keyword">let</span> view = tensor.<a class="code-ref" href="../../../../module-tensor.html#tensor.permute" title="Specify the source axis for each output axis, using each exactly once."><span class="tok-method">permute</span></a>(source,pick)?;
+    <span class="tok-keyword">let</span> sizes = [dims[pick[<span class="tok-number">0</span>]],dims[pick[<span class="tok-number">1</span>]],dims[pick[<span class="tok-number">2</span>]]];
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(tensor.<a class="code-ref" href="../../../../module-tensor.html#tensor.shape" title="Return the ordered list of dimensions."><span class="tok-method">shape</span></a>(view),sizes);
+    <span class="tok-keyword">for</span> index <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">66</span> {
+        visited+=<span class="tok-number">1</span>;
+        <span class="tok-keyword">let</span> point = <span class="tok-keyword">if</span> index==<span class="tok-number">64</span> { <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;() } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> index==<span class="tok-number">65</span> { [<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>] }
+            <span class="tok-keyword">else</span> { [index%<span class="tok-number">4</span>,(index/<span class="tok-number">4</span>)%<span class="tok-number">4</span>,index/<span class="tok-number">16</span>] };
+        <span class="tok-keyword">let</span> read = tensor.<a class="code-ref" href="../../../../module-tensor.html#tensor.at" title="Read one value."><span class="tok-method">at</span></a>(view,point);
+        <span class="tok-keyword">let</span> write = tensor.<a class="code-ref" href="../../../../module-tensor.html#tensor.with_value" title="Replace a single element."><span class="tok-method">with_value</span></a>(view,point,<span class="tok-number">999f64</span>);
+        <span class="tok-keyword">if</span> index&gt;=<span class="tok-number">64</span> || point[<span class="tok-number">0</span>]&gt;=sizes[<span class="tok-number">0</span>] || point[<span class="tok-number">1</span>]&gt;=sizes[<span class="tok-number">1</span>] || point[<span class="tok-number">2</span>]&gt;=sizes[<span class="tok-number">2</span>] {
+            <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#is_some" title="Test whether an option contains a value."><span class="tok-method">is_some</span></a>(read) || <a class="code-ref" href="../../../../module-core.html#is_ok" title="Test whether a result succeeded." tabindex="-1"><span class="tok-method">is_ok</span></a>(write) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;tensor accepted </span><span class="tok-keyword">{</span>shape<span class="tok-keyword">}</span><span class="tok-string">, </span><span class="tok-keyword">{</span>order<span class="tok-keyword">}</span><span class="tok-string">, </span><span class="tok-keyword">{</span>index<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>); }
+        } <span class="tok-keyword">else</span> {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> cell = [<span class="tok-number">0</span>,<span class="tok-number">0</span>,<span class="tok-number">0</span>];
+            <span class="tok-keyword">for</span> axis,choice <span class="tok-keyword">in</span> pick { cell[choice] = point[axis]; }
+            <span class="tok-keyword">let</span> expected = <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(math.<a class="code-ref" href="../../../../module-math.html#math.real" title="Convert an unsigned integer to f64." tabindex="-1"><span class="tok-method">real</span></a>(<span class="tok-number">100</span>*cell[<span class="tok-number">0</span>]+<span class="tok-number">10</span>*cell[<span class="tok-number">1</span>]+cell[<span class="tok-number">2</span>]));
+            <span class="tok-keyword">let</span> updated = write?;
+            <span class="tok-keyword">if</span> read!=expected || tensor.<a class="code-ref" href="../../../../module-tensor.html#tensor.at" title="Read one value." tabindex="-1"><span class="tok-method">at</span></a>(view,point)!=expected || tensor.<a class="code-ref" href="../../../../module-tensor.html#tensor.at" title="Read one value." tabindex="-1"><span class="tok-method">at</span></a>(updated,point)!=<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">999f64</span>) {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;tensor value </span><span class="tok-keyword">{</span>shape<span class="tok-keyword">}</span><span class="tok-string">, </span><span class="tok-keyword">{</span>order<span class="tok-keyword">}</span><span class="tok-string">, </span><span class="tok-keyword">{</span>index<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+            }
+        }
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(tensor.<a class="code-ref" href="../../../../module-tensor.html#tensor.data" title="Return a flat snapshot for a file, a chart or a matrix."><span class="tok-method">data</span></a>(source),data);
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(visited)
+}
+
+<span class="tok-comment">// Exercise every axis order, each valid cell, every immediate edge and</span>
+<span class="tok-comment">// both rank errors for all positive three-axis shapes up to 3 × 3 × 3.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_finite_tensor_indices</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> shape <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">27</span> {
+        <span class="tok-keyword">for</span> order <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">6</span> {
+            visited += <span class="tok-method">finite_tensor</span>(shape,order)?;
+        }
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(visited,<span class="tok-number">10692</span>);
+    <span class="tok-method">trials</span>(|n| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">finite_tensor</span>(n%<span class="tok-number">27</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">6</span>)?,<span class="tok-number">66</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Enumerate strings of length zero through three over one scalar of</span>
+<span class="tok-comment">// each UTF-8 width. The enumeration bounds give the length directly.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">finite_caret</span>(<span class="tok-type">int</span> code, <span class="tok-type">int</span> start) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">int</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">let</span> alphabet = [<span class="tok-string">&quot;A&quot;</span>,<span class="tok-string">&quot;β&quot;</span>,<span class="tok-string">&quot;雪&quot;</span>,<span class="tok-string">&quot;🌱&quot;</span>];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> value = <span class="tok-string">&quot;&quot;</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> digits = code;
+    <span class="tok-keyword">while</span> digits&gt;<span class="tok-number">0</span> {
+        digits-=<span class="tok-number">1</span>;
+        value+=alphabet[digits%<span class="tok-number">4</span>];
+        digits/=<span class="tok-number">4</span>;
+    }
+    <span class="tok-keyword">let</span> length = <span class="tok-keyword">if</span> code==<span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> code&lt;<span class="tok-number">5</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> code&lt;<span class="tok-number">21</span> { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">3</span> };
+    <span class="tok-keyword">let</span> model = forms.<a class="code-ref" href="../../../../module-forms.html#forms.create" title="Validate up to 4,096 unique fields."><span class="tok-method">create</span></a>([forms.<a class="code-ref" href="../../../../module-forms.html#forms.memo" title="Use the same length rules with tabs and newlines allowed."><span class="tok-method">memo</span></a>(<span class="tok-string">&quot;m&quot;</span>,<span class="tok-string">&quot;Message&quot;</span>,<span class="tok-string">&quot;月\n&quot;</span>+value,<span class="tok-number">5</span>)])?;
+    <span class="tok-keyword">let</span> panel = ui.<a class="code-ref" href="../../../../module-ui.html#ui.panel" title="Pair a form with controls."><span class="tok-method">panel</span></a>(model,[ui.<a class="code-ref" href="../../../../module-ui.html#ui.control" title="Place a named form field in a rectangle."><span class="tok-method">control</span></a>(<span class="tok-string">&quot;m&quot;</span>,layout.<a class="code-ref" href="../../../../module-layout.html#layout.Rect" title="Describe a rectangle by left, top, width and height." tabindex="-1"><span class="tok-type">Rect</span></a>(<span class="tok-number">1</span>,<span class="tok-number">1</span>,<span class="tok-number">100</span>,<span class="tok-number">10</span>))])?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> lines = ui.<a class="code-ref" href="../../../../module-ui.html#ui.lines" title="Return visible text, selection intervals and a relative caret for fixed-width drawing."><span class="tok-method">lines</span></a>(panel,<span class="tok-string">&quot;m&quot;</span>,<span class="tok-number">4</span>,<span class="tok-number">2</span>)?;
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(lines)!=<span class="tok-number">2</span> || lines[<span class="tok-number">0</span>].value!=<span class="tok-string">&quot;月&quot;</span> || lines[<span class="tok-number">1</span>].value!=value || lines[<span class="tok-number">1</span>].start!=<span class="tok-number">2</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;memo rows </span><span class="tok-keyword">{</span>code<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+    <span class="tok-comment">// A caller can rebase a memo row in a much larger document.</span>
+    lines[<span class="tok-number">1</span>].start = start;
+    <span class="tok-keyword">for</span> row <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-type">MAX_INT</span>] {
+        <span class="tok-keyword">for</span> col <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>,<span class="tok-number">3</span>,<span class="tok-number">4</span>,<span class="tok-type">MAX_INT</span>] {
+            visited+=<span class="tok-number">1</span>;
+            <span class="tok-keyword">let</span> width = <span class="tok-keyword">if</span> row==<span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { length };
+            <span class="tok-keyword">let</span> skip = <span class="tok-keyword">if</span> row&gt;<span class="tok-number">1</span> || col&gt;width { width } <span class="tok-keyword">else</span> { col };
+            <span class="tok-keyword">let</span> base = <span class="tok-keyword">if</span> row==<span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { start };
+            <span class="tok-keyword">let</span> expected = <span class="tok-keyword">if</span> base&gt;<span class="tok-type">MAX_INT</span>-skip { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(base+skip) };
+            <span class="tok-keyword">if</span> ui.<a class="code-ref" href="../../../../module-ui.html#ui.line_index" title="Map a visible column and row to the original scalar offset."><span class="tok-method">line_index</span></a>(lines,col,row)!=expected {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;caret </span><span class="tok-keyword">{</span>code<span class="tok-keyword">}</span><span class="tok-string">, offset </span><span class="tok-keyword">{</span>start<span class="tok-keyword">}</span><span class="tok-string">, row </span><span class="tok-keyword">{</span>row<span class="tok-keyword">}</span><span class="tok-string">, column </span><span class="tok-keyword">{</span>col<span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+            }
+        }
+    }
+    <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(visited)
+}
+
+<span class="tok-comment">// Include offsets that make the clamped result overflow by one or two.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_finite_caret_offsets</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> visited = <span class="tok-number">0</span>;
+    <span class="tok-keyword">for</span> start <span class="tok-keyword">in</span> [<span class="tok-number">2</span>,<span class="tok-number">7</span>,<span class="tok-type">MAX_INT</span>-<span class="tok-number">3</span>,<span class="tok-type">MAX_INT</span>-<span class="tok-number">2</span>,<span class="tok-type">MAX_INT</span>-<span class="tok-number">1</span>,<span class="tok-type">MAX_INT</span>] {
+        <span class="tok-keyword">for</span> code <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">85</span> {
+            visited += <span class="tok-method">finite_caret</span>(code,start)?;
+        }
+    }
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(visited,<span class="tok-number">12240</span>);
+    <span class="tok-method">trials</span>(|n| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(ui.<a class="code-ref" href="../../../../module-ui.html#ui.line_index" title="Map a visible column and row to the original scalar offset." tabindex="-1"><span class="tok-method">line_index</span></a>(<a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;ui.<span class="tok-type">Line</span>&gt;(),n,n),<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">finite_caret</span>(<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">85</span>,n)?,<span class="tok-number">24</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

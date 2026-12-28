@@ -1,0 +1,38 @@
+use std webapp as w;
+use std json;
+
+json strict struct Item(int code, text label);
+json strict struct Delivery(list<Item> items);
+
+fn main() -> result<unit> {
+    let code = w.json_scalar(w.Format::Unsigned,1,~0)?;
+    let label = w.json_scalar(w.Format::String,1,48)?;
+    let item = w.json_object([w.Member("code",true,code),w.Member("label",true,label)])?;
+    let delivery = w.json_object([w.Member("items",true,w.json_array(item,1,8)?)])?;
+    let body = w.Document("delivery",delivery,4096,26);
+    let codes = w.Document("saved",w.json_array(code,1,8)?,200,9);
+
+    let route = w.Route("save","POST","/deliveries");
+    let base = w.service([w.Endpoint(route,[],0)])?;
+    let declared = w.responses(base,"save",[w.Response(201,"Created",[],0)])?;
+    let incoming = w.request_document(declared,"save",body)?;
+    let api = w.response_document(incoming,"save",201,codes)?;
+
+    let items = [Item(17,"Paper"),Item(23,"Ink")];
+    let raw = json.encode_record(Delivery(items))?;
+    w.validate_document(body,raw)?;
+    let mut input = w.arguments();
+    put(input.strings,"delivery",raw);
+    let call = w.receive(api,w.client(api,"save",input)?)?;
+    let data = option_ok_or(map_get(call.args.strings,"delivery"),"missing delivery")?;
+    let received = json.decode::<Delivery>(data)?;
+    print(received.items[1].label);
+
+    let mut output = w.arguments();
+    let ids = [for row in received.items { row.code }];
+    put(output.strings,"saved",json.encode_record(ids)?);
+    let reply = w.reply(api,call.name,201,output)?;
+    let answer = w.decode_reply(api,"save",reply)?;
+    print(option_ok_or(map_get(answer.strings,"saved"),"missing reply")?);
+    ok(())
+}

@@ -1,0 +1,20 @@
+use std http_stream as wire;
+use std sse;
+
+fn main() -> result<unit> {
+    let empty = sse.history("pier",12,4096)?;
+    let one = sse.publish(empty,"tide","low")?;
+    let both = sse.publish(one,"tide","rising")?;
+    let request = wire.parse(b"GET /events HTTP/1.1\r\nHost: pier\r\nLast-Event-ID: pier:1\r\n\r\n",0)?;
+    let stream = wire.Subscription(|cursor,i| {
+        if i == 0 && cursor == "pier:1" { return ok(some(both)); }
+        ok(none())
+    });
+    let headers = wire.begin(wire.subscribe(request,4,stream)?,false,0)?;
+    let frame = option_ok_or(wire.next(headers)?,"no event")?;
+    let expected = sse.block("tide","rising",some("pier:2"))?;
+    if frame.data == wire.chunk(expected)? { print("resumed"); }
+    let end = option_ok_or(wire.next(frame)?,"no end")?;
+    if end.data == wire.finish() { print("finished"); }
+    ok(())
+}

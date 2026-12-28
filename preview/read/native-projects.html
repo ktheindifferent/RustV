@@ -19,7 +19,45 @@
 <nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
 <a href="../index.html#guide/native-projects" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
-<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Porting a Cargo project</div><h1 id="porting-a-cargo-project">Porting a Cargo project</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#import-and-verify" class="depth-2">Import and verify</a><a href="#local-dependencies-and-stable-build-paths" class="depth-2">Local dependencies and stable build paths</a><a href="#pin-dependencies-before-building" class="depth-2">Pin dependencies before building</a><a href="#reuse-unit-test-dependencies" class="depth-2">Reuse unit test dependencies</a><a href="#reuse-compiled-dependencies" class="depth-2">Reuse compiled dependencies</a><a href="#reuse-a-pack-after-version-changes" class="depth-3">Reuse a pack after version changes</a><a href="#dependency-pack-contents-and-limits" class="depth-3">Dependency pack contents and limits</a><a href="#smaller-development-binaries" class="depth-3">Smaller development binaries</a><a href="#platform-library-inputs" class="depth-3">Platform library inputs</a><a href="#precompile-workspace-libraries" class="depth-3">Precompile workspace libraries</a><a href="#show-editor-locations" class="depth-2">Show editor locations</a><a href="#replace-a-module" class="depth-2">Replace a module</a><a href="#work-with-borrowed-bytes" class="depth-2">Work with borrowed bytes</a><a href="#combine-borrowed-input-with-text-and-callbacks" class="depth-3">Combine borrowed input with text and callbacks</a><a href="#native-profile" class="depth-2">Native profile</a></nav></details>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow">Build / Porting a Cargo project</div><h1 id="native-rustv-programs-and-cargo-projects">Native RustV programs and Cargo projects</h1><details class="chapter-menu"><summary>On this page</summary><nav><a href="#build-a-native-rustv-program" class="depth-2">Build a native RustV program</a><a href="#porting-a-cargo-project" class="depth-2">Porting a Cargo project</a><a href="#import-and-verify" class="depth-2">Import and verify</a><a href="#local-dependencies-and-stable-build-paths" class="depth-2">Local dependencies and stable build paths</a><a href="#pin-dependencies-before-building" class="depth-2">Pin dependencies before building</a><a href="#reuse-unit-test-dependencies" class="depth-2">Reuse unit test dependencies</a><a href="#reuse-compiled-dependencies" class="depth-2">Reuse compiled dependencies</a><a href="#reuse-a-pack-after-version-changes" class="depth-3">Reuse a pack after version changes</a><a href="#dependency-pack-contents-and-limits" class="depth-3">Dependency pack contents and limits</a><a href="#smaller-development-binaries" class="depth-3">Smaller development binaries</a><a href="#platform-library-inputs" class="depth-3">Platform library inputs</a><a href="#precompile-workspace-libraries" class="depth-3">Precompile workspace libraries</a><a href="#show-editor-locations" class="depth-2">Show editor locations</a><a href="#replace-a-module" class="depth-2">Replace a module</a><a href="#work-with-borrowed-bytes" class="depth-2">Work with borrowed bytes</a><a href="#combine-borrowed-input-with-text-and-callbacks" class="depth-3">Combine borrowed input with text and callbacks</a><a href="#native-profile" class="depth-2">Native profile</a></nav></details>
+<h2 id="build-a-native-rustv-program">Build a native RustV program</h2>
+<p>Use <code>build --native-host</code> for a tool that needs native platform types,
+system bindings or explicit control of its entry point. The SDK links
+<code>rustv_std</code> and <code>rustv_modules</code> and uses the importer beside the compiler.
+A Cargo manifest and the game SDK are optional.</p>
+<p>Save this file as <code>count.rv</code>. The first line selects the native profile.
+The program uses the SDK's JSON decoder and the RustV runtime.</p>
+<pre><code tabindex="0" class="language-text">use rust native;
+
+fn count() -&gt; result&lt;int, text&gt; {
+    rustv_std::block_on(rustv_modules::json::rv_decode::&lt;u64&gt;(&quot;42&quot;.into()))
+}
+
+fn main() -&gt; result&lt;(), text&gt; {
+    println!(&quot;{}&quot;, count()?);
+    ok(())
+}
+
+#[test]
+fn reads_number() {
+    assert_eq!(count().unwrap(), 42);
+}
+</code></pre>
+<pre><code tabindex="0" class="language-sh">rustv build --native-host count.rv -o count
+./count
+rustv build --native-host count.rv --test -o count-tests
+./count-tests
+</code></pre>
+<p>The program prints <code>42</code>. For a directory build, pass the directory name
+and put the entry point in <code>main.rv</code>. Use <code>mod limits;</code> to load a sibling
+<code>limits.rv</code>. An ordinary synchronous function <code>fn limit(int n) -&gt; int</code> in
+that file is available as <code>limits::rustv::rv_limit(n)</code>. Keep outputs
+outside the source tree and rebuild the complete directory after editing
+a sibling. Native code can use unsafe platform operations. Review the
+lifetime, bounds and ownership rules of each foreign call.</p>
+<p>Use the <a href="lantern.html#build-with-the-rustv-engine-modules">Lantern and SDL host builds</a>
+when the entry point needs the engine or SDL bindings.</p>
+<h2 id="porting-a-cargo-project">Porting a Cargo project</h2>
 <p>Use <code>rustv1 project</code> to migrate a Cargo tree incrementally. Each module can
 use ordinary synchronous RustV or the explicit native profile. This workflow
 keeps Cargo dependencies, platform bindings, build scripts and the existing
@@ -67,9 +105,22 @@ files, preserve executable permissions and skip <code>.git</code>, <code>.rustv<
 source names is an error. Check the input for private data before sharing
 an output tree. Use <code>project emit port -o generated --modules-only</code> to
 generate just the source modules without copying assets.</p>
-<p><code>verify</code> exercises lowering without running Cargo. It checks source syntax
-and conversion, while <code>check</code>, <code>test</code>, <code>build</code> and <code>run</code> invoke real Cargo
-commands. As with Cargo itself, use these commands with trusted projects.
+<p><code>verify</code> exercises lowering without running Cargo. With the
+<a href="lantern.html#build-a-standalone-game-sdk">standalone Lantern SDK</a> it checks
+native declarations and compiles synchronous helpers with the adjacent
+compiler. A successful check reports both module counts. A failed check
+lists translation errors by source path. No generated tree is written.
+Build the application to check native types and linkage. The same worker
+limit applies to verification and module emission in the standalone kit.</p>
+<p>Choose a directory of independent modules. Files that share declarations
+in a single compilation unit must be passed to the compiler together.
+For example, from a RustV checkout with its SDL submodule initialized,
+check the adapters as a project and the portable kernels as one unit.</p>
+<pre><code tabindex="0" class="language-sh">rustv1 project verify stdlib/rustv-sdl/port/adapter
+rustv1 emit-sync --slices stdlib/rustv-sdl/port/src/*.rv -o build/sdl-kernels.rs
+</code></pre>
+<p>The full importer also provides <code>check</code>, <code>test</code>, <code>build</code> and <code>run</code> through
+Cargo. As with Cargo itself, use these commands with trusted projects.
 Arguments after the first <code>--</code> go to Cargo. The cache is in <code>port/.rustv/target</code>.
 To choose a different cache, pass Cargo an absolute <code>--target-dir</code>. The
 driver scopes this option to the outer build, so a test that builds another
@@ -625,8 +676,42 @@ slice. A returned window cannot outlive its input.</p>
 Keep functions for C or <code>--slices</code> in a separate module with exportable
 signatures. The C interface still accepts its fixed set of value types.</p>
 <h2 id="native-profile">Native profile</h2>
-<p>Native functions use type-first parameters and fields wherever supported.
-Type aliases include <code>int</code> for <code>u64</code>, <code>text</code> for <code>String</code>, <code>list&lt;T&gt;</code> for
+<p>Write the type before a function parameter or named field. This works
+in structs, unions and enum variants, including declarations with a
+<code>where</code> clause. Tuple fields have only types. Construct and match a
+variant by its field names.</p>
+<p>Save this example as <code>reading.rv</code>.</p>
+<pre><code tabindex="0" class="language-text">use rust native;
+
+enum Reading&lt;T&gt; where T: Copy {
+    Offline,
+    Sample { int sensor, T value },
+    Pair(T, T),
+}
+
+fn sample(Reading&lt;u16&gt; reading) -&gt; option&lt;(int, u16)&gt; {
+    match reading {
+        Reading::Sample { sensor, value } =&gt; some((sensor, value)),
+        Reading::Pair(first, _) =&gt; some((0, first)),
+        Reading::Offline =&gt; none(),
+    }
+}
+
+fn main() {
+    let reading = Reading::Sample { sensor: 7, value: 42 };
+    assert_eq!(sample(reading), Some((7, 42)));
+    assert_eq!(sample(Reading::Pair(5, 6)), Some((0, 5)));
+    assert_eq!(sample(Reading::Offline), None);
+}
+</code></pre>
+<p>Run <code>rustv project lower reading.rv</code> to see the generated source. The
+<code>sensor</code> field becomes <code>sensor: u64</code>. The expressions in the match keep
+their original names. A field already written as <code>sensor: int</code> is also
+accepted. Use the native spelling inside macros such as <code>assert_eq!</code>.</p>
+<p>The same rule applies to <code>union Word { int number, [u8; 8] bytes }</code>.
+Reading a union field still requires an unsafe block. Prefer a tagged
+enum when the consumer needs to know which value is present.</p>
+<p>Type aliases include <code>int</code> for <code>u64</code>, <code>text</code> for <code>String</code>, <code>list&lt;T&gt;</code> for
 <code>Vec&lt;T&gt;</code>, <code>map&lt;K,V&gt;</code> for <code>BTreeMap&lt;K,V&gt;</code>, <code>set&lt;T&gt;</code> for <code>BTreeSet&lt;T&gt;</code>,
 <code>option&lt;T&gt;</code> for <code>Option&lt;T&gt;</code> and <code>result&lt;T,E&gt;</code> for <code>Result&lt;T,E&gt;</code>.
 Calls include <code>len(items)</code>, <a href="module-core.html#push"><code>push(items, value)</code></a>, <a href="module-core.html#some"><code>some(value)</code></a>, <a href="module-core.html#none"><code>none()</code></a>,

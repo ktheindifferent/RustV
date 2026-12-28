@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/parquet_fixture.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/contracts/parquet_fixture.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-parquet-pages">← Run contract tests</a></div><h1 class="read-file">tests/contracts/parquet_fixture.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> rust native;
+<span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">//! Use the linked SDK&#39;s actual storage adapter and private test files.</span>
+<span class="tok-keyword">use</span> rustv_std::prelude::*;
+mod host {
+    <span class="tok-keyword">use</span> rustv_parquet::storage::{<span class="tok-type">Reader</span>, <span class="tok-type">Record</span>, <span class="tok-type">Writer</span>};
+    <span class="tok-keyword">use</span> <span class="tok-keyword">std</span>::{fs::<span class="tok-type">File</span>, io::{<span class="tok-type">Seek</span>, <span class="tok-type">SeekFrom</span>, <span class="tok-type">Write</span>}, <a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>::{<span class="tok-type">Path</span>, <span class="tok-type">PathBuf</span>}};
+
+    <span class="tok-comment">// Report a short iterator as a contract error, even if no read failed.</span>
+    <span class="tok-keyword">fn</span> <span class="tok-method">row</span>(&amp;<span class="tok-keyword">mut</span> <span class="tok-type">Reader</span> rows) -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">Record</span>, <span class="tok-type">text</span>&gt; {
+        <span class="tok-method">ok_or</span>(rows.<span class="tok-method">next</span>(), <span class="tok-string">&quot;missing storage record&quot;</span>)?
+    }
+
+    <span class="tok-comment">// Failed projections must not be silently widened to whole records.</span>
+    <span class="tok-keyword">fn</span> <span class="tok-method">validate</span>(&amp;<span class="tok-type">Path</span> input, &amp;<span class="tok-type">Path</span> output, &amp;<span class="tok-type">Path</span> other, &amp;str key) -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> source = <span class="tok-type">Reader</span>::<span class="tok-method">open</span>(input)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> foreign = <span class="tok-type">Reader</span>::<span class="tok-method">open</span>(other)?;
+        <span class="tok-keyword">let</span> schema = source.<span class="tok-method">schema</span>();
+        <span class="tok-keyword">if</span> source.<span class="tok-method">rows</span>() != <span class="tok-number">2</span> || schema == foreign.<span class="tok-method">schema</span>()
+            || format!(<span class="tok-string">&quot;{schema:?}&quot;</span>) != r#<span class="tok-string">&quot;[&quot;</span>key<span class="tok-string">&quot;, &quot;</span>note<span class="tok-string">&quot;, &quot;</span>count<span class="tok-string">&quot;, &quot;</span>enabled<span class="tok-string">&quot;]&quot;</span>#
+            || <a class="code-ref" href="../../../module-core.html#is_some" title="Test whether an option contains a value."><span class="tok-method">is_some</span></a>(source.<span class="tok-method">property</span>(<span class="tok-string">&quot;copied&quot;</span>)?) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected Parquet schema, metadata or row count&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">for</span> name <span class="tok-keyword">in</span> [<span class="tok-string">&quot;missing&quot;</span>,<span class="tok-string">&quot;note&quot;</span>,<span class="tok-string">&quot;count&quot;</span>,<span class="tok-string">&quot;enabled&quot;</span>] {
+            <span class="tok-keyword">if</span> <span class="tok-type">Reader</span>::<span class="tok-method">open</span>(input)?.<span class="tok-method">project_text</span>(&amp;[name]).<span class="tok-method">is_ok</span>() {
+                <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;accepted a missing, nullable or non-text projection&quot;</span>.<span class="tok-method">into</span>());
+            }
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> partial = <span class="tok-type">Reader</span>::<span class="tok-method">open</span>(input)?.<span class="tok-method">project_text</span>(&amp;[<span class="tok-string">&quot;key&quot;</span>,<span class="tok-string">&quot;key&quot;</span>])?;
+        <span class="tok-keyword">let</span> projected = <span class="tok-method">row</span>(&amp;<span class="tok-keyword">mut</span> partial)?;
+        <span class="tok-keyword">let</span> full = <span class="tok-method">row</span>(&amp;<span class="tok-keyword">mut</span> source)?;
+        <span class="tok-keyword">if</span> projected.<span class="tok-type">text</span>(<span class="tok-string">&quot;key&quot;</span>)? != key || full.<span class="tok-type">text</span>(<span class="tok-string">&quot;key&quot;</span>)? != key
+            || full.<span class="tok-type">text</span>(<span class="tok-string">&quot;count&quot;</span>).<span class="tok-method">is_ok</span>() || full.<span class="tok-type">text</span>(<span class="tok-string">&quot;missing&quot;</span>).<span class="tok-method">is_ok</span>()
+            || full.<span class="tok-type">text</span>(<span class="tok-string">&quot;note&quot;</span>).<span class="tok-method">is_ok</span>() || projected.<span class="tok-method">same_data</span>(&amp;full) || full.<span class="tok-method">same_data</span>(&amp;projected) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;lost distinction between full and projected records&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">if</span> <span class="tok-method">row</span>(&amp;<span class="tok-keyword">mut</span> partial)?.<span class="tok-type">text</span>(<span class="tok-string">&quot;note&quot;</span>).<span class="tok-method">is_ok</span>() || <a class="code-ref" href="../../../module-core.html#is_some" title="Test whether an option contains a value." tabindex="-1"><span class="tok-method">is_some</span></a>(partial.<span class="tok-method">next</span>()) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;read an unselected cell or a trailing row&quot;</span>.<span class="tok-method">into</span>());
+        }
+
+        <span class="tok-comment">// Neither an advanced cursor nor a stale tail may be overwritten.</span>
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stale = <span class="tok-type">File</span>::<span class="tok-method">create</span>(output).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+        stale.<span class="tok-method">seek</span>(<span class="tok-type">SeekFrom</span>::<span class="tok-type">Start</span>(<span class="tok-number">3</span>)).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+        <span class="tok-keyword">if</span> <span class="tok-type">Writer</span>::<span class="tok-method">new</span>(stale, schema.<span class="tok-method">clone</span>(), <span class="tok-string">&quot;copied&quot;</span>, key).<span class="tok-method">is_ok</span>() {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;accepted a nonzero cursor&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stale = <span class="tok-type">File</span>::<span class="tok-method">create</span>(output).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+        stale.<span class="tok-method">write_all</span>(b<span class="tok-string">&quot;previous&quot;</span>).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+        stale.<span class="tok-method">rewind</span>().<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+        <span class="tok-keyword">if</span> <span class="tok-type">Writer</span>::<span class="tok-method">new</span>(stale, schema.<span class="tok-method">clone</span>(), <span class="tok-string">&quot;copied&quot;</span>, key).<span class="tok-method">is_ok</span>()
+            || <span class="tok-keyword">std</span>::fs::<span class="tok-method">read</span>(output).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())? != b<span class="tok-string">&quot;previous&quot;</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;changed a nonempty destination&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> file = <span class="tok-type">File</span>::<span class="tok-method">create</span>(output).<span class="tok-method">map_err</span>(|e| e.<span class="tok-method">to_string</span>())?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> writer = <span class="tok-type">Writer</span>::<span class="tok-method">new</span>(file, schema, <span class="tok-string">&quot;copied&quot;</span>, key)?;
+        <span class="tok-keyword">if</span> writer.<span class="tok-method">write</span>(projected).<span class="tok-method">is_ok</span>() || writer.<span class="tok-method">write</span>(<span class="tok-method">row</span>(&amp;<span class="tok-keyword">mut</span> foreign)?).<span class="tok-method">is_ok</span>() {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;accepted a partial or incompatible row&quot;</span>.<span class="tok-method">into</span>());
+        }
+        writer.<span class="tok-method">write</span>(full)?;
+        writer.<span class="tok-method">write</span>(<span class="tok-method">row</span>(&amp;<span class="tok-keyword">mut</span> source)?)?;
+        <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#is_some" title="Test whether an option contains a value." tabindex="-1"><span class="tok-method">is_some</span></a>(source.<span class="tok-method">next</span>()) { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;extra source row&quot;</span>.<span class="tok-method">into</span>()); }
+        <span class="tok-method">drop</span>(writer.<span class="tok-method">finish</span>()?);
+
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> after = <span class="tok-type">Reader</span>::<span class="tok-method">open</span>(output)?;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> before = <span class="tok-type">Reader</span>::<span class="tok-method">open</span>(input)?;
+        <span class="tok-keyword">if</span> before.<span class="tok-method">schema</span>() != after.<span class="tok-method">schema</span>() || after.<span class="tok-method">property</span>(<span class="tok-string">&quot;copied&quot;</span>)? != <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(key)
+            || <a class="code-ref" href="../../../module-core.html#is_some" title="Test whether an option contains a value." tabindex="-1"><span class="tok-method">is_some</span></a>(after.<span class="tok-method">property</span>(<span class="tok-string">&quot;absent&quot;</span>)?) || after.<span class="tok-method">rows</span>() != <span class="tok-number">2</span> {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;storage copy changed schema or metadata&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <span class="tok-keyword">let</span> first = <span class="tok-method">row</span>(&amp;<span class="tok-keyword">mut</span> after)?;
+        <span class="tok-keyword">let</span> second = <span class="tok-method">row</span>(&amp;<span class="tok-keyword">mut</span> after)?;
+        <span class="tok-keyword">if</span> first.<span class="tok-method">same_data</span>(&amp;second) || !first.<span class="tok-method">same_data</span>(&amp;<span class="tok-method">row</span>(&amp;<span class="tok-keyword">mut</span> before)?)
+            || !second.<span class="tok-method">same_data</span>(&amp;<span class="tok-method">row</span>(&amp;<span class="tok-keyword">mut</span> before)?) || <a class="code-ref" href="../../../module-core.html#is_some" title="Test whether an option contains a value." tabindex="-1"><span class="tok-method">is_some</span></a>(after.<span class="tok-method">next</span>()) || <a class="code-ref" href="../../../module-core.html#is_some" title="Test whether an option contains a value." tabindex="-1"><span class="tok-method">is_some</span></a>(after.<span class="tok-method">next</span>()) {
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;storage copy changed row contents or iteration&quot;</span>.<span class="tok-method">into</span>());
+        }
+        <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    }
+
+    <span class="tok-comment">// Synchronous storage methods use the runtime on a blocking worker.</span>
+    <span class="tok-keyword">pub</span> <span class="tok-keyword">async</span> <span class="tok-keyword">fn</span> <span class="tok-method">rv_copy_records</span>(<span class="tok-type">PathBuf</span> input, <span class="tok-type">PathBuf</span> output, <span class="tok-type">PathBuf</span> other, <span class="tok-type">text</span> key) -&gt; <span class="tok-type">result</span>&lt;(), <span class="tok-type">text</span>&gt; {
+        <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(rustv_std::<span class="tok-method">worker</span>(move || <span class="tok-method">validate</span>(&amp;input, &amp;output, &amp;other, &amp;key)))
+    }
+}
+include!(<span class="tok-string">&quot;contract.rs&quot;</span>);
+
+<span class="tok-comment">// Keep the same replay, assertion and failure markers as standard trials.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-keyword">std</span>::process::<span class="tok-type">ExitCode</span> {
+    rustv_std::prelude::parallel::<span class="tok-method">run_app</span>(<span class="tok-type">Box</span>::<span class="tok-method">pin</span>(<span class="tok-keyword">async</span> {
+        <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(problem) = <a class="code-ref" href="../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(<span class="tok-method">rv_test_parquet_records</span>()) {
+            eprintln!(<span class="tok-string">&quot;{problem}&quot;</span>);
+            eprintln!(<span class="tok-string">&quot;FAILED  test_parquet_records&quot;</span>);
+            <span class="tok-keyword">return</span> <span class="tok-keyword">std</span>::process::<span class="tok-type">ExitCode</span>::<span class="tok-type">FAILURE</span>;
+        }
+        eprintln!(<span class="tok-string">&quot;ok  test_parquet_records&quot;</span>);
+        <span class="tok-keyword">std</span>::process::<span class="tok-type">ExitCode</span>::<span class="tok-type">SUCCESS</span>
+    }))
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

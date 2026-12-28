@@ -1,0 +1,30 @@
+use native;
+
+fn packed(native.Redirection entry) -> int {
+    return (entry.high<<32) | entry.low;
+}
+
+export fn timer_entry(native.View madt, int destination) -> int {
+    let some(controller) = native.io_apic(madt,0) else { return 0; };
+    let some(route) = native.isa_route(madt,0) else { return 0; };
+    let some(entry) = native.io_apic_entry(controller,24,route,32,destination,true)
+        else { return 0; };
+    return packed(entry);
+}
+
+export fn check_defaults() -> bool {
+    let timer = native.IrqRoute(0,2,false,false);
+    let masked = native.Redirection(16+timer.interrupt*2,65536+32,1<<24);
+    return masked.selector == 20 && packed(masked) == 0x0100000000010020;
+}
+
+export fn open_routes(native.View madt, native.View fadt) -> int {
+    let some(plan) = native.io_apic_plan(madt,fadt,true) else { return 120; };
+    return plan;
+}
+
+export fn routed_pages(native.Buffer tables, native.View boot,
+    int ro, int rw, int record, int bits) -> int {
+    let some(root) = native.x64_io_apic_map(tables,boot,ro,rw,record,bits) else { return 0; };
+    return root;
+}

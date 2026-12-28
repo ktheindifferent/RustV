@@ -1,0 +1,20 @@
+use std fs;
+use std http;
+use std io;
+use std net;
+
+fn answer(http.Request request) -> result<http.Reply> {
+    if request.path != "/" { return http.plain(404,"Not found"); }
+    http.plain(200,"Ready")
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 2 { return err("supply certificate and key paths"); }
+    let cert = fs.read_regular_bounded(files[0],65536)?;
+    let key = fs.read_regular_bounded(files[1],65536)?;
+    let identity = net.server_tls([cert],key)?;
+    let listener = http.listen_tls("127.0.0.1:0",4096,identity)?;
+    io.write_line("https://" + listener.address + "/")?;
+    http.serve(listener,1,answer)
+}

@@ -170,6 +170,52 @@
     })
 }
 
+<span class="tok-keyword">fn</span> <span class="tok-method">test_cache_payload_slots</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> capacity = <span class="tok-keyword">if</span> n == <span class="tok-type">MAX_INT</span> { n } <span class="tok-keyword">else</span> { n%<span class="tok-number">6</span> };
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> index = <span class="tok-method">cache</span>(capacity);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> slots = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">text</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> grows = <span class="tok-number">0</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">48</span> {
+            <span class="tok-keyword">let</span> key = [<span class="tok-string">&quot;a&quot;</span>,<span class="tok-string">&quot;b&quot;</span>,<span class="tok-string">&quot;c&quot;</span>,<span class="tok-string">&quot;雪&quot;</span>,<span class="tok-string">&quot;\0&quot;</span>,<span class="tok-string">&quot;e\u{301}&quot;</span>,<span class="tok-string">&quot;é&quot;</span>][<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>*i)%<span class="tok-number">7</span>];
+            <span class="tok-keyword">let</span> op = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>*i+<span class="tok-number">1</span>)%<span class="tok-number">5</span>;
+            <span class="tok-keyword">let</span> old = <span class="tok-method">cache_peek</span>(index,key);
+            <span class="tok-keyword">let</span> original = <span class="tok-method">cache_keys</span>(index);
+            <span class="tok-keyword">let</span> (next,id) = <span class="tok-keyword">match</span> op {
+                <span class="tok-number">0</span> { <span class="tok-method">cache_remove</span>(index,key) }
+                <span class="tok-number">1</span> { <span class="tok-method">cache_get</span>(index,key) }
+                <span class="tok-number">2</span> { (index,<span class="tok-method">cache_peek</span>(index,key)) }
+                _ { <span class="tok-method">cache_put</span>(index,key) }
+            };
+            <span class="tok-keyword">let</span> slot = <span class="tok-method">_cache_access</span>(id,<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(slots),|| { grows += <span class="tok-number">1</span>; });
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(grows,<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(next.entries));
+            <span class="tok-keyword">if</span> grows &gt; <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(slots) {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(op &gt; <span class="tok-number">2</span>,<span class="tok-string">&quot;grew on read or removal&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(grows,<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(slots)+<span class="tok-number">1</span>);
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(slots,<span class="tok-string">&quot;&quot;</span>);
+            }
+            <span class="tok-keyword">if</span> op == <span class="tok-number">2</span> { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(original,<span class="tok-method">cache_keys</span>(next)); }
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(id) = slot {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(id &lt; grows,<span class="tok-string">&quot;payload slot out of bounds&quot;</span>);
+                <span class="tok-keyword">if</span> op &gt; <span class="tok-number">2</span> { slots[id] = key; }
+                <span class="tok-keyword">else</span> {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(old,id+<span class="tok-number">1</span>);
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(slots[id],key);
+                    <span class="tok-keyword">if</span> op == <span class="tok-number">0</span> { slots[id] = <span class="tok-string">&quot;&quot;</span>; }
+                }
+            } <span class="tok-keyword">else</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(old,<span class="tok-number">0</span>);
+                <span class="tok-keyword">if</span> op &gt; <span class="tok-number">2</span> { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(capacity,<span class="tok-number">0</span>); }
+            }
+            <span class="tok-keyword">for</span> active <span class="tok-keyword">in</span> <span class="tok-method">cache_keys</span>(next) {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(slots[<span class="tok-method">cache_peek</span>(next,active)-<span class="tok-number">1</span>],active);
+            }
+            index = next;
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
 <span class="tok-comment">// The native scheduler can finish several jobs between two receives.</span>
 <span class="tok-comment">// Inject a second failure during cleanup and track every attempted append.</span>
 <span class="tok-keyword">fn</span> <span class="tok-method">test_collector_drains_after_failure</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
@@ -375,12 +421,14 @@
             <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">true</span>)
         });
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(stopped, _Choice::<span class="tok-type">Cancelled</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_pair_status</span>(stopped), <span class="tok-method">_PairStatus</span>(<span class="tok-number">true</span>,<span class="tok-number">false</span>,<span class="tok-number">false</span>));
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(probes, [_Interest::<span class="tok-type">Cancellation</span>]);
         <span class="tok-keyword">let</span> timer = <span class="tok-method">select_pair</span>(|| { turns += <span class="tok-number">1</span>; n }, |input| {
             <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(probes, input);
             <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(input != _Interest::<span class="tok-type">Cancellation</span>)
         });
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(timer, _Choice::<span class="tok-type">TimedOut</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_pair_status</span>(timer), <span class="tok-method">_PairStatus</span>(<span class="tok-number">false</span>,<span class="tok-number">true</span>,<span class="tok-number">false</span>));
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(turns, <span class="tok-number">0</span>);
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(probes, [_Interest::<span class="tok-type">Cancellation</span>, _Interest::<span class="tok-type">Cancellation</span>, _Interest::<span class="tok-type">Deadline</span>]);
         <span class="tok-keyword">for</span> left <span class="tok-keyword">in</span> [<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1">none</a>::&lt;<span class="tok-type">bool</span>&gt;(), <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">false</span>), <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">true</span>)] {
@@ -400,6 +448,7 @@
                     <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#is_none" title="Test whether an option has no value."><span class="tok-method">is_none</span></a>(left) &amp;&amp; <a class="code-ref" href="../../../../module-core.html#is_none" title="Test whether an option has no value." tabindex="-1"><span class="tok-method">is_none</span></a>(right) { _Choice::<span class="tok-type">Closed</span> }
                     <span class="tok-keyword">else</span> { _Choice::<span class="tok-type">Pending</span> };
                 test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(choice, expected);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_pair_status</span>(choice),<span class="tok-method">_PairStatus</span>(<span class="tok-number">false</span>,<span class="tok-number">false</span>,expected==_Choice::<span class="tok-type">Closed</span>));
                 test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(pulls, <span class="tok-keyword">if</span> leading == ready { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span> });
             }
         }
@@ -419,6 +468,24 @@
     <span class="tok-method">trials</span>(|n| {
         <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> calls = <span class="tok-number">0</span>;
         <span class="tok-keyword">let</span> ready = <span class="tok-keyword">if</span> n % <span class="tok-number">3</span> == <span class="tok-number">0</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(n % <span class="tok-number">3</span> == <span class="tok-number">1</span>) };
+        <span class="tok-comment">// A blocking send can only report success after accepting</span>
+        <span class="tok-comment">// the value. Neither variant may attempt a second delivery.</span>
+        <span class="tok-keyword">let</span> delivered = <span class="tok-method">send</span>(|mode| {
+            calls += <span class="tok-number">1</span>;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(mode,_SendMode::<span class="tok-type">Wait</span>);
+            ready
+        });
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(delivered,<span class="tok-keyword">if</span> ready==<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">true</span>) { <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(()) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;channel closed&quot;</span>) });
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(calls,<span class="tok-number">1</span>);
+        calls = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> immediate = <span class="tok-method">try_send</span>(|mode| {
+            calls += <span class="tok-number">1</span>;
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(mode,_SendMode::<span class="tok-type">Immediate</span>);
+            ready
+        });
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(immediate,<a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(ready,<span class="tok-string">&quot;channel closed&quot;</span>));
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(calls,<span class="tok-number">1</span>);
+        calls = <span class="tok-number">0</span>;
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">try_receive</span>(<span class="tok-number">false</span>, || { calls += <span class="tok-number">1</span>; ready }), <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(<span class="tok-number">false</span>));
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(calls, <span class="tok-number">0</span>);
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">try_receive</span>(<span class="tok-number">true</span>, || { calls += <span class="tok-number">1</span>; ready }), <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value." tabindex="-1"><span class="tok-method">option_ok_or</span></a>(ready, <span class="tok-string">&quot;channel closed&quot;</span>));
@@ -692,7 +759,16 @@
     test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">fork</span>(<span class="tok-number">false</span>, <span class="tok-number">true</span>, <span class="tok-number">true</span>, <span class="tok-type">MAX_INT</span>), <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;worker pool is closed&quot;</span>));
     test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">fork</span>(<span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">true</span>, <span class="tok-type">MAX_INT</span>), <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;task scope is closed&quot;</span>));
     <span class="tok-method">trials</span>(|n| {
-        <span class="tok-keyword">let</span> current = n%<span class="tok-number">1024</span>;
+        <span class="tok-keyword">let</span> worker = n&amp;<span class="tok-number">1</span>!=<span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> unavailable = n&amp;<span class="tok-number">2</span>!=<span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> fresh = <span class="tok-method">scope</span>(worker,unavailable);
+        <span class="tok-keyword">if</span> worker { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(fresh,<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;a worker cannot wait on its own pool&quot;</span>)); }
+        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> unavailable { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(fresh,<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;worker pool is closed&quot;</span>)); }
+        <span class="tok-keyword">else</span> { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(fresh?,<span class="tok-method">_ScopeStatus</span>(<span class="tok-number">false</span>,<span class="tok-number">0</span>,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>())); }
+
+        <span class="tok-comment">// The last free slot is valid. Releasing it permits one</span>
+        <span class="tok-comment">// replacement even at the unsigned upper bound.</span>
+        <span class="tok-keyword">let</span> current = <span class="tok-keyword">if</span> n%<span class="tok-number">4</span>==<span class="tok-number">3</span> { <span class="tok-type">MAX_INT</span>-<span class="tok-number">1</span> } <span class="tok-keyword">else</span> { n%<span class="tok-number">1024</span> };
         <span class="tok-keyword">let</span> admitted = <span class="tok-method">fork</span>(<span class="tok-number">false</span>, <span class="tok-number">false</span>, <span class="tok-number">false</span>, current)?;
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(admitted, current+<span class="tok-number">1</span>);
         <span class="tok-keyword">let</span> (drained, empty) = <span class="tok-method">_scope_complete</span>(<span class="tok-method">_ScopeStatus</span>(<span class="tok-number">false</span>, admitted, <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()));
@@ -705,9 +781,17 @@
 }
 
 <span class="tok-keyword">fn</span> <span class="tok-method">test_token_lineage</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
-    <span class="tok-keyword">let</span> root = cancellation::&lt;<span class="tok-type">int</span>,<span class="tok-type">int</span>&gt;();
-    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!root.stopped &amp;&amp; root.parent == <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() &amp;&amp; root.expires == <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(), <span class="tok-string">&quot;fresh root&quot;</span>);
     <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> root = cancellation::&lt;<span class="tok-type">int</span>,<span class="tok-type">int</span>&gt;();
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!root.stopped &amp;&amp; root.parent == <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() &amp;&amp; root.expires == <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>(), <span class="tok-string">&quot;fresh root&quot;</span>);
+        <span class="tok-comment">// With no inherited deadline the comparator has no pair of</span>
+        <span class="tok-comment">// instants to order, even when the child requests a deadline.</span>
+        <span class="tok-keyword">let</span> requested = <span class="tok-keyword">if</span> n%<span class="tok-number">2</span>==<span class="tok-number">0</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(n) };
+        <span class="tok-keyword">let</span> first = <span class="tok-method">child</span>(n,root.expires,requested,|a,b| {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-number">false</span>,<span class="tok-string">&quot;compared an absent deadline&quot;</span>);
+            a&lt;b
+        });
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((first.stopped,first.parent,first.expires),(<span class="tok-number">false</span>,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(n),requested));
         <span class="tok-comment">// A local token subscribes directly. Only a token with a</span>
         <span class="tok-comment">// parent may consult the ancestor state, and only once.</span>
         <span class="tok-keyword">for</span> parent <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
@@ -795,6 +879,361 @@
         }
         <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> removed..sent { jobs = <span class="tok-method">_collected</span>(jobs); }
         test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(jobs,empty);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_queue_admission_and_drain</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> capacity = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">1024</span>;
+        <span class="tok-keyword">let</span> used = <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%capacity;
+        <span class="tok-keyword">for</span> size <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,used,capacity-<span class="tok-number">1</span>,capacity,capacity+<span class="tok-number">1</span>] {
+            <span class="tok-keyword">for</span> sealed <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+                <span class="tok-keyword">for</span> first <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+                    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stores = <span class="tok-number">0</span>;
+                    <span class="tok-keyword">let</span> ready = first &amp;&amp; !sealed &amp;&amp; size &lt; capacity;
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_queue_turn</span>(sealed,capacity,size,first),ready);
+                    <span class="tok-keyword">let</span> offer = <span class="tok-method">_queue_offer</span>(sealed,capacity,size,first,|| { stores+=<span class="tok-number">1</span>; });
+                    <span class="tok-keyword">if</span> ready {
+                        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(offer,_Offer::<span class="tok-type">Stored</span>(size+<span class="tok-number">1</span>&lt;capacity));
+                        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(stores,<span class="tok-number">1</span>);
+                    } <span class="tok-keyword">else</span> {
+                        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(offer,<span class="tok-keyword">if</span> sealed { _Offer::<span class="tok-type">Closed</span> } <span class="tok-keyword">else</span> { _Offer::<span class="tok-type">Full</span> });
+                        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(stores,<span class="tok-number">0</span>);
+                    }
+                }
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> taken = <span class="tok-number">0</span>;
+                <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <span class="tok-method">_queue_pull</span>(sealed,size,|| { taken+=<span class="tok-number">1</span>; });
+                <span class="tok-keyword">if</span> size&gt;<span class="tok-number">0</span> {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-type">result</span>,_Pull::<span class="tok-type">Message</span>);
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(taken,<span class="tok-number">1</span>);
+                } <span class="tok-keyword">else</span> {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-type">result</span>,<span class="tok-keyword">if</span> sealed { _Pull::<span class="tok-type">Closed</span> } <span class="tok-keyword">else</span> { _Pull::<span class="tok-type">Empty</span> });
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(taken,<span class="tok-number">0</span>);
+                }
+            }
+        }
+        <span class="tok-keyword">for</span> sealed <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+            <span class="tok-keyword">for</span> drop <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> released = <span class="tok-number">0</span>;
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> wakes = <span class="tok-number">0</span>;
+                <span class="tok-method">_queue_close</span>(sealed,drop,|| { released+=<span class="tok-number">1</span>; },|| { wakes+=<span class="tok-number">1</span>; });
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(released,<span class="tok-keyword">if</span> drop { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(wakes,<span class="tok-keyword">if</span> sealed { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> });
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_signal_registration_and_publication</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> count = <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">65</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> waiting = <span class="tok-number">0</span>;
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..count {
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<span class="tok-method">_listen_local</span>(<span class="tok-number">false</span>,|| { waiting+=<span class="tok-number">1</span>; }),<span class="tok-string">&quot;early cancellation&quot;</span>);
+        }
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(waiting,count);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> checks = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> previous = <span class="tok-method">_notify_local</span>(<span class="tok-number">false</span>,|| {
+            checks+=<span class="tok-number">1</span>;
+            <span class="tok-keyword">if</span> waiting == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <span class="tok-number">false</span>; }
+            waiting-=<span class="tok-number">1</span>;
+            <span class="tok-number">true</span>
+        });
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!previous,<span class="tok-string">&quot;first publisher&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(checks,count+<span class="tok-number">1</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(waiting,<span class="tok-number">0</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">_listen_local</span>(<span class="tok-number">true</span>,|| { waiting+=<span class="tok-number">1</span>; }),<span class="tok-string">&quot;late listener&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(waiting,<span class="tok-number">0</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">_notify_local</span>(<span class="tok-number">true</span>,|| { checks+=<span class="tok-number">1</span>; <span class="tok-number">false</span> }),<span class="tok-string">&quot;second publisher&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(checks,count+<span class="tok-number">1</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_ready_notifications</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> size = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">25</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> queue = <span class="tok-method">_completions</span>();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> retired = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">bool</span>&gt;();
+        <span class="tok-keyword">for</span> id <span class="tok-keyword">in</span> <span class="tok-number">0</span>..size {
+            <span class="tok-keyword">let</span> (next,number) = <span class="tok-method">_register_job</span>(queue);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(number,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(id));
+            queue = next;
+            <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(retired,<span class="tok-number">false</span>);
+        }
+        <span class="tok-keyword">for</span> step <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">128</span> {
+            <span class="tok-keyword">let</span> id = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>*step+<span class="tok-number">1</span>)%(size+<span class="tok-number">2</span>);
+            <span class="tok-keyword">let</span> op = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>*step+<span class="tok-number">2</span>)%<span class="tok-number">16</span>;
+            <span class="tok-keyword">if</span> op &lt; <span class="tok-number">9</span> {
+                <span class="tok-keyword">let</span> accept = id&lt;size &amp;&amp; !retired[id] &amp;&amp; !<a class="code-ref" href="../../../../module-core.html#list_contains" title="Test for an equal element, stopping at the first match."><span class="tok-method">list_contains</span></a>(expected,id);
+                <span class="tok-keyword">let</span> (updated,notify) = <span class="tok-method">_wake_job</span>(queue,id);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(notify,accept);
+                <span class="tok-keyword">if</span> accept { <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(expected,id); }
+                queue = updated;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> op==<span class="tok-number">9</span> &amp;&amp; id&lt;size {
+                queue = <span class="tok-method">_forget_job</span>(queue,id);
+                retired[id] = <span class="tok-number">true</span>;
+                expected = [<span class="tok-keyword">for</span> live <span class="tok-keyword">in</span> expected <span class="tok-keyword">if</span> live!=id { live }];
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">let</span> (updated,found) = <span class="tok-method">_poll_job</span>(queue);
+                queue = updated;
+                <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(expected)==<span class="tok-number">0</span> {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(found,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+                } <span class="tok-keyword">else</span> {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(found,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(expected[<span class="tok-number">0</span>]));
+                    expected = [<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-method">list_len</span>(expected) { expected[i] }];
+                }
+            }
+        }
+        <span class="tok-keyword">for</span> id <span class="tok-keyword">in</span> expected {
+            <span class="tok-keyword">let</span> (updated,found) = <span class="tok-method">_poll_job</span>(queue);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(found,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(id));
+            queue = updated;
+        }
+        <span class="tok-keyword">let</span> (empty,found) = <span class="tok-method">_poll_job</span>(queue);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(found,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        <span class="tok-keyword">let</span> (_,again) = <span class="tok-method">_poll_job</span>(empty);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(again,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_completion_numbers_and_stale_wakes</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> queue = <span class="tok-method">_completions</span>();
+    queue.issued = <span class="tok-type">MAX_INT</span>-<span class="tok-number">1</span>;
+    <span class="tok-keyword">let</span> (full,last) = <span class="tok-method">_register_job</span>(queue);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(last,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-type">MAX_INT</span>-<span class="tok-number">1</span>));
+    <span class="tok-keyword">let</span> (still_full,extra) = <span class="tok-method">_register_job</span>(full);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(extra,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+    <span class="tok-keyword">let</span> (notified,fresh) = <span class="tok-method">_wake_job</span>(still_full,<span class="tok-type">MAX_INT</span>-<span class="tok-number">1</span>);
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(fresh,<span class="tok-string">&quot;last job lost&quot;</span>);
+    <span class="tok-keyword">let</span> (done,number) = <span class="tok-method">_poll_job</span>(notified);
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(number,last);
+    <span class="tok-keyword">let</span> (used,more) = <span class="tok-method">_register_job</span>(<span class="tok-method">_forget_job</span>(done,<span class="tok-type">MAX_INT</span>-<span class="tok-number">1</span>));
+    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(more,<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>());
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> stream = <span class="tok-method">_completions</span>();
+        <span class="tok-keyword">for</span> id <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">1</span>+n%<span class="tok-number">32</span> {
+            <span class="tok-keyword">let</span> (next,handle) = <span class="tok-method">_register_job</span>(stream);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(handle,<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(id));
+            <span class="tok-keyword">let</span> (awake,first) = <span class="tok-method">_wake_job</span>(next,id);
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(first,<span class="tok-string">&quot;new job was never announced&quot;</span>);
+            stream = <span class="tok-method">_forget_job</span>(awake,id);
+        }
+        <span class="tok-keyword">let</span> (next,current) = <span class="tok-method">_register_job</span>(stream);
+        <span class="tok-keyword">let</span> (stale,accepted) = <span class="tok-method">_wake_job</span>(next,n%<span class="tok-number">32</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!accepted,<span class="tok-string">&quot;retired job reused&quot;</span>);
+        <span class="tok-keyword">let</span> (live,announced) = <span class="tok-method">_wake_job</span>(stale,<span class="tok-number">1</span>+n%<span class="tok-number">32</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(announced,<span class="tok-string">&quot;new job lost&quot;</span>);
+        <span class="tok-keyword">let</span> (_,chosen) = <span class="tok-method">_poll_job</span>(live);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(chosen,current);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_bounded_completion_polls</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> capacity = n%<span class="tok-number">24</span>;
+        <span class="tok-keyword">let</span> end = <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%(capacity+<span class="tok-number">3</span>);
+        <span class="tok-keyword">for</span> ready <span class="tok-keyword">in</span> [<span class="tok-number">false</span>,<span class="tok-number">true</span>] {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> calls = <span class="tok-number">0</span>;
+            <span class="tok-keyword">let</span> outcome = <span class="tok-method">_scan_jobs</span>(capacity,|| {
+                <span class="tok-keyword">let</span> index = calls;
+                calls += <span class="tok-number">1</span>;
+                <span class="tok-keyword">if</span> index!=end { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">false</span>); }
+                <span class="tok-keyword">if</span> ready { <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">true</span>) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>() }
+            });
+            <span class="tok-keyword">if</span> capacity==<span class="tok-number">0</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(outcome,_JobPoll::<span class="tok-type">Empty</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(calls,<span class="tok-number">0</span>);
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> end&gt;=capacity {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(outcome,_JobPoll::<span class="tok-type">Again</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(calls,capacity);
+            } <span class="tok-keyword">else</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(outcome,<span class="tok-keyword">if</span> ready { _JobPoll::<span class="tok-type">Ready</span> } <span class="tok-keyword">else</span> { _JobPoll::<span class="tok-type">Park</span> });
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(calls,end+<span class="tok-number">1</span>);
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_slot_reservations_and_returns</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">for</span> free <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">1</span>,n%<span class="tok-number">1024</span>,<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-type">MAX_INT</span>,<span class="tok-type">MAX_INT</span>-<span class="tok-number">1</span>] {
+            <span class="tok-keyword">for</span> closed <span class="tok-keyword">in</span> [<span class="tok-number">true</span>,<span class="tok-number">false</span>] {
+                <span class="tok-keyword">for</span> owns <span class="tok-keyword">in</span> [<span class="tok-number">true</span>,<span class="tok-number">false</span>] {
+                    <span class="tok-keyword">let</span> admitted = <span class="tok-method">_admit_slot</span>(closed,free,owns);
+                    <span class="tok-keyword">if</span> closed { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(admitted,_Admission::<span class="tok-type">Closed</span>); }
+                    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> !owns &amp;&amp; free==<span class="tok-number">0</span> { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(admitted,_Admission::<span class="tok-type">Park</span>); }
+                    <span class="tok-keyword">else</span> {
+                        <span class="tok-keyword">let</span> debit = <span class="tok-keyword">if</span> owns { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">1</span> };
+                        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(admitted,_Admission::<span class="tok-type">Enter</span>(free-debit));
+                    }
+                    <span class="tok-keyword">for</span> queued <span class="tok-keyword">in</span> [<span class="tok-number">true</span>,<span class="tok-number">false</span>] {
+                        <span class="tok-keyword">let</span> returned = <span class="tok-method">_return_slot</span>(closed,free,<span class="tok-type">MAX_INT</span>,owns,queued);
+                        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_return_slot</span>(closed,free,free,owns,<span class="tok-number">false</span>),_HandOff::<span class="tok-type">Keep</span>);
+                        <span class="tok-keyword">if</span> !owns || closed { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(returned,_HandOff::<span class="tok-type">Keep</span>); }
+                        <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> !queued { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(returned,_HandOff::<span class="tok-type">Restore</span>(free+<span class="tok-number">1</span>)); }
+                        <span class="tok-keyword">else</span> { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(returned,_HandOff::<span class="tok-type">Transfer</span>); }
+                    }
+                }
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_blocking_threads_and_handoffs</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_blocking_limit</span>(),<span class="tok-number">32</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_execution_threads</span>(<a class="code-ref" href="../../../../module-core.html#none" title="Construct an empty option." tabindex="-1"><span class="tok-method">none</span></a>()),<span class="tok-number">2</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_execution_threads</span>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">0</span>)),<span class="tok-number">1</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_execution_threads</span>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-number">1</span>)),<span class="tok-number">1</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_execution_threads</span>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-type">MAX_INT</span>)),<span class="tok-number">8</span>);
+        <span class="tok-keyword">let</span> count = <span class="tok-number">1</span> + n%<span class="tok-number">16</span>;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_execution_threads</span>(<a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(count)),<span class="tok-keyword">if</span> count &lt; <span class="tok-number">8</span> { count } <span class="tok-keyword">else</span> { <span class="tok-number">8</span> });
+        <span class="tok-keyword">let</span> limit = <span class="tok-number">1</span> + <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">32</span>;
+        <span class="tok-keyword">for</span> active <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">1</span>,limit-<span class="tok-number">1</span>,limit,limit+<span class="tok-number">1</span>,n,<span class="tok-type">MAX_INT</span>] {
+            <span class="tok-keyword">let</span> parked = <span class="tok-keyword">if</span> active &gt; <span class="tok-number">0</span> { <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%active } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> };
+            <span class="tok-keyword">for</span> pending <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,parked,active,<span class="tok-type">MAX_INT</span>] {
+                <span class="tok-keyword">let</span> decision = <span class="tok-method">_dispatch_job</span>(active,limit,parked,pending);
+                <span class="tok-keyword">if</span> pending &lt; parked {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(decision,_Dispatch::<span class="tok-type">Wake</span>);
+                } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> active &lt; limit {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(decision,_Dispatch::<span class="tok-type">Launch</span>(active+<span class="tok-number">1</span>));
+                } <span class="tok-keyword">else</span> {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(decision,_Dispatch::<span class="tok-type">Queue</span>);
+                }
+            }
+            <span class="tok-keyword">let</span> left = <span class="tok-keyword">if</span> active == <span class="tok-number">0</span> { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { active-<span class="tok-number">1</span> };
+            <span class="tok-keyword">for</span> expired <span class="tok-keyword">in</span> [<span class="tok-number">true</span>,<span class="tok-number">false</span>] {
+                <span class="tok-keyword">for</span> reusable <span class="tok-keyword">in</span> [<span class="tok-number">true</span>,<span class="tok-number">false</span>] {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_next_blocking_job</span>(active,<span class="tok-number">true</span>,<span class="tok-number">false</span>,reusable,expired),_Delivery::<span class="tok-type">Take</span>);
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<span class="tok-method">_next_blocking_job</span>(active,<span class="tok-number">true</span>,<span class="tok-number">true</span>,reusable,expired),_Delivery::<span class="tok-type">Retire</span>(left,active&lt;=<span class="tok-number">1</span>));
+                    <span class="tok-keyword">for</span> broken <span class="tok-keyword">in</span> [<span class="tok-number">true</span>,<span class="tok-number">false</span>] {
+                        <span class="tok-keyword">let</span> step = <span class="tok-method">_next_blocking_job</span>(active,<span class="tok-number">false</span>,broken,reusable,expired);
+                        <span class="tok-keyword">if</span> reusable &amp;&amp; !broken &amp;&amp; !expired { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(step,_Delivery::<span class="tok-type">Park</span>(<span class="tok-number">10000</span>)); }
+                        <span class="tok-keyword">else</span> { test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(step,_Delivery::<span class="tok-type">Retire</span>(left,<span class="tok-number">false</span>)); }
+                    }
+                }
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Compare slot reuse and cancellation with a compact list of live jobs.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_pool_queue_reuse_and_shutdown</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> line = <span class="tok-method">_work_line</span>();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> expected = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> peak = <span class="tok-number">0</span>;
+        <span class="tok-keyword">for</span> step <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">128</span> {
+            <span class="tok-keyword">let</span> op = <span class="tok-method">draw</span>(n,step)%<span class="tok-number">10</span>;
+            <span class="tok-keyword">if</span> op &lt; <span class="tok-number">5</span> {
+                <span class="tok-keyword">let</span> (posted,id) = <span class="tok-method">_work_post</span>(line);
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<a class="code-ref" href="../../../../module-core.html#list_contains" title="Test for an equal element, stopping at the first match." tabindex="-1"><span class="tok-method">list_contains</span></a>(expected,id),<span class="tok-string">&quot;reused a live job&quot;</span>);
+                <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(expected,id);
+                <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(expected)&gt;peak { peak = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(expected); }
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(id&lt;peak,<span class="tok-string">&quot;job offset exceeds storage&quot;</span>);
+                line = posted;
+            } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> op &lt; <span class="tok-number">8</span> {
+                <span class="tok-keyword">let</span> divisor = op-<span class="tok-number">4</span>;
+                <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <a class="code-ref" href="../../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()." tabindex="-1"><span class="tok-type">list</span></a>&lt;<span class="tok-type">int</span>&gt;();
+                line = <span class="tok-method">_work_cancel</span>(line,|id| {
+                    <a class="code-ref" href="../../../../module-core.html#push" title="Add one element at the end of a mutable list." tabindex="-1"><span class="tok-method">push</span></a>(seen,id);
+                    id%divisor == n%divisor
+                });
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(seen,expected);
+                expected = [<span class="tok-keyword">for</span> id <span class="tok-keyword">in</span> expected <span class="tok-keyword">if</span> id%divisor != n%divisor { id }];
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">let</span> (updated,found) = <span class="tok-method">_work_next</span>(line,<span class="tok-number">false</span>);
+                line = updated;
+                <span class="tok-keyword">if</span> <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(expected) == <span class="tok-number">0</span> {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(found,_WorkStep::<span class="tok-type">Wait</span>);
+                } <span class="tok-keyword">else</span> {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(found,_WorkStep::<span class="tok-type">Run</span>(expected[<span class="tok-number">0</span>]));
+                    expected = [<span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-method">list_len</span>(expected) { expected[i] }];
+                }
+            }
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(line.links),peak);
+        }
+        <span class="tok-keyword">for</span> id <span class="tok-keyword">in</span> expected {
+            <span class="tok-keyword">let</span> (updated,found) = <span class="tok-method">_work_next</span>(line,<span class="tok-number">true</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(found,_WorkStep::<span class="tok-type">Run</span>(id));
+            line = updated;
+        }
+        <span class="tok-keyword">let</span> (empty,stop) = <span class="tok-method">_work_next</span>(line,<span class="tok-number">true</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(stop,_WorkStep::<span class="tok-type">Stop</span>);
+        <span class="tok-keyword">let</span> (_,again) = <span class="tok-method">_work_next</span>(empty,<span class="tok-number">true</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(again,_WorkStep::<span class="tok-type">Stop</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_scope_seal_before_drain</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">for</span> count <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">1</span>,n,<span class="tok-type">MAX_INT</span>] {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> calls = <span class="tok-number">0</span>;
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seals = <span class="tok-number">0</span>;
+            <span class="tok-keyword">let</span> extra = <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">8</span>;
+            <span class="tok-method">_scope_join</span>(|seal| {
+                calls += <span class="tok-number">1</span>;
+                <span class="tok-keyword">if</span> seal {
+                    seals += <span class="tok-number">1</span>;
+                    <span class="tok-keyword">return</span> count;
+                }
+                <span class="tok-keyword">if</span> calls &lt;= extra+<span class="tok-number">1</span> { <span class="tok-keyword">return</span> count; }
+                <span class="tok-number">0</span>
+            });
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(seals,<span class="tok-number">1</span>);
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(calls,<span class="tok-keyword">if</span> count == <span class="tok-number">0</span> { <span class="tok-number">1</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span>+extra });
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_child_joins_drain_failures</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> count = n%<span class="tok-number">32</span>;
+        <span class="tok-keyword">for</span> fail <span class="tok-keyword">in</span> [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">2</span>,count] {
+            <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> calls = <span class="tok-number">0</span>;
+            <span class="tok-keyword">let</span> result_value = <span class="tok-method">_join_children</span>(count,|| {
+                calls += <span class="tok-number">1</span>;
+                <span class="tok-keyword">if</span> fail != <span class="tok-number">0</span> &amp;&amp; calls%fail == <span class="tok-number">0</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(calls)); }
+                <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+            });
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(calls,count);
+            <span class="tok-keyword">if</span> fail == <span class="tok-number">0</span> || count &lt; fail {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(result_value,<a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(()));
+            } <span class="tok-keyword">else</span> {
+                <span class="tok-keyword">let</span> last = count-count%fail;
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(result_value,<a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;child task failed: &quot;</span>+<a class="code-ref" href="../../../../module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(last)));
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_single_future_waits</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> turns = n%<span class="tok-number">32</span>;
+        <span class="tok-keyword">let</span> wakes = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">11</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> polls = <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> waits = <span class="tok-number">0</span>;
+        <span class="tok-method">_drive_serial</span>(|| {
+            polls += <span class="tok-number">1</span>;
+            polls&gt;turns
+        },|| {
+            waits += <span class="tok-number">1</span>;
+            waits%wakes==<span class="tok-number">0</span>
+        });
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(polls,turns+<span class="tok-number">1</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(waits,turns*wakes);
         <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
     })
 }

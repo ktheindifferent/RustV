@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/contracts/stdlib/sdk_metrics.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../../site.css">
+<link rel="stylesheet" href="../../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../../index.html">Contents</a><a href="../../../../reference.html">API</a>
+<a href="../../../../../index.html#source/tests/contracts/stdlib/sdk_metrics.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../../contract-tests.html#measure-bundled-sdk-packages">← Run contract tests</a></div><h1 class="read-file">tests/contracts/stdlib/sdk_metrics.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-keyword">use</span> sdk clock_metrics;
+<span class="tok-keyword">use</span> sdk host_metrics;
+<span class="tok-keyword">use</span> sdk volume_metrics;
+<span class="tok-keyword">use</span> sdk pressure_metrics;
+<span class="tok-keyword">use</span> sdk windows_metrics;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> env;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> test;
+
+<span class="tok-comment">// Request optional observations in different combinations. Each reading is</span>
+<span class="tok-comment">// a snapshot, so avoid equalities across samples on a changing system.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_metric_host</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|mask| {
+        <span class="tok-keyword">if</span> (mask &amp; <span class="tok-number">1</span>) != <span class="tok-number">0</span> {
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(value) = host_metrics.<a class="code-ref" href="../../../../module-host_metrics.html#host_metrics.memory" title="Read physical memory in bytes and any available swap counters."><span class="tok-method">memory</span></a>() {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition."><span class="tok-method">expect</span></a>(value.total &gt; <span class="tok-number">0</span> &amp;&amp; value.available &lt;= value.total,<span class="tok-string">&quot;physical bytes&quot;</span>);
+                <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(free) = value.swap_available {
+                    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(free &lt;= <a class="code-ref" href="../../../../module-core.html#option_ok_or" title="Turn a present option into a successful result, or use the given error for a missing value."><span class="tok-method">option_ok_or</span></a>(value.swap_total,<span class="tok-string">&quot;no swap capacity&quot;</span>)?,<span class="tok-string">&quot;swap bytes&quot;</span>);
+                }
+            }
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(cpu) = host_metrics.<a class="code-ref" href="../../../../module-host_metrics.html#host_metrics.cpu" title="Read cumulative CPU counters."><span class="tok-method">cpu</span></a>() {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(cpu.idle &lt;= cpu.total,<span class="tok-string">&quot;aggregate idle time&quot;</span>);
+            }
+        }
+        <span class="tok-keyword">if</span> (mask &amp; <span class="tok-number">2</span>) != <span class="tok-number">0</span> {
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(count) = host_metrics.<a class="code-ref" href="../../../../module-host_metrics.html#host_metrics.logical_processors" title="Count the online logical processors on the machine."><span class="tok-method">logical_processors</span></a>() {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(count &gt; <span class="tok-number">0</span>,<span class="tok-string">&quot;logical processors&quot;</span>);
+            }
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(parallel) = host_metrics.<a class="code-ref" href="../../../../module-host_metrics.html#host_metrics.parallelism" title="Estimate how many tasks the process can run concurrently."><span class="tok-method">parallelism</span></a>() {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(parallel &gt; <span class="tok-number">0</span>,<span class="tok-string">&quot;effective parallelism&quot;</span>);
+            }
+            <span class="tok-keyword">let</span> cpu = host_metrics.<a class="code-ref" href="../../../../module-host_metrics.html#host_metrics.topology" title="Read the CPU model, physical_cores and logical_processors together."><span class="tok-method">topology</span></a>();
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(cpu.model != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-string">&quot;&quot;</span>),<span class="tok-string">&quot;blank processor name&quot;</span>);
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(cores) = cpu.physical_cores {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(cores &gt; <span class="tok-number">0</span> &amp;&amp; cores &lt;= <a class="code-ref" href="../../../../module-core.html#option_unwrap_or" title="Return the value inside a present option, falling back to the supplied default on absence."><span class="tok-method">option_unwrap_or</span></a>(cpu.logical_processors,cores),<span class="tok-string">&quot;physical cores&quot;</span>);
+            }
+        }
+        <span class="tok-keyword">if</span> (mask &amp; <span class="tok-number">4</span>) != <span class="tok-number">0</span> {
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(seconds) = host_metrics.<a class="code-ref" href="../../../../module-host_metrics.html#host_metrics.uptime" title="Read elapsed whole seconds since the system started."><span class="tok-method">uptime</span></a>() {
+                <span class="tok-comment">// Linux and Windows expose elapsed boot time, independent of wall clock adjustments.</span>
+                <span class="tok-keyword">if</span> env.<a class="code-ref" href="../../../../module-env.html#env.os" title="Return the target operating system name, such as linux, windows or macos."><span class="tok-method">os</span></a>() == <span class="tok-string">&quot;linux&quot;</span> || env.<a class="code-ref" href="../../../../module-env.html#env.os" title="Return the target operating system name, such as linux, windows or macos." tabindex="-1"><span class="tok-method">os</span></a>() == <span class="tok-string">&quot;windows&quot;</span> {
+                    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(later) = host_metrics.<a class="code-ref" href="../../../../module-host_metrics.html#host_metrics.uptime" title="Read elapsed whole seconds since the system started." tabindex="-1"><span class="tok-method">uptime</span></a>() {
+                        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(later &gt;= seconds,<span class="tok-string">&quot;uptime moved backwards&quot;</span>);
+                    }
+                }
+            }
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(average) = host_metrics.<a class="code-ref" href="../../../../module-host_metrics.html#host_metrics.load" title="Read one, five and fifteen minute load averages."><span class="tok-method">load</span></a>() {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(average.one &gt;= <span class="tok-number">0.0f64</span> &amp;&amp; average.five &gt;= <span class="tok-number">0.0f64</span> &amp;&amp;
+                    average.fifteen &gt;= <span class="tok-number">0.0f64</span>,<span class="tok-string">&quot;negative load&quot;</span>);
+            }
+        }
+        <span class="tok-keyword">if</span> (mask &amp; <span class="tok-number">8</span>) != <span class="tok-number">0</span> {
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(clock) = clock_metrics.<a class="code-ref" href="../../../../module-clock_metrics.html#clock_metrics.linux_discipline" title="Returns option&lt;clock_metrics.Discipline&gt;."><span class="tok-method">linux_discipline</span></a>() {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal."><span class="tok-method">equal</span></a>(env.<a class="code-ref" href="../../../../module-env.html#env.os" title="Return the target operating system name, such as linux, windows or macos." tabindex="-1"><span class="tok-method">os</span></a>(),<span class="tok-string">&quot;linux&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(clock.state &lt;= <span class="tok-number">5</span> &amp;&amp; clock.status_flags &lt;= <span class="tok-number">0xffffffff</span>,<span class="tok-string">&quot;clock observation&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(clock.synchronized,clock.state != <span class="tok-number">5</span> &amp;&amp; (clock.status_flags &amp; <span class="tok-number">64</span>) == <span class="tok-number">0</span>);
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Check the byte limit without exposing any of the local counter text.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">metric_bounded</span>(<span class="tok-type">option</span>&lt;<span class="tok-type">text</span>&gt; value) -&gt; <span class="tok-type">bool</span> {
+    <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(raw) = value { <span class="tok-keyword">return</span> <span class="tok-type">text</span>.<a class="code-ref" href="../../../../module-text.html#text.byte_len" title="Return the size of the UTF-8 encoding in bytes."><span class="tok-method">byte_len</span></a>(raw) &lt;= <span class="tok-number">16384</span>; }
+    <span class="tok-number">true</span>
+}
+
+<span class="tok-comment">// Unselected groups stay absent even when a selected controller is missing.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_metric_pressure</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|mask| {
+        <span class="tok-keyword">let</span> cpu = (mask &amp; <span class="tok-number">1</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> memory = (mask &amp; <span class="tok-number">2</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> io = (mask &amp; <span class="tok-number">4</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> pressure = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value."><span class="tok-method">await_rust</span></a>(pressure_metrics.<a class="code-ref" href="../../../../module-pressure_metrics.html#pressure_metrics.system" title="Request CPU, memory and I/O files from /proc/pressure with three booleans in that order."><span class="tok-method">system</span></a>(cpu,memory,io));
+        <span class="tok-keyword">let</span> linux = env.<a class="code-ref" href="../../../../module-env.html#env.os" title="Return the target operating system name, such as linux, windows or macos." tabindex="-1"><span class="tok-method">os</span></a>() == <span class="tok-string">&quot;linux&quot;</span>;
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>((linux &amp;&amp; cpu || !<a class="code-ref" href="../../../../module-core.html#is_some" title="Test whether an option contains a value."><span class="tok-method">is_some</span></a>(pressure.cpu)) &amp;&amp; <span class="tok-method">metric_bounded</span>(pressure.cpu),<span class="tok-string">&quot;CPU pressure&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>((linux &amp;&amp; memory || !<a class="code-ref" href="../../../../module-core.html#is_some" title="Test whether an option contains a value." tabindex="-1"><span class="tok-method">is_some</span></a>(pressure.memory)) &amp;&amp; <span class="tok-method">metric_bounded</span>(pressure.memory),<span class="tok-string">&quot;memory pressure&quot;</span>);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>((linux &amp;&amp; io || !<a class="code-ref" href="../../../../module-core.html#is_some" title="Test whether an option contains a value." tabindex="-1"><span class="tok-method">is_some</span></a>(pressure.io)) &amp;&amp; <span class="tok-method">metric_bounded</span>(pressure.io),<span class="tok-string">&quot;I/O pressure&quot;</span>);
+        <span class="tok-keyword">if</span> (mask &amp; <span class="tok-number">8</span>) != <span class="tok-number">0</span> {
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(group) = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(pressure_metrics.<a class="code-ref" href="../../../../module-pressure_metrics.html#pressure_metrics.current_group" title="Return a verified cgroup v2 observation for the current process."><span class="tok-method">current_group</span></a>()) {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(linux &amp;&amp; <span class="tok-method">metric_bounded</span>(group.pressure.cpu) &amp;&amp; <span class="tok-method">metric_bounded</span>(group.pressure.memory) &amp;&amp;
+                    <span class="tok-method">metric_bounded</span>(group.pressure.io),<span class="tok-string">&quot;group pressure&quot;</span>);
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(<span class="tok-method">metric_bounded</span>(group.memory_current) &amp;&amp; <span class="tok-method">metric_bounded</span>(group.memory_max) &amp;&amp;
+                    <span class="tok-method">metric_bounded</span>(group.cpu_max) &amp;&amp; <span class="tok-method">metric_bounded</span>(group.cpu_stat),<span class="tok-string">&quot;group limits&quot;</span>);
+            }
+        }
+        <span class="tok-comment">// No Windows provider query is needed for the empty selection.</span>
+        <span class="tok-keyword">let</span> selected = env.<a class="code-ref" href="../../../../module-env.html#env.os" title="Return the target operating system name, such as linux, windows or macos." tabindex="-1"><span class="tok-method">os</span></a>() != <span class="tok-string">&quot;windows&quot;</span>;
+        <span class="tok-keyword">let</span> counters = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(windows_metrics.<a class="code-ref" href="../../../../module-windows_metrics.html#windows_metrics.performance" title="The three flags select CPU, memory and disk, in that order."><span class="tok-method">performance</span></a>(selected &amp;&amp; cpu,selected &amp;&amp; memory,selected &amp;&amp; io));
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(!<a class="code-ref" href="../../../../module-core.html#is_some" title="Test whether an option contains a value." tabindex="-1"><span class="tok-method">is_some</span></a>(counters),<span class="tok-string">&quot;no provider or no counters&quot;</span>);
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// Exercise both traversal orders while retaining platform-native paths.</span>
+<span class="tok-comment">// Lossless conversion can fail for a non-Unicode volume name.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_metric_volumes</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|mask| {
+        <span class="tok-keyword">let</span> <span class="tok-type">result</span> = <a class="code-ref" href="../../../../module-core.html#await_rust" title="Wait for the future returned by an imported Rust function and yield its completed value." tabindex="-1"><span class="tok-method">await_rust</span></a>(volume_metrics.<a class="code-ref" href="../../../../module-volume_metrics.html#volume_metrics.local" title="Return a listing with a native root path and an optional filesystem name per candidate."><span class="tok-keyword">local</span></a>());
+        <span class="tok-keyword">if</span> env.<a class="code-ref" href="../../../../module-env.html#env.os" title="Return the target operating system name, such as linux, windows or macos." tabindex="-1"><span class="tok-method">os</span></a>() != <span class="tok-string">&quot;windows&quot;</span> &amp;&amp; env.<a class="code-ref" href="../../../../module-env.html#env.os" title="Return the target operating system name, such as linux, windows or macos." tabindex="-1"><span class="tok-method">os</span></a>() != <span class="tok-string">&quot;linux&quot;</span> &amp;&amp; env.<a class="code-ref" href="../../../../module-env.html#env.os" title="Return the target operating system name, such as linux, windows or macos." tabindex="-1"><span class="tok-method">os</span></a>() != <span class="tok-string">&quot;macos&quot;</span> {
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(listing) = <span class="tok-type">result</span> { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;unexpected volume provider&quot;</span>); }
+            <span class="tok-keyword">return</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(());
+        }
+        <span class="tok-keyword">let</span> listing = <span class="tok-type">result</span>?;
+        <span class="tok-keyword">let</span> roots = listing.volumes;
+        <span class="tok-keyword">let</span> size = <a class="code-ref" href="../../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(roots);
+        test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(size != <span class="tok-number">0</span> || listing.filtered,<span class="tok-string">&quot;no roots or exclusions&quot;</span>);
+        <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> seen = <a class="code-ref" href="../../../../module-core.html#map" title="Create an empty ordered map with map&lt;K,V&gt;()."><span class="tok-type">map</span></a>&lt;<span class="tok-type">text</span>,<span class="tok-type">bool</span>&gt;();
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">0</span>..size {
+            <span class="tok-keyword">let</span> index = <span class="tok-keyword">if</span> (mask &amp; <span class="tok-number">1</span>) == <span class="tok-number">0</span> { i } <span class="tok-keyword">else</span> { size - <span class="tok-number">1</span> - i };
+            <span class="tok-keyword">let</span> row = roots[index];
+            <span class="tok-keyword">if</span> <span class="tok-keyword">let</span> <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(root) = <a class="code-ref" href="../../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(row.root) {
+                test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(root != <span class="tok-string">&quot;&quot;</span> &amp;&amp; !<a class="code-ref" href="../../../../module-core.html#map_contains" title="Test whether a key is present without copying its value."><span class="tok-method">map_contains</span></a>(seen,root),<span class="tok-string">&quot;duplicate or empty root&quot;</span>);
+                <a class="code-ref" href="../../../../module-core.html#put" title="Insert a key and value or replace the value already stored there."><span class="tok-method">put</span></a>(seen,root,<span class="tok-number">true</span>);
+            }
+            test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(row.filesystem != <a class="code-ref" href="../../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<span class="tok-string">&quot;&quot;</span>),<span class="tok-string">&quot;empty volume type&quot;</span>);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>
+<a href="../../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

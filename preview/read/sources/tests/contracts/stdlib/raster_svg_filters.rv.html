@@ -282,6 +282,130 @@
         <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
     })
 }
+
+<span class="tok-comment">// Check unpremultiplied channels against integer weights. Either output</span>
+<span class="tok-comment">// adjacent to an exact half is valid after floating-point evaluation.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">vf_rounding</span>(<span class="tok-type">int</span> actual, <span class="tok-type">int</span> scaled, <span class="tok-type">int</span> unit_size) {
+    <span class="tok-keyword">let</span> value = actual*unit_size;
+    test.<a class="code-ref" href="../../../../module-test.html#test.expect" title="Require a true condition." tabindex="-1"><span class="tok-method">expect</span></a>(value &lt;= scaled+unit_size/<span class="tok-number">2</span> &amp;&amp; scaled &lt;= value+unit_size/<span class="tok-number">2</span>,
+        <span class="tok-string">&quot;color outside rounding interval&quot;</span>);
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">test_svg_filter_color_matrix</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> r = <span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">256</span>;
+        <span class="tok-keyword">let</span> g = <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">256</span>;
+        <span class="tok-keyword">let</span> b = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">256</span>;
+        <span class="tok-keyword">let</span> which = n%<span class="tok-number">10</span>;
+        <span class="tok-keyword">let</span> op = <span class="tok-keyword">match</span> which {
+            <span class="tok-number">0</span> { <span class="tok-string">&quot;type=&#39;luminanceToAlpha&#39;&quot;</span> }
+            <span class="tok-number">1</span> { <span class="tok-string">&quot;type=&#39;saturate&#39; values=&#39;0&#39;&quot;</span> }
+            <span class="tok-number">2</span> { <span class="tok-string">&quot;type=&#39;saturate&#39; values=&#39;-1&#39;&quot;</span> }
+            <span class="tok-number">3</span> { <span class="tok-string">&quot;type=&#39;saturate&#39; values=&#39;2&#39;&quot;</span> }
+            <span class="tok-number">4</span> { <span class="tok-string">&quot;type=&#39;hueRotate&#39; values=&#39;180&#39;&quot;</span> }
+            <span class="tok-number">5</span> { <span class="tok-string">&quot;type=&#39;hueRotate&#39; values=&#39;-180&#39;&quot;</span> }
+            <span class="tok-number">6</span> { <span class="tok-string">&quot;type=&#39;hueRotate&#39; values=&#39;360&#39;&quot;</span> }
+            <span class="tok-number">7</span> { <span class="tok-string">&quot;type=&#39;saturate&#39;&quot;</span> }
+            <span class="tok-number">8</span> { <span class="tok-string">&quot;values=&#39;0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0&#39;&quot;</span> }
+            _ { <span class="tok-string">&quot;values=&#39;0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0&#39;&quot;</span> }
+        };
+        <span class="tok-keyword">let</span> input = <span class="tok-keyword">f</span><span class="tok-string">&quot;&lt;feFlood flood-color=&#39;rgb(</span><span class="tok-keyword">{</span>r<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>g<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>b<span class="tok-keyword">}</span><span class="tok-string">)&#39;/&gt;&quot;</span>;
+        <span class="tok-keyword">let</span> frame = <span class="tok-method">vf_apply</span>(input+<span class="tok-string">&quot;&lt;feColorMatrix &quot;</span>+op+<span class="tok-string">&quot;/&gt;&quot;</span>)?;
+        <span class="tok-keyword">let</span> pixel = <a class="code-ref" href="../../../../module-core.html#image_pixel" title="Read a pixel at zero-based coordinates as 0xRRGGBBAA." tabindex="-1"><span class="tok-method">image_pixel</span></a>(frame,<span class="tok-number">0</span>,<span class="tok-number">0</span>);
+        <span class="tok-keyword">if</span> which == <span class="tok-number">0</span> {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(pixel&gt;&gt;<span class="tok-number">8</span>,<span class="tok-number">0</span>);
+            <span class="tok-method">vf_rounding</span>(pixel&amp;<span class="tok-number">255</span>,<span class="tok-number">2125</span>*r+<span class="tok-number">7154</span>*g+<span class="tok-number">721</span>*b,<span class="tok-number">10000</span>);
+        } <span class="tok-keyword">else</span> {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(pixel&amp;<span class="tok-number">255</span>,<span class="tok-number">255</span>);
+            <span class="tok-keyword">let</span> gray = <span class="tok-number">213</span>*r+<span class="tok-number">715</span>*g+<span class="tok-number">72</span>*b;
+            <span class="tok-keyword">for</span> i,c <span class="tok-keyword">in</span> [r,g,b] {
+                <span class="tok-comment">// A half turn reflects each channel across the gray</span>
+                <span class="tok-comment">// value. Double saturation reflects gray across it.</span>
+                <span class="tok-keyword">let</span> shifted = <span class="tok-keyword">if</span> which &lt;= <span class="tok-number">2</span> { gray }
+                    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> which == <span class="tok-number">3</span> { <span class="tok-keyword">if</span> <span class="tok-number">2000</span>*c &lt; gray { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2000</span>*c-gray } }
+                    <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> which &lt;= <span class="tok-number">5</span> { <span class="tok-keyword">if</span> <span class="tok-number">2</span>*gray &lt; <span class="tok-number">1000</span>*c { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span>*gray-<span class="tok-number">1000</span>*c } }
+                    <span class="tok-keyword">else</span> { <span class="tok-number">1000</span>*c };
+                <span class="tok-keyword">let</span> clipped = <span class="tok-keyword">if</span> shifted &gt; <span class="tok-number">255000</span> { <span class="tok-number">255000</span> } <span class="tok-keyword">else</span> { shifted };
+                <span class="tok-method">vf_rounding</span>((pixel&gt;&gt;(<span class="tok-number">24</span>-<span class="tok-number">8</span>*i))&amp;<span class="tok-number">255</span>,clipped,<span class="tok-number">1000</span>);
+            }
+        }
+        <span class="tok-keyword">for</span> i <span class="tok-keyword">in</span> <span class="tok-number">1</span>..<span class="tok-number">45</span> {
+            test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#image_pixel" title="Read a pixel at zero-based coordinates as 0xRRGGBBAA." tabindex="-1"><span class="tok-method">image_pixel</span></a>(frame,i%<span class="tok-number">9</span>,i/<span class="tok-number">9</span>),pixel);
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// The linearRGB pass stores each intermediate in an eight-bit channel.</span>
+<span class="tok-comment">// Reference pairs use the sRGB transfer curve, byte quantization, then</span>
+<span class="tok-comment">// a complement in linear light before conversion back to display bytes.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_svg_filter_gamma</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> input = [<span class="tok-number">0</span>,<span class="tok-number">1</span>,<span class="tok-number">10</span>,<span class="tok-number">11</span>,<span class="tok-number">16</span>,<span class="tok-number">32</span>,<span class="tok-number">64</span>,<span class="tok-number">88</span>,<span class="tok-number">100</span>,<span class="tok-number">127</span>,<span class="tok-number">128</span>,<span class="tok-number">160</span>,<span class="tok-number">200</span>,<span class="tok-number">242</span>,<span class="tok-number">254</span>,<span class="tok-number">255</span>];
+    <span class="tok-keyword">let</span> output = [<span class="tok-number">255</span>,<span class="tok-number">255</span>,<span class="tok-number">255</span>,<span class="tok-number">255</span>,<span class="tok-number">255</span>,<span class="tok-number">253</span>,<span class="tok-number">249</span>,<span class="tok-number">244</span>,<span class="tok-number">240</span>,<span class="tok-number">230</span>,<span class="tok-number">229</span>,<span class="tok-number">210</span>,<span class="tok-number">174</span>,<span class="tok-number">95</span>,<span class="tok-number">22</span>,<span class="tok-number">0</span>];
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> ri = n%<span class="tok-number">16</span>;
+        <span class="tok-keyword">let</span> gi = <span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">16</span>;
+        <span class="tok-keyword">let</span> bi = <span class="tok-method">draw</span>(n,<span class="tok-number">2</span>)%<span class="tok-number">16</span>;
+        <span class="tok-keyword">let</span> r = input[ri];
+        <span class="tok-keyword">let</span> g = input[gi];
+        <span class="tok-keyword">let</span> b = input[bi];
+        <span class="tok-keyword">let</span> paint = <span class="tok-keyword">f</span><span class="tok-string">&quot;&lt;feFlood flood-color=&#39;rgb(</span><span class="tok-keyword">{</span>r<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>g<span class="tok-keyword">}</span><span class="tok-string">,</span><span class="tok-keyword">{</span>b<span class="tok-keyword">}</span><span class="tok-string">)&#39;/&gt;&quot;</span>;
+        <span class="tok-keyword">let</span> matrix = <span class="tok-string">&quot;&lt;feColorMatrix color-interpolation-filters=&#39;linearRGB&#39; &quot;</span>+
+            <span class="tok-string">&quot;values=&#39;-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0&#39;/&gt;&quot;</span>;
+        <span class="tok-keyword">let</span> linear = (output[ri]&lt;&lt;<span class="tok-number">24</span>) | (output[gi]&lt;&lt;<span class="tok-number">16</span>) | (output[bi]&lt;&lt;<span class="tok-number">8</span>) | <span class="tok-number">255</span>;
+        <span class="tok-keyword">let</span> display = ((<span class="tok-number">255</span>-r)&lt;&lt;<span class="tok-number">24</span>) | ((<span class="tok-number">255</span>-g)&lt;&lt;<span class="tok-number">16</span>) | ((<span class="tok-number">255</span>-b)&lt;&lt;<span class="tok-number">8</span>) | <span class="tok-number">255</span>;
+        <span class="tok-keyword">let</span> shift = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">3</span>)%<span class="tok-number">9</span>;
+        <span class="tok-keyword">let</span> end = <span class="tok-method">vf_apply</span>(paint+matrix)?;
+        <span class="tok-keyword">let</span> next = <span class="tok-method">vf_apply</span>(paint+matrix+<span class="tok-keyword">f</span><span class="tok-string">&quot;&lt;feOffset dx=&#39;</span><span class="tok-keyword">{</span>shift<span class="tok-keyword">}</span><span class="tok-string">&#39;/&gt;&quot;</span>)?;
+        <span class="tok-keyword">let</span> plain = <span class="tok-method">vf_apply</span>(paint+<span class="tok-string">&quot;&lt;feColorMatrix values=&#39;-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0&#39;/&gt;&quot;</span>)?;
+        <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">5</span> {
+            <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">9</span> {
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#image_pixel" title="Read a pixel at zero-based coordinates as 0xRRGGBBAA." tabindex="-1"><span class="tok-method">image_pixel</span></a>(end,x,y),linear);
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#image_pixel" title="Read a pixel at zero-based coordinates as 0xRRGGBBAA." tabindex="-1"><span class="tok-method">image_pixel</span></a>(next,x,y),<span class="tok-keyword">if</span> x&lt;shift { <span class="tok-number">0</span> } <span class="tok-keyword">else</span> { linear });
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#image_pixel" title="Read a pixel at zero-based coordinates as 0xRRGGBBAA." tabindex="-1"><span class="tok-method">image_pixel</span></a>(plain,x,y),display);
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
+
+<span class="tok-comment">// In objectBoundingBox coordinates the same fraction describes a</span>
+<span class="tok-comment">// different number of pixels on each axis. Check the full viewport.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">test_svg_filter_local_units</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-method">trials</span>(|n| {
+        <span class="tok-keyword">let</span> a = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">0</span>)%<span class="tok-number">5</span>;
+        <span class="tok-keyword">let</span> b = <span class="tok-number">1</span>+<span class="tok-method">draw</span>(n,<span class="tok-number">1</span>)%<span class="tok-number">4</span>;
+        <span class="tok-keyword">let</span> w = <span class="tok-number">2</span>*a;
+        <span class="tok-keyword">let</span> h = <span class="tok-number">2</span>*b;
+        <span class="tok-keyword">let</span> start = <span class="tok-string">&quot;&lt;svg xmlns=&#39;http://www.w3.org/2000/svg&#39; width=&#39;15&#39; height=&#39;11&#39;&gt;&quot;</span>+
+            <span class="tok-string">&quot;&lt;filter id=&#39;q&#39; filterUnits=&#39;userSpaceOnUse&#39; primitiveUnits=&#39;objectBoundingBox&#39; &quot;</span>+
+            <span class="tok-string">&quot;x=&#39;0&#39; y=&#39;0&#39; width=&#39;15&#39; height=&#39;11&#39;&gt;&quot;</span>;
+        <span class="tok-keyword">let</span> shape = <span class="tok-keyword">f</span><span class="tok-string">&quot;&lt;/filter&gt;&lt;rect fill=&#39;red&#39; x=&#39;3&#39; y=&#39;2&#39; width=&#39;</span><span class="tok-keyword">{</span>w<span class="tok-keyword">}</span><span class="tok-string">&#39; height=&#39;</span><span class="tok-keyword">{</span>h<span class="tok-keyword">}</span><span class="tok-string">&#39; filter=&#39;url(#q)&#39;/&gt;&lt;/svg&gt;&quot;</span>;
+        <span class="tok-keyword">let</span> left = (n&amp;<span class="tok-number">1</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> up = (n&amp;<span class="tok-number">2</span>) != <span class="tok-number">0</span>;
+        <span class="tok-keyword">let</span> dx = <span class="tok-keyword">if</span> left { <span class="tok-string">&quot;-0.5&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;0.5&quot;</span> };
+        <span class="tok-keyword">let</span> dy = <span class="tok-keyword">if</span> up { <span class="tok-string">&quot;-0.5&quot;</span> } <span class="tok-keyword">else</span> { <span class="tok-string">&quot;0.5&quot;</span> };
+        <span class="tok-keyword">let</span> shifted = raster.<a class="code-ref" href="../../../../module-raster.html#raster.decode_svg" title="Render SVG or gzip-compressed SVGZ to RGBA at its intrinsic size." tabindex="-1"><span class="tok-method">decode_svg</span></a>(encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer." tabindex="-1"><span class="tok-type">bytes</span></a>(start+<span class="tok-keyword">f</span><span class="tok-string">&quot;&lt;feOffset dx=&#39;</span><span class="tok-keyword">{</span>dx<span class="tok-keyword">}</span><span class="tok-string">&#39; dy=&#39;</span><span class="tok-keyword">{</span>dy<span class="tok-keyword">}</span><span class="tok-string">&#39;/&gt;&quot;</span>+shape))?;
+        <span class="tok-keyword">let</span> clipped = <span class="tok-string">&quot;&lt;feFlood flood-color=&#39;lime&#39; x=&#39;.5&#39; y=&#39;0&#39; width=&#39;.5&#39; height=&#39;.5&#39;/&gt;&quot;</span>;
+        <span class="tok-keyword">let</span> corner = raster.<a class="code-ref" href="../../../../module-raster.html#raster.decode_svg" title="Render SVG or gzip-compressed SVGZ to RGBA at its intrinsic size." tabindex="-1"><span class="tok-method">decode_svg</span></a>(encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer." tabindex="-1"><span class="tok-type">bytes</span></a>(start+clipped+shape))?;
+        <span class="tok-keyword">let</span> empty = raster.<a class="code-ref" href="../../../../module-raster.html#raster.decode_svg" title="Render SVG or gzip-compressed SVGZ to RGBA at its intrinsic size." tabindex="-1"><span class="tok-method">decode_svg</span></a>(encoding.<a class="code-ref" href="../../../../module-encoding.html#encoding.bytes" title="Encode a text value as a UTF-8 byte buffer." tabindex="-1"><span class="tok-type">bytes</span></a>(start+shape))?;
+        test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>((<a class="code-ref" href="../../../../module-core.html#image_width" title="Return the width of an image in pixels." tabindex="-1"><span class="tok-method">image_width</span></a>(shifted),<a class="code-ref" href="../../../../module-core.html#image_height" title="Return the height of an image in pixels." tabindex="-1"><span class="tok-method">image_height</span></a>(shifted)),(<span class="tok-number">15</span>,<span class="tok-number">11</span>));
+        <span class="tok-keyword">for</span> y <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">11</span> {
+            <span class="tok-keyword">for</span> x <span class="tok-keyword">in</span> <span class="tok-number">0</span>..<span class="tok-number">15</span> {
+                <span class="tok-keyword">let</span> px = <span class="tok-keyword">if</span> left { x+a } <span class="tok-keyword">else</span> { x };
+                <span class="tok-keyword">let</span> py = <span class="tok-keyword">if</span> up { y+b } <span class="tok-keyword">else</span> { y };
+                <span class="tok-keyword">let</span> x0 = <span class="tok-keyword">if</span> left { <span class="tok-number">3</span> } <span class="tok-keyword">else</span> { <span class="tok-number">3</span>+a };
+                <span class="tok-keyword">let</span> y0 = <span class="tok-keyword">if</span> up { <span class="tok-number">2</span> } <span class="tok-keyword">else</span> { <span class="tok-number">2</span>+b };
+                <span class="tok-keyword">let</span> hit = px&gt;=x0 &amp;&amp; px&lt;x0+w &amp;&amp; py&gt;=y0 &amp;&amp; py&lt;y0+h;
+                <span class="tok-keyword">let</span> inside = x&gt;=<span class="tok-number">3</span>+a &amp;&amp; x&lt;<span class="tok-number">3</span>+w &amp;&amp; y&gt;=<span class="tok-number">2</span> &amp;&amp; y&lt;<span class="tok-number">2</span>+b;
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#image_pixel" title="Read a pixel at zero-based coordinates as 0xRRGGBBAA." tabindex="-1"><span class="tok-method">image_pixel</span></a>(shifted,x,y),<span class="tok-keyword">if</span> hit { <span class="tok-number">0xff0000ff</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#image_pixel" title="Read a pixel at zero-based coordinates as 0xRRGGBBAA." tabindex="-1"><span class="tok-method">image_pixel</span></a>(corner,x,y),<span class="tok-keyword">if</span> inside { <span class="tok-number">0x00ff00ff</span> } <span class="tok-keyword">else</span> { <span class="tok-number">0</span> });
+                test.<a class="code-ref" href="../../../../module-test.html#test.equal" title="Require two values of the same type to be equal." tabindex="-1"><span class="tok-method">equal</span></a>(<a class="code-ref" href="../../../../module-core.html#image_pixel" title="Read a pixel at zero-based coordinates as 0xRRGGBBAA." tabindex="-1"><span class="tok-method">image_pixel</span></a>(empty,x,y),<span class="tok-number">0</span>);
+            }
+        }
+        <a class="code-ref" href="../../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+    })
+}
 </code></pre></article></main>
 <footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="../../../../index.html">Contents</a>

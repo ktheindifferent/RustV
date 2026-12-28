@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tools/contract_engines.py · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../site.css">
+<link rel="stylesheet" href="../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../index.html">Contents</a><a href="../../reference.html">API</a>
+<a href="../../../index.html#source/tools/contract_engines.py" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../contract-tests.html#run-from-a-terminal">← Run contract tests</a></div><h1 class="read-file">tools/contract_engines.py</h1><pre><code tabindex="0"># SPDX-License-Identifier: GPL-3.0-only
+&quot;&quot;&quot;A private, inert Linux SDK engine loader for worker tests.&quot;&quot;&quot;
+import sys
+
+# Stand in for the SDK loader. Inspect its argv only. In particular, a
+# display device name is never used to open or mount an actual device.
+LOADER = r&#x27;&#x27;&#x27;
+import json
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+assert args[0] == &quot;--library-path&quot; and args[2].endswith(&quot;/usr/bin/bwrap&quot;)
+assert &quot;--unshare-all&quot; in args and &quot;--die-with-parent&quot; in args
+assert args[args.index(&quot;--cap-drop&quot;) + 1] == &quot;ALL&quot;
+if &quot;/usr/bin/prlimit&quot; in args:
+    assert &quot;--fsize=33554432&quot; in args and &quot;--cpu=120&quot; in args
+    offset = args.index(&quot;document-extract&quot;) + 1
+    converter = args[offset:]
+    source = args[args.index(&quot;--ro-bind&quot;, args.index(&quot;--ro-bind&quot;) + 1) + 1]
+    data = Path(source).read_bytes()
+    if data == b&quot;%PDF-failed&quot;:
+        sys.exit(17)
+    if data == b&quot;%PDF-bytes&quot;:
+        sys.stdout.buffer.write(b&quot;\xff&quot;)
+        sys.exit(0)
+    if data == b&quot;%PDF-large&quot;:
+        for _ in range(32):
+            sys.stdout.buffer.write(b&quot;x&quot; * 1048576)
+        sys.stdout.buffer.write(&quot;雪&quot;.encode())
+        sys.exit(0)
+    if data == b&quot;%PDF-split&quot;:
+        sys.stdout.buffer.write(b&quot;a&quot; * 8191 + &quot;雪&quot;.encode())
+        sys.exit(0)
+    if data == b&quot;%PDF-wait&quot;:
+        import time
+        time.sleep(3)
+    if data.startswith(b&quot;%PDF&quot;):
+        assert converter == [&quot;/usr/bin/pdftotext&quot;, &quot;-enc&quot;, &quot;UTF-8&quot;, &quot;-nopgbrk&quot;,
+                             &quot;/work/document.pdf&quot;, &quot;/work/document.txt&quot;]
+        print(&quot;PDF&quot;, end=&quot;&quot;)
+    else:
+        assert data == b&quot;{\\rtf1}&quot; and converter[0] == &quot;/usr/bin/libreoffice&quot;
+        assert &quot;--headless&quot; in converter and converter[-1] == &quot;/work/document.rtf&quot;
+        print(&quot;RTF&quot;, end=&quot;&quot;)
+elif args[-1] == &quot;snapshot&quot;:
+    assert args[-4:-2] == [&quot;--&quot;, &quot;/usr/bin/rustv-desktop&quot;]
+    assert args[args.index(&quot;RUSTV_FRAMEBUFFER&quot;) + 1] == &quot;&quot;
+    sys.stdout.buffer.write(b&quot;\x89PNG\r\n\x1a\npayload&quot; if args[-2] == &quot;capture&quot; else b&quot;bad&quot;)
+else:
+    assert args[-4:-2] == [&quot;--&quot;, &quot;/usr/bin/rustv-desktop&quot;]
+    framebuffer = args[args.index(&quot;RUSTV_FRAMEBUFFER&quot;) + 1]
+    if args[-1] == &quot;interactive&quot;:
+        assert framebuffer == &quot;/dev/fb23&quot;
+        assert args[args.index(&quot;RUSTV_KEYBOARD&quot;) + 1] == &quot;/dev/input/event4&quot;
+    else:
+        assert args[-1] == &quot;virtual&quot; and framebuffer == &quot;&quot;
+        folder = Path(args[args.index(&quot;--bind&quot;) + 1])
+        assert folder.is_dir() and folder.stat().st_mode &amp; 0o077 == 0
+    print(&#x27;{&quot;ready&quot;:true}&#x27;, flush=True)
+    print(&quot;send&quot;, flush=True)
+    assert json.loads(sys.stdin.readline()) == [&quot;line&quot;, &quot;two\nlines&quot;, &quot;\U0001f319&quot;]
+    print(&quot;done&quot;, flush=True)
+&#x27;&#x27;&#x27;
+
+
+def install(sdk):
+    usr = sdk / &quot;engines/usr&quot;
+    loader = usr / &quot;lib/x86_64-linux-gnu/ld-linux-x86-64.so.2&quot;
+    loader.parent.mkdir(parents=True)
+    loader.write_text(f&quot;#!{sys.executable}\n&quot; + LOADER)
+    loader.chmod(0o700)
+    (usr / &quot;bin&quot;).mkdir(exist_ok=True)
+    (usr / &quot;bin/rustv-desktop&quot;).touch()
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../index.html">Contents</a>
+<a href="../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

@@ -19,8 +19,72 @@
 <nav aria-label="Reading view"><a href="index.html">Contents</a><a href="reference.html">API</a>
 <a href="../index.html#api/mssql" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
 </div></header>
-<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="reference.html#module-mssql">API / mssql</a></div><h1>Access SQL Server</h1><p><code>use std mssql;</code></p><p>Use <code>std mssql</code> with <a href="https://learn.microsoft.com/en-us/azure/data-api-builder/concept/rest/overview">Microsoft Data API builder</a> for SQL Server or Azure SQL. It requires a configured REST service. The module also provides a separate <a href="module-mssql.html#topic-work-with-an-authenticated-tds-session">TDS packet codec</a> for applications that already own a database session.</p>
-<nav class="chapter-menu" aria-label="On this page"><a href="#topic-read-a-page-and-continue">Read a page and continue</a><a href="#topic-send-changes-and-call-a-procedure">Send changes and call a procedure</a><a href="#topic-work-with-an-authenticated-tds-session">Work with an authenticated TDS session</a></nav><h2 id="topic-read-a-page-and-continue">Read a page and continue</h2><p>In an application, pass a configured service and use its next cursor. Here the example decodes an in-memory response and constructs a local client without connecting. Each network function in <code>browse</code> runs only when the application calls it.</p>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="reference.html#module-mssql">API / mssql</a></div><h1>Access SQL Server</h1><p><code>use std mssql;</code></p><p>Connect directly with SQL Server authentication and TDS 7.4 over verified TLS.
+For HTTP services, use <a href="https://learn.microsoft.com/en-us/azure/data-api-builder/concept/rest/overview">Microsoft Data API builder</a>
+with SQL Server or Azure SQL. Both paths work in the full SDK and the
+<a href="toolchain.html#build-a-linux-service-sdk">Linux service SDK</a>. If you already own a
+database connection, you can use the <a href="module-mssql.html#topic-work-with-an-authenticated-tds-session">TDS packet codec</a>.</p>
+<nav class="chapter-menu" aria-label="On this page"><a href="#topic-query-sql-server-directly">Query SQL Server directly</a><a href="#topic-read-a-page-and-continue">Read a page and continue</a><a href="#topic-send-changes-and-call-a-procedure">Send changes and call a procedure</a><a href="#topic-work-with-an-authenticated-tds-session">Work with an authenticated TDS session</a></nav><h2 id="topic-query-sql-server-directly">Query SQL Server directly</h2><p>Use <a href="databases.html#connect-with-verified-tls">project settings</a> for the address,
+trust anchor and password. Bind each value separately. The example prepares a query
+offline. Call <code>lookup</code>, <code>on_session</code> or <code>save_and_read</code> with your own endpoint and
+password to use a server.</p>
+<pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> db;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> mssql;
+
+<span class="tok-keyword">fn</span> <span class="tok-method">book</span>(<span class="tok-type">text</span> id) -&gt; <span class="tok-type">result</span>&lt;db.<span class="tok-type">Statement</span>&gt; {
+    db.<a class="code-ref" href="module-db.html#db.select_by" title="Select named columns using a single equality predicate."><span class="tok-method">select_by</span></a>(db.<span class="tok-type">Dialect</span>::<span class="tok-type">SqlServer</span>, <span class="tok-string">&quot;books&quot;</span>, [<span class="tok-string">&quot;title&quot;</span>], <span class="tok-string">&quot;id&quot;</span>, id)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">lookup</span>(db.<span class="tok-type">Remote</span> server, <span class="tok-type">text</span> password, <span class="tok-type">text</span> id) -&gt; <span class="tok-type">result</span>&lt;db.<span class="tok-type">Table</span>&gt; {
+    mssql.<a class="code-ref" href="module-mssql.html#mssql.query_tls" title="Connect, bind one statement, read its result and disconnect under the timeout in db.remote."><span class="tok-method">query_tls</span></a>(server, password, <span class="tok-method">book</span>(id)?)
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">on_session</span>(db.<span class="tok-type">Remote</span> server, <span class="tok-type">text</span> password, <span class="tok-type">text</span> id) -&gt; <span class="tok-type">result</span>&lt;db.<span class="tok-type">Table</span>&gt; {
+    <span class="tok-keyword">let</span> query = <span class="tok-method">book</span>(id)?;
+    <span class="tok-keyword">let</span> stream = mssql.<a class="code-ref" href="module-mssql.html#mssql.connect_tls" title="Open a reusable connection with SQL Server authentication."><span class="tok-method">connect_tls</span></a>(server, password)?;
+    <span class="tok-keyword">let</span> answer = mssql.<a class="code-ref" href="module-mssql.html#mssql.execute" title="Use a connection from mssql.connect_tls."><span class="tok-method">execute</span></a>(stream, query, <span class="tok-number">10000</span>);
+    mssql.<a class="code-ref" href="module-mssql.html#mssql.close" title="Close an idle connection and invalidate all its copies."><span class="tok-method">close</span></a>(stream);
+    answer
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">save_and_read</span>(db.<span class="tok-type">Remote</span> server, <span class="tok-type">text</span> password, <span class="tok-type">text</span> id, <span class="tok-type">text</span> title)
+        -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">list</span>&lt;db.<span class="tok-type">Table</span>&gt;&gt; {
+    <span class="tok-keyword">let</span> edit = db.<a class="code-ref" href="module-db.html#db.update_by" title="Assign new values to columns that match one key value."><span class="tok-method">update_by</span></a>(db.<span class="tok-type">Dialect</span>::<span class="tok-type">SqlServer</span>, <span class="tok-string">&quot;books&quot;</span>, [<span class="tok-string">&quot;title&quot;</span>], [<a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(title)], <span class="tok-string">&quot;id&quot;</span>, id)?;
+    mssql.<a class="code-ref" href="module-mssql.html#mssql.transaction_tls" title="Run 1 through 128 statements on a new connection."><span class="tok-method">transaction_tls</span></a>(server, password, [edit, <span class="tok-method">book</span>(id)?])
+}
+
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> query = <span class="tok-method">book</span>(<span class="tok-string">&quot;7&quot;</span>)?;
+    <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(query.sql);
+    <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
+}
+</code></pre><figure class="api-output"><figcaption>Program output</figcaption><samp>SELECT [title] FROM [books] WHERE [id] = @p1
+</samp></figure><p class="read-run"><a href="programs/api-mssql-query-sql-server-directly.rv" download="main.rv">Download source (.rv)</a><a href="api.html#build-a-native-program">Build instructions</a></p><dl class="read-calls details"><dt id="mssql.query_tls"><a href="#mssql.query_tls">mssql.query_tls</a>(<a class="read-type" href="api-types.html#dbremote">db.Remote</a> server, <a class="read-type" href="api-types.html#text">text</a> password, <a class="read-type" href="api-types.html#dbstatement">db.Statement</a> command) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#dbtable">db.Table</a>&gt;</dt><dd><p>Connect, bind one statement, read its result and disconnect under the timeout
+in <a href="module-db.html#topic-choose-a-tls-endpoint"><code>db.remote</code></a>. Send up to 128 nullable text parameters
+named <code>@p1</code> through <code>@p128</code>. SQL text and each value have a limit of 4000 UTF-16
+code units. Use explicit SQL casts for other parameter types.</p>
+<a href="#topic-query-sql-server-directly">See example ↑</a></dd><dt id="mssql.connect_tls"><a href="#mssql.connect_tls">mssql.connect_tls</a>(<a class="read-type" href="api-types.html#dbremote">db.Remote</a> server, <a class="read-type" href="api-types.html#text">text</a> password) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#netconnection">net.Connection</a>&gt;</dt><dd><p>Open a reusable connection with SQL Server authentication. The driver asks for
+full-session encryption during <a href="https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tds/60f56408-0188-4cd5-8b90-25c6f2423868">PRELOGIN</a>.
+It verifies the certificate chain and name before sending <a href="https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tds/773a62b6-ee89-4c02-9e5e-344882630aac">LOGIN7</a>.
+Provide a nonempty password and a server name of at most 128 UTF-16 units each.
+The driver requires 4096-byte packets, one active request, and a successful login
+to the requested database. It rejects redirection, login-only encryption and
+version changes. Windows integrated authentication, federated login and strict
+TDS 8.0 are outside this interface.</p>
+<a href="#topic-query-sql-server-directly">See example ↑</a></dd><dt id="mssql.execute"><a href="#mssql.execute">mssql.execute</a>(<a class="read-type" href="api-types.html#netconnection">net.Connection</a> stream, <a class="read-type" href="api-types.html#dbstatement">db.Statement</a> command, <a class="read-type" href="api-types.html#int">int</a> timeout_ms) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#dbtable">db.Table</a>&gt;</dt><dd><p>Use a connection from <code>mssql.connect_tls</code>. Wait for each result before starting
+the next request, including through copies of the same handle. Pass a timeout
+of 1 through 300000 milliseconds. A protocol failure or incomplete response
+closes the connection. Use <a href="module-db.html"><code>db.cell</code></a> to distinguish SQL NULL from
+a missing row or column. See <a href="module-mssql.html#topic-work-with-an-authenticated-tds-session">result types</a> for conversion rules.</p>
+<a href="#topic-query-sql-server-directly">See example ↑</a></dd><dt id="mssql.close"><a href="#mssql.close">mssql.close</a>(<a class="read-type" href="api-types.html#netconnection">net.Connection</a> stream) → <a class="read-type" href="api-types.html#unit">unit</a></dt><dd><p>Close an idle connection and invalidate all its copies. The example stores the
+result before closing so an error also reaches the cleanup path.</p>
+<a href="#topic-query-sql-server-directly">See example ↑</a></dd><dt id="mssql.transaction_tls"><a href="#mssql.transaction_tls">mssql.transaction_tls</a>(<a class="read-type" href="api-types.html#dbremote">db.Remote</a> server, <a class="read-type" href="api-types.html#text">text</a> password, <a class="read-type" href="api-types.html#list">list</a>&lt;<a class="read-type" href="api-types.html#dbstatement">db.Statement</a>&gt; commands) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#list">list</a>&lt;<a class="read-type" href="api-types.html#dbtable">db.Table</a>&gt;&gt;</dt><dd><p>Run 1 through 128 statements on a new connection. Each RPC includes the
+transaction descriptor returned by SQL Server. Use statements that support
+transactions and leave transaction control to the driver. It checks every
+response and the aggregate result budget before sending COMMIT. On an earlier
+failure it disconnects to abandon the transaction. A lost COMMIT reply leaves
+the outcome uncertain. Check the database before retrying.</p>
+<a href="#topic-query-sql-server-directly">See example ↑</a></dd></dl><h2 id="topic-read-a-page-and-continue">Read a page and continue</h2><p>In an application, pass a configured service and use its next cursor. Here the example decodes an in-memory response and constructs a local client without connecting. Each network function in <code>browse</code> runs only when the application calls it.</p>
 <pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-keyword">use</span> <span class="tok-keyword">std</span> json;
 <span class="tok-keyword">use</span> <span class="tok-keyword">std</span> mssql;
 
@@ -86,7 +150,7 @@
     <span class="tok-keyword">let</span> query = db.<a class="code-ref" href="module-db.html#db.statement" title="Reject a blank statement, SQL over 256 KiB, more than 1024 parameters, zero bytes in the text or a combined size over 4 MiB."><span class="tok-method">statement</span></a>(<span class="tok-string">&quot;SELECT @p1&quot;</span>, [<a class="code-ref" href="module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-string">&quot;Moss&quot;</span>)])?;
     <span class="tok-keyword">let</span> packets = mssql.<a class="code-ref" href="module-mssql.html#mssql.rpc" title="Encode TDS 7.4 RPC packets for sp_executesql on an idle auto-commit session."><span class="tok-method">rpc</span></a>(query, <span class="tok-number">4096</span>)?;
     <span class="tok-keyword">let</span> done = hex<span class="tok-string">&quot;0401001500000100fd100000000200000000000000&quot;</span>;
-    <span class="tok-keyword">let</span> result_table = mssql.<a class="code-ref" href="module-mssql.html#mssql.reply" title="Check the order, session ID, lengths and end marker of a complete response, up to 16 MiB in 32768 packets."><span class="tok-method">reply</span></a>([done])?;
+    <span class="tok-keyword">let</span> result_table = mssql.<a class="code-ref" href="module-mssql.html#mssql.reply" title="Check packet order, session ID, lengths and final completion."><span class="tok-method">reply</span></a>([done])?;
     <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding."><span class="tok-method">int_text</span></a>(<a class="code-ref" href="module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(packets)) + <span class="tok-string">&quot; packet&quot;</span>);
     <a class="code-ref" href="module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<a class="code-ref" href="module-core.html#int_text" title="Format an unsigned integer in decimal with no padding." tabindex="-1"><span class="tok-method">int_text</span></a>(result_table.affected) + <span class="tok-string">&quot; affected&quot;</span>);
     <a class="code-ref" href="module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(())
@@ -94,7 +158,59 @@
 </code></pre><figure class="api-output"><figcaption>Program output</figcaption><samp>1 packet
 2 affected
 </samp></figure><p class="read-run"><a href="programs/api-mssql-work-with-an-authenticated-tds-session.rv" download="main.rv">Download source (.rv)</a><a href="api.html#build-a-native-program">Build instructions</a></p><dl class="read-calls details"><dt id="mssql.rpc"><a href="#mssql.rpc">mssql.rpc</a>(<a class="read-type" href="api-types.html#dbstatement">db.Statement</a> command, <a class="read-type" href="api-types.html#int">int</a> packet_size) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#list">list</a>&lt;<a class="read-type" href="api-types.html#bytes">bytes</a>&gt;&gt;</dt><dd><p>Encode <a href="https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tds/619c43b6-9495-4a58-9e49-a4950db245b3">TDS 7.4</a> RPC packets for <code>sp_executesql</code> on an idle auto-commit session. Use its negotiated packet size from 512 through 32767. Bind at most 128 nullable <code>nvarchar(4000)</code> parameters named <code>@p1</code> onwards. Each value and the SQL text must fit 4000 UTF-16 code units.</p>
-<a href="#topic-work-with-an-authenticated-tds-session">See example ↑</a></dd><dt id="mssql.reply"><a href="#mssql.reply">mssql.reply</a>(<a class="read-type" href="api-types.html#list">list</a>&lt;<a class="read-type" href="api-types.html#bytes">bytes</a>&gt; packets) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#dbtable">db.Table</a>&gt;</dt><dd><p>Check the order, session ID, lengths and end marker of a complete response, up to 16 MiB in 32768 packets. Decode at most one row set with integer, bit, finite floating-point, bounded Unicode or bounded binary fields. Binary values use hexadecimal. Errors, unsupported tokens or field types, missing completion and trailing data fail.</p>
+<a href="#topic-work-with-an-authenticated-tds-session">See example ↑</a></dd><dt id="mssql.reply"><a href="#mssql.reply">mssql.reply</a>(<a class="read-type" href="api-types.html#list">list</a>&lt;<a class="read-type" href="api-types.html#bytes">bytes</a>&gt; packets) → <a class="read-type" href="api-types.html#result">result</a>&lt;<a class="read-type" href="api-types.html#dbtable">db.Table</a>&gt;</dt><dd><p>Check packet order, session ID, lengths and final completion. Accept up to 16 MiB
+in 32768 packets, 1024 columns, 65536 rows and 262144 cells in one result set.
+Return nullable text values. Errors, unsupported types, incomplete data and
+extra result sets fail.</p>
+<table>
+<thead>
+<tr>
+<th>SQL Server type</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Integer, bit, finite real and float</td>
+<td>Decimal text. Bits are <code>0</code> or <code>1</code>.</td>
+</tr>
+<tr>
+<td>Decimal and numeric</td>
+<td>Up to 38 significant digits with the declared scale, including trailing zeros.</td>
+</tr>
+<tr>
+<td>Money and smallmoney</td>
+<td>Exact signed decimal with four fractional digits.</td>
+</tr>
+<tr>
+<td>Datetime and smalldatetime</td>
+<td>Date and time separated by <code>T</code>. Datetime uses the nearest millisecond. Smalldatetime has whole minutes and displays zero seconds.</td>
+</tr>
+<tr>
+<td>Date, time, datetime2 and datetimeoffset</td>
+<td>ISO calendar date or clock with the declared fractional precision. A combined value uses <code>T</code>. The local offset is retained.</td>
+</tr>
+<tr>
+<td>Uniqueidentifier</td>
+<td>Lowercase hexadecimal groups separated by hyphens.</td>
+</tr>
+<tr>
+<td>Binary and varbinary</td>
+<td>Hexadecimal prefixed by <code>0x</code>.</td>
+</tr>
+<tr>
+<td>Nchar and nvarchar</td>
+<td>Strict Unicode, including surrogate pairs split across packets.</td>
+</tr>
+<tr>
+<td>Char and varchar</td>
+<td>Explicit UTF-8 or US English Windows-1252 with sort ID 0 or 52. Other collations require ASCII.</td>
+</tr>
+</tbody>
+</table>
+<p><code>nvarchar(max)</code>, <code>varchar(max)</code> and <code>varbinary(max)</code> may contain up to 32768 chunks
+per value within the same response budget. An empty value and SQL NULL remain
+distinct. Cast other server types to a supported type in the query.</p>
 <a href="#topic-work-with-an-authenticated-tds-session">See example ↑</a></dd></dl></article></main>
 <footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
 <a href="#main">Back to top ↑</a><a href="index.html">Contents</a>

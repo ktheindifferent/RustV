@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>examples/ai/guide_search.rv · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/examples/ai/guide_search.rv" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../text-models.html#search-a-local-guide">← Build text models</a></div><h1 class="read-file">examples/ai/guide_search.rv</h1><pre role="group" aria-label="RustV"><code tabindex="0" class="language-rustv"><span class="tok-comment">// SPDX-License-Identifier: GPL-3.0-only</span>
+<span class="tok-comment">// Index a small outdoor guide, then query it from a separate process.</span>
+<span class="tok-comment">// Replace the word counts with a trained encoder for semantic retrieval.</span>
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> tensor <span class="tok-keyword">as</span> t;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> safetensors <span class="tok-keyword">as</span> safe;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> <span class="tok-type">text</span>;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> io;
+<span class="tok-keyword">use</span> <span class="tok-keyword">std</span> fs;
+
+<span class="tok-comment">// Keep the feature order identical when indexing and searching.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">vocabulary</span>() -&gt; <span class="tok-type">list</span>&lt;<span class="tok-type">text</span>&gt; {
+    [<span class="tok-string">&quot;forest&quot;</span>,<span class="tok-string">&quot;trail&quot;</span>,<span class="tok-string">&quot;coast&quot;</span>,<span class="tok-string">&quot;water&quot;</span>,<span class="tok-string">&quot;climb&quot;</span>,<span class="tok-string">&quot;museum&quot;</span>,<span class="tok-string">&quot;train&quot;</span>,<span class="tok-string">&quot;lake&quot;</span>]
+}
+
+<span class="tok-comment">// A term count is one coordinate. The caller supplies whitespace-delimited</span>
+<span class="tok-comment">// words. The example intentionally leaves unrecognized words out.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">features</span>(<span class="tok-type">text</span> description) -&gt; <span class="tok-type">result</span>&lt;t.<span class="tok-type">Tensor</span>&gt; {
+    <span class="tok-keyword">let</span> vocabulary_words = <span class="tok-method">vocabulary</span>();
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> counts = [<span class="tok-keyword">for</span> _ <span class="tok-keyword">in</span> vocabulary_words { <span class="tok-number">0f64</span> }];
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> known = <span class="tok-number">false</span>;
+    <span class="tok-keyword">for</span> word <span class="tok-keyword">in</span> <span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.iter_words" title="Iterate over nonempty runs separated by Unicode whitespace."><span class="tok-method">iter_words</span></a>(<span class="tok-type">text</span>.<a class="code-ref" href="../../../module-text.html#text.lower" title="Apply Unicode 18.0 default lowercase mappings to the whole string."><span class="tok-method">lower</span></a>(description)) {
+        <span class="tok-keyword">for</span> i,term <span class="tok-keyword">in</span> vocabulary_words {
+            <span class="tok-keyword">if</span> word==term { counts[i] += <span class="tok-number">1f64</span>; known = <span class="tok-number">true</span>; }
+        }
+    }
+    <span class="tok-keyword">if</span> !known { <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type."><span class="tok-method">err</span></a>(<span class="tok-string">&quot;try one or more of &quot;</span>+<a class="code-ref" href="../../../module-core.html#text_join" title="Combine text elements in order with the separator between adjacent values."><span class="tok-method">text_join</span></a>(vocabulary_words,<span class="tok-string">&quot;, &quot;</span>)); }
+    t.<a class="code-ref" href="../../../module-tensor.html#tensor.create" title="Build from a shape and an exact number of flat values."><span class="tok-method">create</span></a>([<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time."><span class="tok-method">list_len</span></a>(counts)],counts)
+}
+
+<span class="tok-comment">// A shared identifier names two different places. The collection is part</span>
+<span class="tok-comment">// of the key and restricts the candidate set before ranking.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">guide</span>() -&gt; <span class="tok-type">result</span>&lt;t.<span class="tok-type">VectorIndex</span>&gt; {
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> items = <a class="code-ref" href="../../../module-core.html#list" title="Create an empty typed list with list&lt;T&gt;()."><span class="tok-type">list</span></a>&lt;t.<span class="tok-type">Embedding</span>&gt;();
+    <span class="tok-keyword">for</span> (group,name,words) <span class="tok-keyword">in</span> [
+        (<span class="tok-string">&quot;walks&quot;</span>,<span class="tok-string">&quot;cedar&quot;</span>,<span class="tok-string">&quot;forest trail lake&quot;</span>),
+        (<span class="tok-string">&quot;walks&quot;</span>,<span class="tok-string">&quot;falls&quot;</span>,<span class="tok-string">&quot;trail water climb&quot;</span>),
+        (<span class="tok-string">&quot;walks&quot;</span>,<span class="tok-string">&quot;pier&quot;</span>,<span class="tok-string">&quot;coast water&quot;</span>),
+        (<span class="tok-string">&quot;visits&quot;</span>,<span class="tok-string">&quot;pier&quot;</span>,<span class="tok-string">&quot;museum coast train&quot;</span>),
+        (<span class="tok-string">&quot;visits&quot;</span>,<span class="tok-string">&quot;island&quot;</span>,<span class="tok-string">&quot;museum lake water&quot;</span>),
+        (<span class="tok-string">&quot;visits&quot;</span>,<span class="tok-string">&quot;canopy&quot;</span>,<span class="tok-string">&quot;forest trail&quot;</span>)
+    ] {
+        <a class="code-ref" href="../../../module-core.html#push" title="Add one element at the end of a mutable list."><span class="tok-method">push</span></a>(items,t.<a class="code-ref" href="../../../module-tensor.html#tensor.Embedding" title="Associate a key with a rank-one tensor."><span class="tok-type">Embedding</span></a>(t.<a class="code-ref" href="../../../module-tensor.html#tensor.VectorKey" title="Identify one document by its collection and ID."><span class="tok-type">VectorKey</span></a>(group,name),<span class="tok-method">features</span>(words)?));
+    }
+    t.<a class="code-ref" href="../../../module-tensor.html#tensor.index_vectors" title="Return an index with the supplied rows inserted or replaced."><span class="tok-method">index_vectors</span></a>(t.<a class="code-ref" href="../../../module-tensor.html#tensor.vector_index" title="Create an empty index with a fixed width of 1 to 65,536 features."><span class="tok-method">vector_index</span></a>(<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(<span class="tok-method">vocabulary</span>()))?,items)
+}
+
+<span class="tok-comment">// Without arguments, run entirely in memory. An explicit export writes</span>
+<span class="tok-comment">// a snapshot. Queries read the snapshot with a limit for this small demo.</span>
+<span class="tok-keyword">fn</span> <span class="tok-method">main</span>() -&gt; <span class="tok-type">result</span>&lt;<span class="tok-type">unit</span>&gt; {
+    <span class="tok-keyword">let</span> argv = <a class="code-ref" href="../../../module-core.html#args" title="Collect the program arguments after the executable name as a list of native paths."><span class="tok-method">args</span></a>();
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(argv)==<span class="tok-number">2</span> &amp;&amp; argv[<span class="tok-number">0</span>]==<a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem."><span class="tok-type">path</span></a>(<span class="tok-string">&quot;export&quot;</span>) {
+        io.<a class="code-ref" href="../../../module-io.html#io.save_file" title="Return result&lt;unit&gt;."><span class="tok-method">save_file</span></a>(argv[<span class="tok-number">1</span>],safe.<a class="code-ref" href="../../../module-safetensors.html#safetensors.encode_index" title="Write a deterministic SafeTensors snapshot tagged with the metadata field format set to rustv-vector-index/1."><span class="tok-method">encode_index</span></a>(<span class="tok-method">guide</span>()?)?)?;
+        <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline."><span class="tok-method">print</span></a>(<span class="tok-string">&quot;Saved 6 places&quot;</span>);
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value."><span class="tok-method">ok</span></a>(());
+    }
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> index = t.<a class="code-ref" href="../../../module-tensor.html#tensor.vector_index" title="Create an empty index with a fixed width of 1 to 65,536 features." tabindex="-1"><span class="tok-method">vector_index</span></a>(<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(<span class="tok-method">vocabulary</span>()))?;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> words = <span class="tok-string">&quot;forest trail&quot;</span>;
+    <span class="tok-keyword">let</span> <span class="tok-keyword">mut</span> group = <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option."><span class="tok-method">some</span></a>(<span class="tok-string">&quot;walks&quot;</span>);
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(argv)==<span class="tok-number">0</span> {
+        index = safe.<a class="code-ref" href="../../../module-safetensors.html#safetensors.decode_index" title="Read the complete snapshot and rebuild the index."><span class="tok-method">decode_index</span></a>(safe.<a class="code-ref" href="../../../module-safetensors.html#safetensors.encode_index" title="Write a deterministic SafeTensors snapshot tagged with the metadata field format set to rustv-vector-index/1." tabindex="-1"><span class="tok-method">encode_index</span></a>(<span class="tok-method">guide</span>()?)?)?;
+    } <span class="tok-keyword">else</span> <span class="tok-keyword">if</span> (<a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(argv)==<span class="tok-number">3</span> || <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(argv)==<span class="tok-number">4</span>) &amp;&amp; argv[<span class="tok-number">0</span>]==<a class="code-ref" href="../../../module-core.html#path" title="Convert text to a native path without accessing the filesystem." tabindex="-1"><span class="tok-type">path</span></a>(<span class="tok-string">&quot;search&quot;</span>) {
+        index = safe.<a class="code-ref" href="../../../module-safetensors.html#safetensors.decode_index" title="Read the complete snapshot and rebuild the index." tabindex="-1"><span class="tok-method">decode_index</span></a>(fs.<a class="code-ref" href="../../../module-fs.html#fs.read_regular_bounded" title="Read at most maximum bytes from a regular file and reject larger input."><span class="tok-method">read_regular_bounded</span></a>(argv[<span class="tok-number">1</span>],<span class="tok-number">1048576</span>)?)?;
+        words = <a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text."><span class="tok-method">path_text</span></a>(argv[<span class="tok-number">2</span>])?;
+        group = <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(argv)==<span class="tok-number">4</span> { <a class="code-ref" href="../../../module-core.html#some" title="Wrap a value as the present case of an option." tabindex="-1"><span class="tok-method">some</span></a>(<a class="code-ref" href="../../../module-core.html#path_text" title="Convert a native path to UTF-8 text." tabindex="-1"><span class="tok-method">path_text</span></a>(argv[<span class="tok-number">3</span>])?) } <span class="tok-keyword">else</span> { <a class="code-ref" href="../../../module-core.html#none" title="Construct an empty option."><span class="tok-method">none</span></a>() };
+    } <span class="tok-keyword">else</span> {
+        <span class="tok-keyword">return</span> <a class="code-ref" href="../../../module-core.html#err" title="Construct a failed result with an error of the declared type." tabindex="-1"><span class="tok-method">err</span></a>(<span class="tok-string">&quot;use export FILE or search FILE WORDS [COLLECTION]&quot;</span>);
+    }
+    <span class="tok-keyword">let</span> results = t.<a class="code-ref" href="../../../module-tensor.html#tensor.nearest" title="Pass the index, a query vector, some(collection) or none() and a limit from 1 to 4,096."><span class="tok-method">nearest</span></a>(index,<span class="tok-method">features</span>(words)?,group,<span class="tok-number">3</span>)?;
+    <span class="tok-keyword">for</span> hit <span class="tok-keyword">in</span> results {
+        <span class="tok-keyword">let</span> label = hit.key;
+        <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-keyword">f</span><span class="tok-string">&quot;</span><span class="tok-keyword">{</span>label.collection<span class="tok-keyword">}</span><span class="tok-string">/</span><span class="tok-keyword">{</span>label.id<span class="tok-keyword">}</span><span class="tok-string"> </span><span class="tok-keyword">{</span>hit.cosine<span class="tok-number">:.3</span><span class="tok-keyword">}</span><span class="tok-string">&quot;</span>);
+    }
+    <span class="tok-keyword">if</span> <a class="code-ref" href="../../../module-core.html#list_len" title="Count the elements of a list in constant time." tabindex="-1"><span class="tok-method">list_len</span></a>(results)==<span class="tok-number">0</span> { <a class="code-ref" href="../../../module-core.html#print" title="Write a line of text to standard output, adding a newline." tabindex="-1"><span class="tok-method">print</span></a>(<span class="tok-string">&quot;No matching collection&quot;</span>); }
+    <a class="code-ref" href="../../../module-core.html#ok" title="Construct a successful result containing the supplied value." tabindex="-1"><span class="tok-method">ok</span></a>(())
+}
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>

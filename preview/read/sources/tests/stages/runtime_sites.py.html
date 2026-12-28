@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en" class="reader">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>tests/stages/runtime_sites.py · RustV 0.1.0-dev</title>
+<link rel="icon" href="../../../../assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../site.css">
+<link rel="stylesheet" href="../../../../reading.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast"><div class="bar frame">
+<a href="../../../index.html" class="brand" aria-label="RustV reading view home"><img src="../../../../assets/mark.svg" alt="" width="33" height="33">RustV</a>
+<span class="version">0.1.0-dev</span>
+<nav aria-label="Reading view"><a href="../../../index.html">Contents</a><a href="../../../reference.html">API</a>
+<a href="../../../../index.html#source/tests/stages/runtime_sites.py" title="Open the interactive manual with JavaScript">Interactive view ↗</a></nav>
+</div></header>
+<main id="main" class="frame" tabindex="-1"><article><div class="eyebrow"><a href="../../../contract-tests.html#check-task-reports">← Run contract tests</a></div><h1 class="read-file">tests/stages/runtime_sites.py</h1><pre><code tabindex="0"># SPDX-License-Identifier: GPL-3.0-only
+&quot;&quot;&quot;Native RustV stacks, opt-out, bounded live snapshots and queue wakeups.&quot;&quot;&quot;
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+from module_examples import STAGES, SUFFIX
+
+ENV = {k: v for k, v in os.environ.items() if k not in (&quot;RUSTV_TASK_SNAPSHOT&quot;, &quot;RUSTV_RAW_ERRORS&quot;, &quot;RUST_BACKTRACE&quot;)}
+
+
+def build(driver, body, *options):
+    main.write_text(&quot;use local metrics;\nfn main() {\n&quot; + body + &quot;\n}\n&quot;, encoding=&quot;utf-8&quot;)
+    compiled = subprocess.run([driver, &quot;build&quot;, *options, project, &quot;-o&quot;, app],
+                              capture_output=True, text=True, timeout=180, env=ENV)
+    assert compiled.returncode == 0, compiled.stderr
+
+
+def crash(*expected, raw=False):
+    env = {**ENV, &quot;RUSTV_RAW_ERRORS&quot;: &quot;1&quot;} if raw else ENV
+    run = subprocess.run([app], capture_output=True, text=True, timeout=20, env=env)
+    assert run.returncode != 0 and all(marker in run.stderr for marker in expected), run
+    if raw:
+        assert &quot;called from&quot; not in run.stderr and &quot;panicked at&quot; in run.stderr, run
+    else:
+        assert &quot;panicked at&quot; not in run.stderr and str(project) not in run.stderr, run
+
+
+def open_snapshot(deadline):
+    while True:
+        try:
+            return snapshot.open(encoding=&quot;utf-8&quot;)
+        except FileNotFoundError:
+            if time.monotonic() &gt;= deadline:
+                raise
+        except PermissionError:
+            # Only retry opening a Windows handle during replacement.
+            if os.name != &quot;nt&quot; or time.monotonic() &gt;= deadline:
+                raise
+        time.sleep(.01)
+
+
+def snapshot_when(predicate):
+    deadline = time.monotonic() + 60
+    last = None
+    while time.monotonic() &lt; deadline:
+        if proc.poll() is not None:
+            raise AssertionError(proc.communicate())
+        if snapshot.exists():
+            with open_snapshot(deadline) as reader:
+                data = reader.read()
+            assert &quot;secret&quot; not in data and &quot;payload&quot; not in data and str(work) not in data
+            if data:
+                last = json.loads(data)
+                if predicate(last):
+                    return last
+        time.sleep(.02)
+    raise AssertionError(last)
+
+
+def snapshot_display(driver, path):
+    &quot;&quot;&quot;Compare the seed and compiled components with an immutable sample.&quot;&quot;&quot;
+    site = dict(file=&quot;λ\nwork.rv&quot;, line=2, column=3, function=&quot;step\tone&quot;)
+    sample = dict(schema=1, pid=7, finished=False, omitted=4294967295, tasks=[
+        dict(id=1, parent=None, wait=None),
+        dict(id=2, parent=1, spawn=site, wait=dict(
+            operation=&quot;send\nline&quot;, milliseconds=99, site=None, queued=0, capacity=3)),
+        dict(id=3, parent=2, spawn=None, wait=dict(
+            operation=&quot;sleep&quot;, milliseconds=0, site=site)),
+    ])
+    data = (&quot;  &quot; + json.dumps(sample, ensure_ascii=False) + &quot;\r\n&quot;).encode()
+    path.write_bytes(data)
+    assert subprocess.check_output([driver, &quot;tasks&quot;, &quot;--json&quot;, path], env=ENV) == data
+    lines = subprocess.check_output([driver, &quot;tasks&quot;, path], env=ENV, encoding=&quot;utf-8&quot;).splitlines()
+    expected = [
+        &quot;RustV process 7 (running)  3 live tasks  4294967295 omitted&quot;,
+        &quot;task 1  root&quot;,
+        &quot;  no recorded wait&quot;,
+        r&quot;task 2  parent 1  spawned at λ\nwork.rv:2:3 in step\tone&quot;,
+        r&quot;  send\nline  99 ms  queue 0/3  at unknown source&quot;,
+        &quot;task 3  parent 2  spawned at unknown source&quot;,
+        r&quot;  sleep  0 ms  at λ\nwork.rv:2:3 in step\tone&quot;,
+    ]
+    assert lines == expected, (driver, lines)
+
+    # Both output modes consume the same bounded byte stream. Use a
+    # non-ASCII name to keep character counts distinct from byte lengths.
+    limit = 8 * 1024 * 1024
+    bounded = data.ljust(limit, b&quot; &quot;)
+    path.write_bytes(bounded)
+    assert subprocess.check_output([driver, &quot;tasks&quot;, &quot;--json&quot;, path], env=ENV) == bounded
+    shown = subprocess.check_output([driver, &quot;tasks&quot;, path], env=ENV, encoding=&quot;utf-8&quot;)
+    assert shown.splitlines() == expected, driver
+    for payload, reason in ((bounded + b&quot; &quot;, b&quot;task snapshot exceeds 8 MiB&quot;),
+                            (b&#x27;{&quot;schema&quot;:2}&#x27;, b&quot;unknown task snapshot version&quot;)):
+        path.write_bytes(payload)
+        for flags in ([], [&quot;--json&quot;]):
+            refused = subprocess.run([driver, &quot;tasks&quot;, *flags, path], env=ENV, capture_output=True)
+            assert refused.returncode and not refused.stdout and reason in refused.stderr, (
+                driver, flags, refused.returncode, refused.stdout[:128], refused.stderr[:128])
+
+    sample.update(finished=True, omitted=0, tasks=[])
+    path.write_bytes(json.dumps(sample).encode())
+    lines = subprocess.check_output([driver, &quot;tasks&quot;, path], env=ENV, text=True).splitlines()
+    assert lines == [&quot;RustV process 7 (finished)  0 live tasks  0 omitted&quot;], (driver, lines)
+
+
+with tempfile.TemporaryDirectory(prefix=&quot;RustV task sites &quot;) as tmp:
+    work = Path(tmp)
+    project = work / &quot;example&quot;
+    project.mkdir()
+    (project / &quot;RustV.toml&quot;).write_text(&#x27;[package]\nname = &quot;sampling&quot;\n&#x27;)
+    main = project / &quot;main.rv&quot;
+    app = work / (&quot;sample&quot; + SUFFIX)
+    (project / &quot;metrics.rv&quot;).write_text(&quot;&quot;&quot;module metrics;
+use std test;
+
+fn lookup(list&lt;int&gt; data, int i) -&gt; int {
+    data[i]
+}
+pub fn read(int index) -&gt; int {
+    lookup([32, 1], index)
+}
+pub fn count(int value) -&gt; int {
+    value + 2 * value
+}
+pub fn fail() {
+    sleep(1);
+    test.expect(false, &quot;child panic&quot;);
+}
+pub fn divide(int value) -&gt; int {
+    17 / value
+}
+&quot;&quot;&quot;)
+    for driver in STAGES:
+        snapshot_display(driver, work / &quot;recorded tasks.json&quot;)
+        for options in ([], [&quot;-O&quot;]) if driver == STAGES[-1] else ([],):
+            build(driver, &quot;    print(int_text(metrics.read(7)));&quot;, *options)
+            crash(&quot;metrics.rv:5:9&quot;, &quot;metrics.lookup&quot;, &quot;called from metrics.rv:8:&quot;,
+                  &quot;metrics.read&quot;, &quot;called from main.rv:3:&quot;, &quot;bounds&quot;)
+            crash(&quot;bounds&quot;, raw=True)
+            build(driver, &quot;    print(int_text(metrics.count(18446744073709551615)));&quot;, *options)
+            crash(&quot;metrics.rv:11:15&quot;, &quot;metrics.count&quot;, &quot;overflow&quot;, &quot;called from main.rv:3:&quot;)
+            build(driver, &quot;    print(int_text(metrics.divide(0)));&quot;, *options)
+            crash(&quot;metrics.rv:18:8&quot;, &quot;metrics.divide&quot;, &quot;zero&quot;, &quot;called from main.rv:3:&quot;)
+            build(driver, &quot;    spawn metrics.fail();&quot;, *options)
+            crash(&quot;metrics.rv:15:&quot;, &quot;metrics.fail&quot;, &quot;child panic&quot;, &quot;spawned at main.rv:3:5&quot;)
+            crash(&quot;child panic&quot;, raw=True)
+
+    # The trace writer must quote file names before the inspector decodes them.
+    gate = work / (&quot;writer.rv&quot; if os.name == &quot;nt&quot; else &#x27;sample&quot;writer.rv&#x27;)
+    gate.write_text(&quot;&quot;&quot;use std io;
+use std task;
+
+fn produce(task.Sender&lt;text&gt; out) -&gt; result&lt;unit&gt; {
+    task.send(out, &quot;secret payload&quot;)?;
+    ok(())
+}
+
+fn main() -&gt; result&lt;unit&gt; {
+    let queue = task.channel(1)?;
+    task.send(queue.sender, &quot;secret&quot;)?;
+    spawn produce(queue.sender);
+    io.read_line()?;
+    task.receive(queue.receiver);
+    task.receive(queue.receiver);
+    io.read_line()?;
+    ok(())
+}
+&quot;&quot;&quot;)
+    snapshot = work / &quot;live tasks.json&quot;
+    proc = subprocess.Popen([driver, &quot;run&quot;, &quot;--tasks&quot;, snapshot, gate], cwd=work, env=ENV,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        def blocked(sample):
+            return len(sample[&quot;tasks&quot;]) == 2 and any(
+                (t[&quot;wait&quot;] or {}).get(&quot;operation&quot;) == &quot;task.send&quot; for t in sample[&quot;tasks&quot;])
+
+        first = snapshot_when(blocked)
+        assert not first[&quot;finished&quot;] and first[&quot;omitted&quot;] == 0
+        root, child = first[&quot;tasks&quot;]
+        assert root[&quot;parent&quot;] is None and child[&quot;parent&quot;] == root[&quot;id&quot;]
+        assert child[&quot;spawn&quot;][&quot;line&quot;] == 12 and child[&quot;spawn&quot;][&quot;function&quot;] == &quot;main&quot;, first
+        assert child[&quot;spawn&quot;][&quot;file&quot;] == gate.name, first
+        wait = child[&quot;wait&quot;]
+        assert wait[&quot;site&quot;][&quot;line&quot;] == 5 and wait[&quot;site&quot;][&quot;function&quot;] == &quot;produce&quot;, wait
+        assert wait[&quot;queued&quot;] == wait[&quot;capacity&quot;] == 1
+        terminal = subprocess.check_output([driver, &quot;tasks&quot;, snapshot], text=True)
+        assert all(s in terminal for s in (&quot;queue 1/1&quot;, &quot;writer.rv:5:&quot;, f&quot;spawned at {json.dumps(gate.name)[1:-1]}:12:&quot;)), terminal
+        again = json.loads(subprocess.check_output([driver, &quot;tasks&quot;, &quot;--json&quot;, snapshot]))
+        assert blocked(again) and again[&quot;tasks&quot;][1][&quot;wait&quot;][&quot;milliseconds&quot;] &gt;= wait[&quot;milliseconds&quot;]
+        # Windows readers can prevent replacement while open. Hold one
+        # across three sampling periods and require a fresh sample below.
+        with open_snapshot(time.monotonic() + 1) as reader:
+            proc.stdin.write(&quot;resume\n&quot;)
+            proc.stdin.flush()
+            if os.name == &quot;nt&quot;:
+                time.sleep(.075)
+            assert blocked(json.load(reader))
+        open_queue = snapshot_when(lambda s: len(s[&quot;tasks&quot;]) == 1)
+        assert not blocked(open_queue)
+        stdout, stderr = proc.communicate(&quot;quit\n&quot;, timeout=30)
+        assert proc.returncode == 0 and not stdout and not stderr, (stdout, stderr)
+        final = json.loads(snapshot.read_text())
+        assert final[&quot;finished&quot;] and final[&quot;tasks&quot;] == [], final
+    finally:
+        if proc.poll() is None:
+            if proc.stdin and not proc.stdin.closed:
+                proc.stdin.close()
+            proc.wait(timeout=30)
+    saved = snapshot.read_bytes()
+    rejected = subprocess.run([driver, &quot;run&quot;, &quot;--tasks&quot;, snapshot, gate], capture_output=True, env=ENV)
+    assert rejected.returncode and b&quot;new snapshot file&quot; in rejected.stderr and snapshot.read_bytes() == saved
+    no_trace = subprocess.run([driver, &quot;run&quot;, gate], cwd=work, text=True, input=&quot;a\nb\n&quot;, env=ENV,
+                              capture_output=True, timeout=180)
+    assert no_trace.returncode == 0 and snapshot.read_bytes() == saved, no_trace
+print(&quot;Native failure frames, raw panics, optimization, parent tasks and live bounded queue waits passed&quot;)
+</code></pre></article></main>
+<footer class="frame site-footer"><span>RustV 0.1.0-dev · Reading view</span>
+<a href="#main">Back to top ↑</a><a href="../../../index.html">Contents</a>
+<a href="../../../../compiled/third-party.txt">SDK notices</a></footer>
+</body></html>
