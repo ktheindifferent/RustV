@@ -433,7 +433,7 @@ fn native_contracts(path lab, path driver) -> result<unit> {
     let root = work.path;
     let name = path_text(driver)?;
     let scope = ["--contracts", "compiler.sample", "output", "--driver", name];
-    for folder in ["compiler", "tools/native", "tests/contracts/compiler"] {
+    for folder in ["compiler", "tools/native", "tests/contracts/compiler", "tests/contracts/lantern"] {
         fs.create_dirs(fs.join(root, folder))?;
     }
     fs.replace_text(fs.join(root, "tests/contracts/support.rv"), "fn factor() -> int { 2 }")?;
@@ -455,6 +455,16 @@ fn native_contracts(path lab, path driver) -> result<unit> {
     test.equal(recorded.cases[0].name, "test_uses_all");
     test.contains(recorded.cases[0].location, "sample.rv");
     invoke(lab, root, scope, "Choose a new directory")?;
+    // Standalone SDKs also exercise game suite selection without needing
+    // the optional graphics libraries. Only the named tree contributes.
+    fs.replace_text(fs.join(root, "tests/contracts/lantern/routes.rv"),
+        "fn test_route() -> bool { factor() == 2 }")?;
+    fs.replace_text(fs.join(root, "tests/contracts/lantern/movement.rv"),
+        "fn test_move() -> bool { true }")?;
+    test.contains(invoke(lab, root, ["--contracts", "lantern", "game", "--driver", name], "")?,
+        "2 passed, 0 failed");
+    test.contains(invoke(lab, root, ["--contracts", "lantern.movement", "walk", "--driver", name], "")?,
+        "1 passed, 0 failed");
     let results = path_text(fs.join(root, "packed"))?;
     let packed = invoke(lab, fs.canonical(path("."))?,
         ["--contracts", "language.packed", results, "--driver", name, "--timeout-ms", "120000",

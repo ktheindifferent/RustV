@@ -70,9 +70,13 @@ build/contracts/test-lab --contracts language.mutations build/replay-tests --rep
 build/contracts/test-lab --contracts stdlib.test build/test-library
 build/contracts/test-lab --contracts stdlib.webapp build/routes --seed 7 --cases 256
 build/contracts/test-lab --contracts stdlib.physics build/game-physics
+build/contracts/test-lab --contracts lantern build/game-tests
+build/contracts/test-lab --contracts lantern.collision build/contacts --replay 255
 ```
 
-Choose `language`, `compiler`, or an exact name such as `language.packed`. Use `--driver FILE` to select a compiler by path, `--filter TEXT` to narrow the test names and `--timeout-ms N` to set a limit for each case. Test Lab copies the sources into a temporary workspace. The compiler group includes the RustV compiler and native translator sources. Language tests that generate programs build them with the same compiler.
+Choose `language`, `compiler`, `lantern` or an exact name such as `language.packed`. Use `--driver FILE` to select a compiler by path, `--filter TEXT` to narrow the test names and `--timeout-ms N` to set a limit for each case. Test Lab copies the sources into a temporary workspace. The compiler group includes the RustV compiler and native translator sources. Language tests that generate programs build them with the same compiler.
+
+The [Lantern suites](../tests/contracts/lantern/README.md) use an SDK with the Lantern library. They check game logic such as movement, collisions, routes, particles and animation without opening a game window.
 
 For a library run choose one of `stdlib.test`, `stdlib.clock_virtual`, `stdlib.bytes`, `stdlib.encoding`, `stdlib.forms`, `stdlib.webapp`, `stdlib.physics` or `stdlib.tween`. Test Lab prepares private text and binary fixtures for `stdlib.test`, including a symbolic link on POSIX systems using `ln`. It enables virtual time for `stdlib.clock_virtual`. Other library suites can need platform adapters, host services or specialized fixtures. Use the repository runner for those checks.
 

@@ -16,7 +16,7 @@
 ### Added
 
 - [`std test`](docs/api/test.md) checks results, options, text, intervals, floating-point tolerances and read-only snapshots. Exercise boundary inputs, replay byte edits and check every state in an action sequence in native tests or the playground. Native suites can also script dependencies and [test commands](docs/api/test.md#run-an-application) with bounded output and timeouts.
-- [`rustv test --timeout-ms N --report FILE`](docs/toolchain.md#limit-a-test-and-save-results) can limit each case and save JSON outcomes across projects and workspaces. [Test Lab](docs/contract-tests.md#run-a-project-without-python) runs projects, compiler and language contracts and eight library suites with `--project` and `--contracts`. Both publish searchable HTML, JSON and JUnit XML without Python.
+- [`rustv test --timeout-ms N --report FILE`](docs/toolchain.md#limit-a-test-and-save-results) can limit each case and save JSON outcomes across projects and workspaces. [Test Lab](docs/contract-tests.md#run-a-project-without-python) runs projects, compiler, language and Lantern contracts and eight library suites with `--project` and `--contracts`. Both publish searchable HTML, JSON and JUnit XML without Python.
 - [`test.trials`](docs/api/test.md#replay-a-failing-input) uses the same boundary inputs and seeded draws as RustV’s own contract tests. Choose `--seed` and `--cases` on the command line or repeat the `--replay` value reported by a failed callback or assertion.
 - [Review and update Windows directory thumbnails](stdlib/windows/directory/README.md#review-a-directory-thumbnail) by GUID. The separate binary read keeps images out of contact pages. Updates compare the reviewed snapshot and verify the stored bytes.
 
