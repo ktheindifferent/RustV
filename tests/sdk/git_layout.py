@@ -114,6 +114,13 @@ def main():
         node += "typedef git_tag Tag;\ntypedef git_tree_cache TreeCache;\n"
         source += (ROOT / "stdlib/git_driver/tags.rv").read_text(encoding="utf-8")
         source += (ROOT / "stdlib/git_driver/tree_cache.rv").read_text(encoding="utf-8")
+        tree = private.with_name("tree.h")
+        node += declaration(tree, "struct git_tree_entry {", "\n};")
+        node += declaration(util / "array.h", "#define git_array_t(type)", "\n")
+        node += declaration(tree, "struct git_tree {", "\n};")
+        node += "typedef git_tree Tree;\ntypedef git_tree_entry TreeEntry;\n"
+        node += "typedef git_tree_update TreeUpdate;\ntypedef git_array_t(git_tree_entry) TreeArray;\n"
+        source += (ROOT / "stdlib/git_driver/trees.rv").read_text(encoding="utf-8")
         node += declaration(private.with_name("blob.h"), "struct git_blob {", "\n};")
         node += "typedef git_blob Blob;\ntypedef git_blob_filter_options BlobOptions;\n"
         blob = (ROOT / "stdlib/git_driver/blobs.rv").read_text(encoding="utf-8")

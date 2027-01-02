@@ -203,6 +203,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_tree_data.rv` checks raw modes and spans for both tree
+readers. `core/git/git_trees.rv` walks directories and writes sorted
+batches without recursion. The adapter `stdlib/git_driver/trees.rv`
+shares the object layout with the iterator and indexer. The target
+headers supply the two index offsets for cache replacement. Exercise
+borrowed and owned names, edits and walks with `python3 tests/library/git_http.py`.
+Check both source lists with `python3 tools/contracts.py stdlib.git_build stdlib.git --stage 2`.
+
 `core/git/git_blobs.rv` controls ODB stream completion, file selection,
 binary sampling and attribute flags. `stdlib/git_driver/blobs.rv`
 retains database objects and borrows raw inputs. The options patch

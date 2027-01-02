@@ -1900,6 +1900,181 @@ unsafe fn check_blobs(*mut git_repository repo,*mut c_void db) {
     }
 }
 
+// The tree owns names from the database. A copied or path-selected
+// entry must remain valid after we drop both the tree and the builder.
+unsafe fn check_trees(*mut git_repository repo,*mut c_void db) {
+    type Handle=*mut c_void;
+    type Visit=unsafe extern "C" fn(*const u8,Handle,Handle) -> c_int;
+    type Filter=unsafe extern "C" fn(Handle,Handle) -> c_int;
+    #[repr(C)]
+    #[derive(Clone,Copy)]
+    struct Edit { c_int action, Oid id, c_int mode, *const u8 path }
+    struct Walk { list<list<u8>> paths, c_int skip, c_int stop }
+    extern "C" {
+        fn git_odb_write(*mut Oid out,Handle db,*const u8 data,usize size,c_int kind) -> c_int;
+        fn rustv_git_tree_lookup(*mut Handle out,*mut git_repository repo,*const Oid id) -> c_int;
+        fn rustv_git_tree_free(Handle tree);
+        fn rustv_git_treebuilder_new(*mut Handle out,*mut git_repository repo,Handle tree) -> c_int;
+        fn rustv_git_treebuilder_entrycount(Handle builder) -> usize;
+        fn rustv_git_treebuilder_write(*mut Oid out,Handle builder) -> c_int;
+        fn rustv_git_treebuilder_write_with_buffer(*mut Oid out,Handle builder,*mut StringBuf buf) -> c_int;
+        fn rustv_git_treebuilder_free(Handle builder);
+        fn rustv_git_treebuilder_clear(Handle builder) -> c_int;
+        fn rustv_git_treebuilder_insert(*mut Handle out,Handle builder,*const u8 name,*const Oid id,c_int mode) -> c_int;
+        fn rustv_git_treebuilder_get(Handle builder,*const u8 name) -> Handle;
+        fn rustv_git_treebuilder_remove(Handle builder,*const u8 name) -> c_int;
+        fn rustv_git_treebuilder_filter(Handle builder,Filter filter,Handle payload) -> c_int;
+        fn rustv_git_tree_entrycount(Handle tree) -> usize;
+        fn rustv_git_tree_entry_byid(Handle tree,*const Oid id) -> Handle;
+        fn rustv_git_tree_entry_byindex(Handle tree,usize i) -> Handle;
+        fn rustv_git_tree_entry_byname(Handle tree,*const u8 name) -> Handle;
+        fn rustv_git_tree_entry_bypath(*mut Handle out,Handle tree,*const u8 path) -> c_int;
+        fn rustv_git_tree_entry_name(Handle entry) -> *const u8;
+        fn rustv_git_tree_entry_id(Handle entry) -> *const Oid;
+        fn rustv_git_tree_entry_filemode(Handle entry) -> c_int;
+        fn rustv_git_tree_entry_filemode_raw(Handle entry) -> c_int;
+        fn rustv_git_tree_entry_cmp(Handle a,Handle b) -> c_int;
+        fn rustv_git_tree_entry_type(Handle entry) -> c_int;
+        fn rustv_git_tree_entry_to_object(*mut Handle out,*mut git_repository repo,Handle entry) -> c_int;
+        fn rustv_git_tree_entry_free(Handle entry);
+        fn rustv_git_tree_entry_dup(*mut Handle out,Handle entry) -> c_int;
+        fn rustv_git_object_free(Handle obj);
+        fn rustv_git_object__from_raw(*mut Handle out,*const u8 data,usize n,c_int kind,c_int format) -> c_int;
+        fn rustv_git_tree_walk(Handle tree,c_int order,Visit visit,Handle data) -> c_int;
+        fn rustv_git_tree_create_updated(*mut Oid out,*mut git_repository repo,Handle tree,usize n,*const Edit updates) -> c_int;
+    }
+    unsafe extern "C" fn filter(Handle entry,Handle data) -> c_int {
+        unsafe { if rustv_git_tree_entry_type(entry)==2 { 0 } else { *(data as *mut usize)+=1; 1 } }
+    }
+    unsafe extern "C" fn visit(*const u8 base,Handle entry,Handle data) -> c_int {
+        unsafe {
+            let state=&mut *data.cast::<Walk>();
+            let mut path=CStr::from_ptr(base.cast()).to_bytes().to_vec();
+            path.extend_from_slice(CStr::from_ptr(rustv_git_tree_entry_name(entry).cast()).to_bytes());
+            state.paths.push(path);
+            let at=state.paths.len() as c_int;
+            if at==state.stop { return -8; }
+            if at==state.skip { return 1; }
+            0
+        }
+    }
+    unsafe {
+        let mut builder=null_mut();
+        let mut result=[0;20];
+        let store=|kind,data:&[u8]| {
+            let mut id=[0;20];
+            assert_eq!(git_odb_write(&mut id,db,data.as_ptr(),data.len(),kind),0);
+            id
+        };
+        let empty=store(2,b"");
+        let blob=store(3,b"entry");
+        let leaf=store(2,&[b"100644 x\0".as_slice(),&blob].concat());
+        let expected=store(2,&[b"100755 a.\0".as_slice(),&blob,b"40000 a\0",&leaf,
+            b"120000 a0\0",&blob,b"100644 \xff\0",&blob].concat());
+        assert_eq!(rustv_git_treebuilder_new(&mut builder,repo,null_mut()),0);
+        assert_eq!(rustv_git_treebuilder_entrycount(builder),0);
+        assert_eq!(rustv_git_treebuilder_write(&mut result,builder),0);
+        assert_eq!(result,empty);
+        let mut first=null_mut();
+        let mut updated=null_mut();
+        let insert=|p,name:&[u8],id:&Oid,mode| rustv_git_treebuilder_insert(p,builder,name.as_ptr(),id,mode);
+        for bad in [b"\0".as_slice(),b".\0",b"..\0",b"a/b\0",b".git\0"] {
+            assert_eq!(insert(null_mut(),bad,&blob,0o100644),-1);
+        }
+        assert_eq!(insert(null_mut(),b"file\0",&blob,0o100664),-1);
+        assert_eq!(insert(null_mut(),b"file\0",&[0;20],0o100644),-1);
+        assert_eq!(insert(&mut first,b"a.\0",&blob,0o100644),0);
+        assert_eq!(insert(&mut updated,b"a.\0",&blob,0o100755),0);
+        assert_eq!(first,updated);
+        assert_eq!(rustv_git_treebuilder_get(builder,b"a.\0".as_ptr()),first);
+        assert_eq!(insert(null_mut(),b"\xff\0",&blob,0o100644),0);
+        assert_eq!(insert(null_mut(),b"a0\0",&blob,0o120000),0);
+        assert_eq!(insert(null_mut(),b"a\0",&leaf,0o040000),0);
+        assert_eq!(insert(null_mut(),b"gitlink\0",&[42;20],0o160000),0);
+        assert_eq!(rustv_git_treebuilder_remove(builder,b"gitlink\0".as_ptr()),0);
+        assert_eq!(rustv_git_treebuilder_remove(builder,b"gitlink\0".as_ptr()),-1);
+        assert_eq!(rustv_git_treebuilder_entrycount(builder),4);
+        assert_eq!(rustv_git_treebuilder_write_with_buffer(&mut result,builder,null_mut()),0);
+        assert_eq!(result,expected);
+        let mut dropped=0usize;
+        assert_eq!(rustv_git_treebuilder_filter(builder,filter,(&mut dropped as *mut usize).cast()),0);
+        assert_eq!(dropped,3);
+        assert_eq!(rustv_git_treebuilder_entrycount(builder),1);
+        assert_eq!(rustv_git_treebuilder_clear(builder),0);
+        assert_eq!(rustv_git_treebuilder_entrycount(builder),0);
+        rustv_git_treebuilder_free(builder);
+
+        let mut tree=null_mut();
+        assert_eq!(rustv_git_tree_lookup(&mut tree,repo,&expected),0);
+        assert_eq!(rustv_git_tree_entrycount(tree),4);
+        let at=|i| rustv_git_tree_entry_byindex(tree,i);
+        let name=|entry| CStr::from_ptr(rustv_git_tree_entry_name(entry).cast()).to_bytes().to_vec();
+        for (i,key) in [b"a.\0".as_slice(),b"a\0",b"a0\0",b"\xff\0"].iter().enumerate() {
+            assert_eq!(rustv_git_tree_entry_byname(tree,key.as_ptr()),at(i));
+            if i!=0 { assert!(rustv_git_tree_entry_cmp(at(i-1),at(i))<0); }
+        }
+        assert!(at(4).is_null());
+        assert_eq!(rustv_git_tree_entry_byid(tree,&blob),at(0));
+        assert_eq!(rustv_git_tree_entry_byid(tree,&leaf),at(1));
+        assert!(rustv_git_tree_entry_byid(tree,&[0;20]).is_null());
+        assert!(rustv_git_tree_entry_byname(tree,b"no\0".as_ptr()).is_null());
+        let mut path=null_mut();
+        for bad in [b"a0/\0".as_slice(),b"a//x\0",b"/\0",b"missing\0",b"a/b\0"] {
+            assert_eq!(rustv_git_tree_entry_bypath(&mut path,tree,bad.as_ptr()),-3);
+        }
+        assert_eq!(rustv_git_tree_entry_bypath(&mut path,tree,b"a/\0".as_ptr()),0);
+        assert_eq!(*rustv_git_tree_entry_id(path),leaf);
+        rustv_git_tree_entry_free(path);
+        assert_eq!(rustv_git_tree_entry_bypath(&mut path,tree,b"a/x\0".as_ptr()),0);
+        let mut obj=null_mut();
+        assert_eq!(rustv_git_tree_entry_to_object(&mut obj,repo,path),0);
+        rustv_git_object_free(obj);
+        let mut copy=null_mut();
+        assert_eq!(rustv_git_tree_entry_dup(&mut copy,at(3)),0);
+        let run=|order,skip,stop| {
+            let mut log=Walk { paths:vec![],skip,stop };
+            let code=rustv_git_tree_walk(tree,order,visit,(&mut log as *mut Walk).cast());
+            (code,log.paths)
+        };
+        let as_paths=|values:&[&[u8]]| values.iter().map(|s|s.to_vec()).collect::<Vec<_>>();
+        assert_eq!(run(0,0,0),(0,as_paths(&[b"a.",b"a",b"a/x",b"a0",b"\xff"])));
+        assert_eq!(run(0,2,0),(0,as_paths(&[b"a.",b"a",b"a0",b"\xff"])));
+        assert_eq!(run(1,1,0),(0,as_paths(&[b"a.",b"a/x",b"a",b"a0",b"\xff"])));
+        assert_eq!(run(0,0,3),(-8,as_paths(&[b"a.",b"a",b"a/x"])));
+        assert_eq!(run(2,0,0).0,-1);
+        let edit=|action,path:&[u8]| Edit { action,id:blob,mode:0o100644,path:path.as_ptr() };
+        let batch=|changes:&[Edit],out:&mut Oid| rustv_git_tree_create_updated(out,repo,tree,changes.len(),changes.as_ptr());
+        assert_eq!(batch(&[],&mut result),0);
+        assert_eq!(result,expected);
+        assert_eq!(batch(&[edit(0,b"a/x\0"),edit(1,b"a/x\0")],&mut result),-1);
+        assert_eq!(batch(&[edit(0,b"a./x\0")],&mut result),-1);
+        assert_eq!(batch(&[edit(0,b"a\0")],&mut result),-1);
+        assert_eq!(batch(&[edit(1,b"missing\0")],&mut result),-1);
+        assert_eq!(batch(&[edit(2,b"test\0")],&mut result),-1);
+        assert_eq!(batch(&[edit(0,b"z/a/x\0"),edit(1,b"a/x\0"),edit(1,b"\xff\0")],&mut result),0);
+        let sub=store(2,&[b"40000 a\0".as_slice(),&leaf].concat());
+        assert_eq!(result,store(2,&[b"100755 a.\0".as_slice(),&blob,b"120000 a0\0",&blob,b"40000 z\0",&sub].concat()));
+        rustv_git_tree_free(tree);
+        assert_eq!(name(path),b"x");
+        assert_eq!(name(copy),b"\xff");
+        rustv_git_tree_entry_free(path);
+        rustv_git_tree_entry_free(copy);
+
+        let raw=[b"100664 older\0".as_slice(),&blob].concat();
+        let parse=|data:&[u8],p| rustv_git_object__from_raw(p,data.as_ptr(),data.len(),2,1);
+        assert!(parse(&raw[..raw.len()-1],&mut tree)<0);
+        assert_eq!(parse(&raw,&mut tree),0);
+        let old=rustv_git_tree_entry_byindex(tree,0);
+        assert_eq!(rustv_git_tree_entry_filemode_raw(old),0o100664);
+        assert_eq!(rustv_git_tree_entry_filemode(old),0o100644);
+        assert_eq!(rustv_git_treebuilder_new(&mut builder,repo,tree),0);
+        rustv_git_tree_free(tree);
+        assert_eq!(rustv_git_treebuilder_write(&mut result,builder),0);
+        assert_eq!(result,store(2,&raw));
+        rustv_git_treebuilder_free(builder);
+    }
+}
+
 unsafe fn check_history(*mut git_repository repo) {
     extern "C" {
         fn git_repository_odb(*mut *mut c_void out,*mut git_repository repo) -> c_int;
@@ -1942,6 +2117,7 @@ unsafe fn check_history(*mut git_repository repo) {
         check_tags(repo,&a,&b);
         check_tree_cache(repo,db,&tree);
         check_blobs(repo,db);
+        check_trees(repo,db);
         git_odb_free(db);
         for (left,right,pair) in [(a,b,(1,1)),(root,merge,(0,3)),(reverse,merge,(1,1)),
                                   (merge,other,(4,1)),(merge,merge,(0,0))] {

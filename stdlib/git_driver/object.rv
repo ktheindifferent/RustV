@@ -71,14 +71,6 @@ unsafe extern "C" {
     fn git_cached_obj_decref(Ptr value);
     // Dereference the tree of a commit.
     fn git_commit_tree(*mut *mut Object out,*const Object commit) -> c_int;
-    // Look up one owned path entry.
-    fn git_tree_entry_bypath(*mut Ptr out,*const Object tree,*const u8 path) -> c_int;
-    // Read the type implied by the entry's file mode.
-    fn git_tree_entry_type(Ptr entry) -> c_int;
-    // Resolve a tree entry against its repository.
-    fn git_tree_entry_to_object(*mut *mut Object out,Repo repo,Ptr entry) -> c_int;
-    // Release a path entry, including on a type mismatch.
-    fn git_tree_entry_free(Ptr entry);
     // Keep diagnostics on the same thread as the caller.
     fn git_error_set_str(c_int class,*const c_char text) -> c_int;
     // Discard only the ambiguity that caused a longer prefix probe.
@@ -89,12 +81,6 @@ unsafe extern "C" {
     fn git_commit__parse_raw(*mut Object obj,*const u8 data,usize n,c_int format) -> c_int;
     // Destroy the commit and its type-specific fields.
     fn git_commit__free(*mut Object obj);
-    // Parse the tree from an owned ODB buffer.
-    fn git_tree__parse(*mut Object obj,*mut Cached raw,c_int format) -> c_int;
-    // Parse the tree from caller-owned bytes.
-    fn git_tree__parse_raw(*mut Object obj,*const u8 data,usize n,c_int format) -> c_int;
-    // Destroy the tree and its type-specific fields.
-    fn git_tree__free(*mut Object obj);
 }
 
 // Set the diagnostic and preserve the caller's status code.
@@ -163,7 +149,7 @@ pub unsafe extern "C" fn rustv_git_object__free(*mut Object item) {
     unsafe {
         match (*item).cached.kind {
             1 => git_commit__free(item),
-            2 => git_tree__free(item),
+            2 => rustv_git_tree__free(item),
             3 => rustv_git_blob__free(item),
             4 => rustv_git_tag__free(item),
             _ => (git__allocator.free)(item.cast()),
@@ -186,7 +172,7 @@ pub unsafe extern "C" fn rustv_git_object__from_raw(*mut *mut Object out,*const 
         if hashed<0 { (git__allocator.free)(item.cast()); return hashed; }
         let status=match kind {
             1 => git_commit__parse_raw(item,data,n,format),
-            2 => git_tree__parse_raw(item,data,n,format),
+            2 => rustv_git_tree__parse_raw(item,data,n,format),
             3 => rustv_git_blob__parse_raw(item,data,n,format),
             _ => rustv_git_tag__parse_raw(item,data,n,format),
         };
@@ -230,7 +216,7 @@ pub unsafe extern "C" fn rustv_git_object__from_odb_object(*mut *mut Object out,
         if status<0 { return status; }
         let status=match (*raw).kind {
             1 => git_commit__parse(item,raw,1),
-            2 => git_tree__parse(item,raw,1),
+            2 => rustv_git_tree__parse(item,raw,1),
             3 => rustv_git_blob__parse(item,raw,1),
             _ => rustv_git_tag__parse(item,raw,1),
         };
@@ -371,15 +357,15 @@ pub unsafe extern "C" fn rustv_git_object_lookup_bypath(*mut *mut Object out,
         let status=rustv_git_object_peel(&mut tree,source,2);
         if status<0 { return status; }
         let mut entry=null_mut();
-        let found=git_tree_entry_bypath(&mut entry,tree,path);
+        let found=rustv_git_tree_entry_bypath(&mut entry,tree,path);
         let result=if found<0 { found }
-            else if kind != -2 && git_tree_entry_type(entry)!=kind {
+            else if kind != -2 && rustv_git_tree_entry_type(entry)!=kind {
                 let mut message=b"object at path '".to_vec();
                 message.extend_from_slice(CStr::from_ptr(path.cast()).to_bytes());
                 message.extend_from_slice(format!("' is not of the asked-for type {kind}\0").as_bytes());
                 failure(11,&message,-12)
-            } else { git_tree_entry_to_object(out,(*source).repo,entry) };
-        git_tree_entry_free(entry);
+            } else { rustv_git_tree_entry_to_object(out,(*source).repo,entry) };
+        rustv_git_tree_entry_free(entry);
         rustv_git_object_free(tree);
         result
     }

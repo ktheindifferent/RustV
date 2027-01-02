@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Tree entries](../../core/git/git_tree_data.rv) keep the original
+octal modes and raw filename offsets for both readers. [Tree operations](../../core/git/git_trees.rv)
+order directories with a trailing slash, plan walks and group index
+rows and edits by parent. The [adapter](trees.rv) retains the ODB
+object for borrowed names. Duplicates own their names.
+
 [Blob operations](../../core/git/git_blobs.rv) check stream lengths,
 choose clean and checkout filters and distinguish links from regular
 files. The [adapter](blobs.rv) owns ODB references, temporary file
@@ -87,7 +93,8 @@ releases merge bases created in memory by the client.
 IDs and the object databases for unique prefixes. Resolving nested tags
 stops at the requested kind or at a change of kind for an untyped request.
 The [object adapter](object.rv) retains cached objects through the client's
-reference counts. Each kind still has its own parser in the pinned client.
+reference counts. RustV parses tags, blobs and trees. The pinned client
+still supplies the commit parser.
 
 [Fetch records](../../core/git/git_fetchhead.rv) retain raw reference
 names, branch and tag labels, and the merge flag in `FETCH_HEAD`.

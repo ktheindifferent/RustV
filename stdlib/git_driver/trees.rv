@@ -1,0 +1,683 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The tree and entry layouts also serve the indexer and the iterator.
+// A parsed entry borrows the raw name. A duplicated entry owns a copy
+// directly after the fixed part of its allocation.
+use super::index_map::IndexEntry;
+use super::pool::rustv_git_pool_clear;
+
+#[repr(C)]
+pub struct TreeEntry {
+    u16 attr, u16 filename_len, Id oid, *const u8 filename,
+}
+
+#[repr(C)]
+pub struct TreeArray {
+    *mut TreeEntry ptr, usize size, usize asize,
+}
+
+#[repr(C)]
+pub struct Tree {
+    Object object, *mut Cached odb_obj, TreeArray entries,
+}
+
+#[repr(C)]
+pub struct TreeUpdate {
+    c_int action, Id id, c_int filemode, *const u8 path,
+}
+
+const _: () = {
+    assert!(size_of::<TreeEntry>()==32);
+    assert!(offset_of!(TreeEntry,attr)==0);
+    assert!(offset_of!(TreeEntry,filename_len)==2);
+    assert!(offset_of!(TreeEntry,oid)==4);
+    assert!(offset_of!(TreeEntry,filename)==24);
+    assert!(size_of::<TreeArray>()==24);
+    assert!(offset_of!(TreeArray,ptr)==0);
+    assert!(offset_of!(TreeArray,size)==8);
+    assert!(offset_of!(TreeArray,asize)==16);
+    assert!(size_of::<Tree>()==80);
+    assert!(offset_of!(Tree,object)==0);
+    assert!(offset_of!(Tree,odb_obj)==48);
+    assert!(offset_of!(Tree,entries)==56);
+    assert!(size_of::<TreeUpdate>()==40);
+    assert!(offset_of!(TreeUpdate,action)==0);
+    assert!(offset_of!(TreeUpdate,id)==4);
+    assert!(offset_of!(TreeUpdate,filemode)==24);
+    assert!(offset_of!(TreeUpdate,path)==32);
+};
+
+unsafe extern "C" {
+    // Only the target headers know the position of the cache and pool.
+    static rustv_git_index_offsets: [usize;2];
+    // The repository decides which spellings of .git are reserved.
+    fn git_path_str_is_valid(Ptr repo,*const Output path,u16 mode,u32 flags) -> bool;
+    // Index rows are borrowed only while case sensitivity is stable.
+    fn git_index_entrycount(Ptr index) -> usize;
+    // Sorting and the index lock remain the index's responsibility.
+    fn git_index_get_byindex(Ptr index,usize at) -> *const IndexEntry;
+    // Read the low bit before temporarily switching off case folding.
+    fn git_index_caps(Ptr index) -> c_int;
+    // Invalidate the existing sort order when the comparison changes.
+    fn git_index__set_ignore_case(Ptr index,bool folded);
+    // Stages one to three prevent writing a tree.
+    fn git_index_has_conflicts(Ptr index) -> c_int;
+}
+
+// Diagnostics preserve path bytes, including names outside UTF-8.
+fn tree_issue(&[u8] start,&[u8] name,&[u8] end,c_int code) -> c_int {
+    let mut message=start.to_vec();
+    message.extend_from_slice(name);
+    message.extend_from_slice(end);
+    message.push(0);
+    failure(14,&message,code)
+}
+
+// Increment the published length only after the whole entry is set.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree__parse_raw(*mut Object obj,*const u8 data,usize n,c_int format) -> c_int {
+    if obj.is_null() || (n!=0 && data.is_null()) || format!=1 { return -1; }
+    unsafe {
+        let tree=&mut *obj.cast::<Tree>();
+        tree.odb_obj=null_mut();
+        let entries=&mut tree.entries;
+        *entries=TreeArray { ptr:null_mut(),size:0,asize:0 };
+        rv::rv__git_tree_decode(n as u64,|i| *data.add(i as usize) as u64,|row| {
+            if entries.size==entries.asize {
+                let count=entries.size.saturating_mul(2).max(16);
+                let p=allocation::rustv_git__reallocarray(entries.ptr.cast(),count,size_of::<TreeEntry>());
+                if p.is_null() { return false; }
+                entries.ptr=p.cast();
+                entries.asize=count;
+            }
+            let name=data.add(row.p_name as usize);
+            let oid=data.add(row.p_nul as usize+1).cast::<Id>().read_unaligned();
+            entries.ptr.add(entries.size).write(TreeEntry { attr:row.p_mode as u16,
+                filename_len:(row.p_nul-row.p_name) as u16,oid,filename:name });
+            entries.size+=1;
+            true
+        },|why| { tree_issue(why.as_bytes(),b"",b"",-21); })
+    }
+}
+
+// Keep the ODB reference alive for the borrowed names.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree__parse(*mut Object obj,*mut Cached raw,c_int format) -> c_int {
+    if raw.is_null() { return -1; }
+    unsafe {
+        let code=rustv_git_tree__parse_raw(obj,git_odb_object_data(raw),git_odb_object_size(raw),format);
+        if code==0 {
+            (*raw).refcount.fetch_add(1,Ordering::Relaxed);
+            (*obj.cast::<Tree>()).odb_obj=raw;
+        }
+        code
+    }
+}
+
+// This also releases a partially decoded array after an error.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree__free(*mut Object obj) {
+    if obj.is_null() { return; }
+    unsafe {
+        let tree=&*obj.cast::<Tree>();
+        git_odb_object_free(tree.odb_obj);
+        (git__allocator.free)(tree.entries.ptr.cast());
+        (git__allocator.free)(obj.cast());
+    }
+}
+
+// Reserve a final zero byte even for the longest representable name.
+unsafe fn tree_copy(&[u8] name,Id oid,u16 attr) -> *mut TreeEntry {
+    if name.len()>u16::MAX as usize {
+        failure(3,b"tree entry path too long\0",-1);
+        return null_mut();
+    }
+    unsafe {
+        let p=allocation::rustv_git__calloc(1,size_of::<TreeEntry>()+name.len()+1).cast::<TreeEntry>();
+        if !p.is_null() {
+            let filename=p.add(1).cast::<u8>();
+            std::ptr::copy_nonoverlapping(name.as_ptr(),filename,name.len());
+            p.write(TreeEntry { attr,filename_len:name.len() as u16,oid,filename });
+        }
+        p
+    }
+}
+
+// Borrow exactly the name bytes, excluding the field terminator.
+fn tree_bytes(&TreeEntry entry) -> &[u8] {
+    unsafe { std::slice::from_raw_parts(entry.filename,entry.filename_len as usize) }
+}
+
+// An owned copy can outlive the tree and its underlying ODB object.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_dup(*mut Ptr out,Ptr source) -> c_int {
+    if out.is_null() || source.is_null() { return -1; }
+    unsafe {
+        let entry=&*source.cast::<TreeEntry>();
+        let copy=tree_copy(tree_bytes(entry),entry.oid,entry.attr);
+        if copy.is_null() { return -1; }
+        *out=copy.cast();
+    }
+    0
+}
+
+// Only path lookups and explicit copies transfer entry ownership.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_free(Ptr p) {
+    if !p.is_null() { unsafe { (git__allocator.free)(p); } }
+}
+
+// Expose legacy permission bits exactly as stored.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_filemode_raw(Ptr p) -> c_int {
+    if p.is_null() { return 0; }
+    unsafe { (*p.cast::<TreeEntry>()).attr as c_int }
+}
+
+// Present the canonical mode used when checking out an entry.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_filemode(Ptr p) -> c_int {
+    if p.is_null() { return 0; }
+    rv::rv__tree_mode(unsafe { (*p.cast::<TreeEntry>()).attr } as u64) as c_int
+}
+
+// Read the object kind without loading a submodule or opening its target.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_type(Ptr p) -> c_int {
+    if p.is_null() { return -1; }
+    rv::rv__git_tree_kind(unsafe { (*p.cast::<TreeEntry>()).attr } as u64)
+}
+
+// The returned ID is part of the entry allocation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_id(Ptr p) -> *const Id {
+    if p.is_null() { return null(); }
+    unsafe { addr_of!((*p.cast::<TreeEntry>()).oid) }
+}
+
+// The name may point into the raw tree or the trailing storage of a copy.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_name(Ptr p) -> *const u8 {
+    if p.is_null() { return null(); }
+    unsafe { (*p.cast::<TreeEntry>()).filename }
+}
+
+// Lookup takes an independent object reference in the supplied repository.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_to_object(*mut *mut Object out,Repo repo,Ptr entry) -> c_int {
+    if entry.is_null() { return -1; }
+    unsafe { rustv_git_object_lookup(out,repo,rustv_git_tree_entry_id(entry),-2) }
+}
+
+// Preserve byte order with the implicit slash for directories.
+fn tree_compare(&[u8] left,bool directory,&TreeEntry entry) -> c_int {
+    let right=tree_bytes(entry);
+    rv::rv__git_tree_compare(left.len() as u64,directory,right.len() as u64,
+        rv::rv__git_tree_kind(entry.attr as u64)==2,
+        |i| left[i as usize] as u64,|i| right[i as usize] as u64)
+}
+
+// Compare two borrowed entries in the serialized tree order.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_cmp(Ptr a,Ptr b) -> c_int {
+    unsafe {
+        tree_compare(tree_bytes(&*a.cast::<TreeEntry>()),rustv_git_tree_entry_type(a)==2,&*b.cast::<TreeEntry>())
+    }
+}
+
+// A null source represents an empty tree for the builder.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entrycount(*const Object tree) -> usize {
+    if tree.is_null() { return 0; }
+    unsafe { (*tree.cast::<Tree>()).entries.size }
+}
+
+// Return a borrowed array slot only after checking its index.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_byindex(*const Object tree,usize i) -> Ptr {
+    if tree.is_null() { return null_mut(); }
+    unsafe {
+        let array=&(*tree.cast::<Tree>()).entries;
+        if i>=array.size { return null_mut(); }
+        array.ptr.add(i).cast()
+    }
+}
+
+// Several names can share a blob. Return the first match in tree order.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_byid(*const Object tree,*const Id oid) -> Ptr {
+    if tree.is_null() || oid.is_null() { return null_mut(); }
+    unsafe {
+        let array=&(*tree.cast::<Tree>()).entries;
+        for i in 0..array.size {
+            let entry=array.ptr.add(i);
+            if (*entry).oid==*oid { return entry.cast(); }
+        }
+    }
+    null_mut()
+}
+
+// Use exact name lengths to reject a slash in a malformed stored name.
+unsafe fn tree_find(*const Object tree,&[u8] name) -> Ptr {
+    if tree.is_null() || name.len()>u16::MAX as usize { return null_mut(); }
+    unsafe {
+        let array=&(*tree.cast::<Tree>()).entries;
+        let pos=rv::rv__git_tree_find(array.size as u64,|i,dir| tree_compare(name,dir,&*array.ptr.add(i as usize)));
+        let Some(i)=pos else { return null_mut(); };
+        let hit=array.ptr.add(i as usize);
+        if (*hit).filename_len as usize!=name.len() { return null_mut(); }
+        hit.cast()
+    }
+}
+
+// A name lookup stays within one level and borrows the matching entry.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_byname(*const Object tree,*const u8 name) -> Ptr {
+    if name.is_null() { return null_mut(); }
+    unsafe { tree_find(tree,CStr::from_ptr(name.cast()).to_bytes()) }
+}
+
+// Only the result is copied. All intermediate entries borrow a parent.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_entry_bypath(*mut Ptr out,*const Object root,*const u8 path) -> c_int {
+    if root.is_null() || out.is_null() || path.is_null() { return -1; }
+    unsafe {
+        let current=Cell::new(root);
+        let mut owned=null_mut();
+        let code=rv::rv__git_tree_query(Arc::from(CStr::from_ptr(path.cast()).to_bytes()),
+            |name| tree_find(current.get(),&name) as u64,|e| rustv_git_tree_entry_type(e as Ptr)==2,
+            |entry| {
+                let mut next=null_mut();
+                let status=rustv_git_tree_lookup(&mut next,(*root).repo,rustv_git_tree_entry_id(entry as Ptr));
+                if status==0 {
+                    rustv_git_tree_free(owned);
+                    owned=next;
+                    current.set(next);
+                }
+                status
+            },|entry| rustv_git_tree_entry_dup(out,entry as Ptr),|name,file| {
+                if name.is_empty() { failure(14,b"invalid tree path given\0",-3); }
+                else if file { tree_issue(b"the path '",&name,b"' exists but is not a tree",-3); }
+                else { tree_issue(b"the path '",&name,b"' does not exist in the given tree",-3); }
+            });
+        rustv_git_tree_free(owned);
+        code
+    }
+}
+
+// A mutable builder is opaque to the pinned client. Every entry lives
+// until its removal or the next clear. Readers borrow pointers to it.
+pub struct TreeBuilder {
+    Repo repo, *mut Object baseline, Option<rv::rv__GitTreeEntries> items, Output buffer,
+}
+
+// The client validates raw path spellings under the repository's own
+// file system rules. Never normalize or lossily convert user input.
+unsafe fn tree_allowed(Repo repo,&[u8] name,*const Id id,c_int mode) -> c_int {
+    let mut bytes=name.to_vec();
+    bytes.push(0);
+    let path=Output { data:bytes.as_mut_ptr(),capacity:0,size:name.len() };
+    let issue=rv::rv__git_tree_check(mode as u64,|| {
+        !name.is_empty() && name.len()<=u16::MAX as usize &&
+            unsafe { git_path_str_is_valid(repo.cast(),&path,0,2|4|1024) }
+    },|| unsafe { *id==[0;20] },|kind| unsafe { rustv_git_object__is_valid(repo,id,kind) });
+    match issue {
+        Some(reason)=>tree_issue(format!("failed to insert entry: {} - ",reason).as_bytes(),name,b"",-1),
+        None=>0
+    }
+}
+
+// Use the complete raw name as the key, without the terminator.
+unsafe fn tree_builder_find(*const TreeBuilder p,&[u8] name) -> Ptr {
+    if p.is_null() { return null_mut(); }
+    unsafe {
+        let Some(index)=&(*p).items else { return null_mut(); };
+        rv::rv__git_tree_get(index.clone(),Arc::from(name)) as Ptr
+    }
+}
+
+// Copy first when the caller is replacing an entry with its own ID.
+unsafe fn tree_insert(*mut Ptr out,*mut TreeBuilder p,&[u8] name,*const Id id,c_int mode,bool validate) -> c_int {
+    if p.is_null() || id.is_null() { return -1; }
+    unsafe {
+        if validate && tree_allowed((*p).repo,name,id,mode)!=0 { return -1; }
+        let key=Arc::<[u8]>::from(name);
+        let Some(index)=&(*p).items else { return -1; };
+        let mut entry=rv::rv__git_tree_get(index.clone(),key.clone()) as *mut TreeEntry;
+        let oid=*id;
+        if entry.is_null() {
+            entry=tree_copy(&key,oid,mode as u16);
+            if entry.is_null() { return -1; }
+            let index=(*p).items.take().unwrap();
+            (*p).items=Some(rv::rv__git_tree_set(index,key,entry as u64).0);
+        } else {
+            (*entry).oid=oid;
+            (*entry).attr=mode as u16;
+        }
+        if !out.is_null() { *out=entry.cast(); }
+    }
+    0
+}
+
+// Copy the source entries without revalidating legacy modes or missing targets.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_treebuilder_new(*mut *mut TreeBuilder out,Repo repo,*const Object source) -> c_int {
+    if out.is_null() || repo.is_null() { return -1; }
+    unsafe {
+        let p=allocation::rustv_git__calloc(1,size_of::<TreeBuilder>()).cast::<TreeBuilder>();
+        if p.is_null() { return -1; }
+        p.write(TreeBuilder { repo,baseline:null_mut(),items:Some(rv::rv__git_tree_empty()),buffer:std::mem::zeroed() });
+        strings::rustv_git_str_init(&mut (*p).buffer,0);
+        for i in 0..rustv_git_tree_entrycount(source) {
+            let entry=&*rustv_git_tree_entry_byindex(source,i).cast::<TreeEntry>();
+            let code=tree_insert(null_mut(),p,tree_bytes(entry),&entry.oid,entry.attr as c_int,false);
+            if code!=0 { rustv_git_treebuilder_free(p); return code; }
+        }
+        *out=p;
+    }
+    0
+}
+
+// The index counts a replacement under the existing key only once.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_treebuilder_entrycount(*const TreeBuilder p) -> usize {
+    if p.is_null() { return 0; }
+    unsafe { (*p).items.clone().map_or(0,|list| rv::rv__git_tree_length(list) as usize) }
+}
+
+// Validate public insertions before changing an existing record.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_treebuilder_insert(*mut Ptr out,*mut TreeBuilder p,
+    *const u8 name,*const Id id,c_int mode) -> c_int {
+    if name.is_null() { return -1; }
+    unsafe { tree_insert(out,p,CStr::from_ptr(name.cast()).to_bytes(),id,mode,true) }
+}
+
+// The returned record belongs to the mutable builder.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_treebuilder_get(*const TreeBuilder p,*const u8 name) -> Ptr {
+    if name.is_null() { return null_mut(); }
+    unsafe { tree_builder_find(p,CStr::from_ptr(name.cast()).to_bytes()) }
+}
+
+// Release a removed record exactly once and report an absent key.
+unsafe fn tree_remove(*mut TreeBuilder p,&[u8] name) -> c_int {
+    if p.is_null() { return -1; }
+    unsafe {
+        let Some(index)=(*p).items.take() else { return -1; };
+        let (updated,old)=rv::rv__git_tree_set(index,Arc::from(name),0);
+        (*p).items=Some(updated);
+        if old==0 { return tree_issue(b"failed to remove entry: file isn't in the tree - ",name,b"",-1); }
+        rustv_git_tree_entry_free(old as Ptr);
+    }
+    0
+}
+
+// Resolve the complete C string before releasing the entry that may own it.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_treebuilder_remove(*mut TreeBuilder p,*const u8 name) -> c_int {
+    if name.is_null() { return -1; }
+    unsafe { tree_remove(p,CStr::from_ptr(name.cast()).to_bytes()) }
+}
+
+type TreeFilter=unsafe extern "C" fn(Ptr,Ptr) -> c_int;
+
+// A nonzero callback result removes the entry and releases its storage.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_treebuilder_filter(*mut TreeBuilder p,Option<TreeFilter> callback,
+    Ptr payload) -> c_int {
+    let Some(visit)=callback else { return -1; };
+    if p.is_null() { return -1; }
+    unsafe {
+        let Some(items)=(*p).items.take() else { return -1; };
+        let kept=rv::rv__git_tree_filter(items,|entry| {
+            if visit(entry as Ptr,payload)==0 { return false; }
+            rustv_git_tree_entry_free(entry as Ptr);
+            true
+        });
+        (*p).items=Some(kept);
+    }
+    0
+}
+
+// Drop every record while leaving the write buffer available for reuse.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_treebuilder_clear(*mut TreeBuilder p) -> c_int {
+    if p.is_null() { return -1; }
+    unsafe {
+        let Some(items)=(*p).items.take() else { return -1; };
+        (*p).items=Some(rv::rv__git_tree_filter(items,|entry| {
+            rustv_git_tree_entry_free(entry as Ptr);
+            true
+        }));
+    }
+    0
+}
+
+// Release all remaining records and the optional baseline reference.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_treebuilder_free(*mut TreeBuilder p) {
+    if p.is_null() { return; }
+    unsafe {
+        rustv_git_treebuilder_clear(p);
+        strings::rustv_git_str_dispose(&mut (*p).buffer);
+        rustv_git_tree_free((*p).baseline);
+        p.drop_in_place();
+        (git__allocator.free)(p.cast());
+    }
+}
+
+// Each row terminates the name before appending the binary object ID.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_treebuilder_write(*mut Id out,*mut TreeBuilder p) -> c_int {
+    if p.is_null() || out.is_null() { return -1; }
+    unsafe {
+        let Some(items)=(*p).items.clone() else { return -1; };
+        let buffer=std::ptr::addr_of_mut!((*p).buffer);
+        strings::rustv_git_str_clear(buffer);
+        rv::rv__git_tree_write(items,|a,b| rustv_git_tree_entry_cmp(a as Ptr,b as Ptr)<0,
+            |entry| (*(entry as *const TreeEntry)).attr as u64,|id,mode| {
+                let e=&*(id as *const TreeEntry);
+                strings::rustv_git_str_put(buffer,mode.as_ptr(),mode.len())==0 &&
+                strings::rustv_git_str_put(buffer,e.filename,e.filename_len as usize+1)==0 &&
+                strings::rustv_git_str_put(buffer,e.oid.as_ptr(),e.oid.len())==0
+            },|| {
+                let mut db=null_mut();
+                let code=git_repository_odb__weakptr(&mut db,(*p).repo);
+                if code!=0 { return code; }
+                git_odb_write(out,db,(*buffer).data,(*buffer).size,2)
+            })
+    }
+}
+
+// The deprecated buffer parameter is ignored by the pinned library.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_treebuilder_write_with_buffer(*mut Id out,*mut TreeBuilder p,
+    *mut Output _buffer) -> c_int {
+    unsafe { rustv_git_treebuilder_write(out,p) }
+}
+
+type TreeVisit=unsafe extern "C" fn(*const u8,Ptr,Ptr) -> c_int;
+
+// One NUL-terminated path is shared by all callbacks. A descending
+// frame appends a component and its slash. Unwinding restores the
+// previous terminator before a post-order visit to the parent.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_walk(*const Object root,c_int mode,
+    Option<TreeVisit> callback,Ptr payload) -> c_int {
+    let Some(visit)=callback else { return -1; };
+    if root.is_null() { return -1; }
+    if mode!=0 && mode!=1 { return failure(3,b"invalid walking mode for tree walk\0",-1); }
+    unsafe {
+        let path=std::cell::RefCell::new(vec![0u8]);
+        let lengths=std::cell::RefCell::new(Vec::new());
+        let entry=|t:u64,i:u64| rustv_git_tree_entry_byindex(t as *const Object,i as usize);
+        rv::rv__git_tree_walk(root as u64,mode==0,|t| rustv_git_tree_entrycount(t as *const Object) as u64,
+            |t,i| rustv_git_tree_entry_type(entry(t,i))==2,|t,i| {
+                let code=visit(path.borrow().as_ptr(),entry(t,i),payload);
+                if code<0 && !git_error_exists() {
+                    let issue=format!("git_tree_walk callback returned {}\0",code);
+                    git_error_set_str(26,issue.as_ptr().cast());
+                }
+                code
+            },|t,i| {
+                let e=&*entry(t,i).cast::<TreeEntry>();
+                let mut child=null_mut();
+                let code=rustv_git_tree_lookup(&mut child,(*(t as *const Object)).repo,&e.oid);
+                if code==0 {
+                    let mut p=path.borrow_mut();
+                    lengths.borrow_mut().push(p.len()-1);
+                    p.pop();
+                    p.extend_from_slice(tree_bytes(e));
+                    p.extend_from_slice(b"/\0");
+                }
+                (code,child as u64)
+            },|child| {
+                rustv_git_tree_free(child as *mut Object);
+                let mut p=path.borrow_mut();
+                p.truncate(lengths.borrow_mut().pop().unwrap());
+                p.push(0);
+            })
+    }
+}
+
+// The index cache, when present, uses slash-separated relative paths.
+// A valid hit contributes one entry and consumes its entire subtree.
+unsafe fn tree_index_open(Repo repo,*const TreeCache cache,u64 parent,&[u8] name,&[u8] path) -> (c_int,u64) {
+    unsafe {
+        if !cache.is_null() {
+            let mut folder=path.to_vec();
+            folder.push(0);
+            let found=rustv_git_tree_cache_get(cache,folder.as_ptr());
+            if !found.is_null() && (*found).entry_count>=0 {
+                let status=tree_insert(null_mut(),parent as *mut TreeBuilder,name,&(*found).oid,0o040000,true);
+                return (status,0);
+            }
+        }
+        let mut builder=null_mut();
+        let code=rustv_git_treebuilder_new(&mut builder,repo,null());
+        (code,builder as u64)
+    }
+}
+
+// Prune empty directories and install the ID of every nonempty child.
+unsafe fn tree_save(u64 parent,u64 child,&[u8] name) -> c_int {
+    let p=parent as *mut TreeBuilder;
+    let c=child as *mut TreeBuilder;
+    unsafe {
+        if rustv_git_treebuilder_entrycount(c)==0 { return tree_remove(p,name); }
+        let mut id=[0;20];
+        let code=rustv_git_treebuilder_write(&mut id,c);
+        if code!=0 { return code; }
+        tree_insert(null_mut(),p,name,&id,0o040000,true)
+    }
+}
+
+// Borrow each index row only while its original order remains stable.
+unsafe fn tree_from_index(*mut Id out,Ptr index,Repo repo,*const TreeCache cache) -> c_int {
+    unsafe {
+        let mut root=null_mut();
+        if rustv_git_treebuilder_new(&mut root,repo,null())!=0 { return -1; }
+        let row=|i:u64| &*git_index_get_byindex(index,i as usize);
+        let mut code=rv::rv__git_tree_batch(root as u64,git_index_entrycount(index) as u64,
+            |i| Arc::from(CStr::from_ptr(row(i).path.cast()).to_bytes()),
+            |parent,key,full| tree_index_open(repo,cache,parent,&key,&full),
+            |p,i,name| {
+                let e=row(i);
+                tree_insert(null_mut(),p as *mut TreeBuilder,&name,&e.id,e.mode as c_int,true)
+            }, |p,c,key| tree_save(p,c,&key), |p| rustv_git_treebuilder_free(p as *mut TreeBuilder));
+        if code==0 { code=rustv_git_treebuilder_write(out,root); }
+        rustv_git_treebuilder_free(root);
+        code
+    }
+}
+
+// A fresh cache belongs to the index pool. The temporary tree reference
+// is independent of that pool and must be dropped on either outcome.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree__write_index(*mut Id out,Ptr index,Repo repo) -> c_int {
+    if out.is_null() || index.is_null() || repo.is_null() { return -1; }
+    unsafe {
+        let base=index.cast::<u8>();
+        let slot=base.add(rustv_git_index_offsets[0]).cast::<*mut TreeCache>();
+        let pool=base.add(rustv_git_index_offsets[1]).cast::<Pool>();
+        let code=rv::rv__git_tree_index(git_index_has_conflicts(index)!=0,|| {
+            if (*slot).is_null() || (**slot).entry_count<0 { return false; }
+            *out=(**slot).oid;
+            true
+        },|| git_index_caps(index)&1!=0,|fold| git_index__set_ignore_case(index,fold),
+        || tree_from_index(out,index,repo,*slot),|| { *slot=null_mut(); },|| {
+            rustv_git_pool_clear(pool);
+            let mut tree=null_mut();
+            let result=rustv_git_tree_lookup(&mut tree,repo,out);
+            if result!=0 { return result; }
+            let status=rustv_git_tree_cache_read_tree(slot,tree,1,pool);
+            rustv_git_tree_free(tree);
+            status
+        });
+        if code== -10 { return failure(10,b"cannot create a tree from a not fully merged index.\0",code); }
+        code
+    }
+}
+
+// Edits consult the original directory before the builder. A file
+// removed earlier in one update cannot silently become a directory.
+unsafe fn tree_edit_open(Repo repo,*mut TreeBuilder parent,&[u8] name) -> (c_int,u64) {
+    unsafe {
+        let mut e=tree_find((*parent).baseline,name);
+        if e.is_null() { e=tree_builder_find(parent,name); }
+        let mut tree=null_mut();
+        if !e.is_null() {
+            if rustv_git_tree_entry_type(e)!=2 {
+                return (failure(14,b"D/F conflict when updating tree\0",-1),0);
+            }
+            let code=rustv_git_tree_lookup(&mut tree,repo,rustv_git_tree_entry_id(e));
+            if code!=0 { return (code,0); }
+        }
+        let mut builder=null_mut();
+        let code=rustv_git_treebuilder_new(&mut builder,repo,tree);
+        if code==0 { (*builder).baseline=tree; } else { rustv_git_tree_free(tree); }
+        (code,builder as u64)
+    }
+}
+
+// A removal can leave its object ID and mode uninitialized.
+unsafe fn tree_edit(*mut TreeBuilder builder,*const TreeUpdate update,&[u8] name) -> c_int {
+    unsafe {
+        rv::rv__git_tree_edit((*update).action,
+            || rustv_git_tree_entry_type(tree_builder_find(builder,name)),
+            || (*update).filemode as u64,|| tree_remove(builder,name),
+            || tree_insert(null_mut(),builder,name,addr_of!((*update).id),(*update).filemode,true),
+            |old,new| {
+                let label=|v| CStr::from_ptr(rustv_git_object_type2string(v).cast()).to_string_lossy();
+                let start=format!("cannot replace '{}' with '{}' at '",label(old),label(new));
+                tree_issue(start.as_bytes(),CStr::from_ptr((*update).path.cast()).to_bytes(),b"'",-1)
+            },|| failure(14,b"unknown action for update\0",-1))
+    }
+}
+
+// Resolve and apply a sorted batch against an optional immutable baseline.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_create_updated(*mut Id out,Repo repo,*mut Object baseline,
+    usize n,*const TreeUpdate updates) -> c_int {
+    if out.is_null() || repo.is_null() || (n!=0 && updates.is_null()) { return -1; }
+    unsafe {
+        for i in 0..n { if (*updates.add(i)).path.is_null() { return -1; } }
+        let path=|i:u64| Arc::<[u8]>::from(CStr::from_ptr((*updates.add(i as usize)).path.cast()).to_bytes());
+        let Some(order)=rv::rv__git_tree_order(n as u64,path) else {
+            return failure(14,b"duplicate entries given for update\0",-1);
+        };
+        let order=order.as_slice();
+        let mut root=null_mut();
+        let code=rustv_git_treebuilder_new(&mut root,repo,baseline);
+        if code!=0 { return code; }
+        if !baseline.is_null() { rustv_git_tree_dup(&mut (*root).baseline,baseline); }
+        let mut status=rv::rv__git_tree_batch(root as u64,n as u64,|i| path(order[i as usize]),
+            |parent,key,_| tree_edit_open(repo,parent as *mut TreeBuilder,&key),
+            |p,i,name| tree_edit(p as *mut TreeBuilder,updates.add(order[i as usize] as usize),&name),
+            |p,c,key| tree_save(p,c,&key),|p| rustv_git_treebuilder_free(p as *mut TreeBuilder));
+        if status==0 { status=rustv_git_treebuilder_write(out,root); }
+        rustv_git_treebuilder_free(root);
+        status
+    }
+}

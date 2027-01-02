@@ -240,49 +240,18 @@ fn mirror(mut fn() -> option<text> next, mut fn() -> option<text> advertised) ->
     specs
 }
 
-// A tree stores an octal mode, a space, a NUL-terminated name and a
-// twenty-byte object ID. Keep offsets into one borrowed object at a time.
-struct _TreeSpan(int mode, int name, int nul, int end);
-
-// Preserve the engine's file modes, including the owner's execute bit.
-// The directory type takes precedence over permissions.
-fn _tree_mode(int raw) -> int {
-    let kind = raw & 0o170000;
-    if kind == 0o040000 { return kind; }
-    if (raw & 0o100)!=0 { return 0o100755; }
-    if kind == 0o160000 || kind == 0o120000 { return kind; }
-    0o100644
-}
-
 // Preserve the diagnostic produced for an unreadable tree object.
 fn _tree_error(text why) -> text {
     _git_report(14,-1i64,"failed to parse tree: "+why)
 }
 
-// Decode one record without copying either the filename or its object ID.
+// Readers of published objects see normalized modes. Builders need
+// the original bits to reproduce an existing tree byte for byte.
 fn _tree_span(int start, int size, fn(int) -> int read) -> result<_TreeSpan> {
-    if start>=size { return err(_tree_error("can't parse filemode")); }
-    let first = read(start);
-    let negative = first==45;
-    let mut at = if negative || first==43 { start+1 } else { start };
-    let digits = at;
-    let mut raw = 0;
-    while at<size {
-        let c = read(at);
-        if c<48 || c>55 { break; }
-        if raw>0o17777 { return err(_tree_error("can't parse filemode")); }
-        raw = raw*8 + (c-48);
-        at += 1;
+    match _git_tree_field(start,size,read) {
+        ok(row) { ok(_TreeSpan(_tree_mode(row.mode),row.name,row.nul,row.end)) }
+        err(why) { err(_tree_error(why)) }
     }
-    if at==digits || (negative && raw!=0) { return err(_tree_error("can't parse filemode")); }
-    if at==size || read(at)!=32 { return err(_tree_error("missing space after filemode")); }
-    let name = at+1;
-    at = name;
-    while at<size && read(at)!=0 { at += 1; }
-    if at==size { return err(_tree_error("object is corrupted")); }
-    if at==name || at-name>65535 { return err(_tree_error("can't parse filename")); }
-    if size-at<21 { return err(_tree_error("can't parse OID")); }
-    ok(_TreeSpan(_tree_mode(raw),name,at,at+21))
 }
 
 // The engine uses the same diagnostic for any object of the wrong kind.

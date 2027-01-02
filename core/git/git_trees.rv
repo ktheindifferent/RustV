@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// Parse to the end before handing a tree to the object cache. The
+// entry array borrows its names from this exact object.
+fn _git_tree_decode(int size, fn(int) -> int read, mut fn(_TreeSpan) -> bool add,
+                    mut fn(text) -> unit error) -> i32 {
+    let mut pos=0;
+    while pos<size {
+        let item=_git_tree_field(pos,size,read);
+        if let err(why)=item { error("failed to parse tree: "+why); return -21i32; }
+        let ok(field)=item else { return -1i32; };
+        if !add(field) { return -1i32; }
+        pos=field.end;
+    }
+    0i32
+}
+
+// Object kinds depend on the type bits alone. Display modes additionally
+// normalize the owner's execute bit in _tree_mode.
+fn _git_tree_kind(int raw) -> i32 {
+    let kind=raw&0o170000;
+    if kind==0o160000 { return 1i32; }
+    if kind==0o040000 { return 2i32; }
+    3i32
+}
+
+// A directory sorts as if it had a trailing slash. The shared prefix
+// is bytewise even for names outside UTF-8.
+fn _git_tree_compare(int a, bool dir_a, int b, bool dir_b,
+                     fn(int) -> int left, fn(int) -> int right) -> i32 {
+    let n=if a<b { a } else { b };
+    for i in 0..n {
+        let x=left(i);
+        let y=right(i);
+        if x!=y { return option_unwrap_or(to_i32(x),0i32)-option_unwrap_or(to_i32(y),0i32); }
+    }
+    let x=if n<a { left(n) } else if dir_a { 47 } else { 0 };
+    let y=if n<b { right(n) } else if dir_b { 47 } else { 0 };
+    if x<y { return -1i32; }
+    if x>y { return 1i32; }
+    0i32
+}
+
+// File and directory lookups have different insertion points. Try
+// both orderings to stay logarithmic even with many shared prefixes.
+fn _git_tree_find(int count, fn(int,bool) -> i32 compare) -> option<int> {
+    for directory in [false,true] {
+        let (found,at)=_git_vector_find(count,true,|i| compare(i,directory));
+        if found { return some(at); }
+    }
+    none()
+}
+
+// The callback holds at most one subtree. A trailing slash is valid
+// only on a directory. It does not require opening that directory.
+fn _git_tree_query(bytes path, fn(bytes) -> int find, fn(int) -> bool directory,
+                   mut fn(int) -> i32 enter, mut fn(int) -> i32 copy_entry,
+                   mut fn(bytes,bool) -> unit missing) -> i32 {
+    let size=buf.len(path);
+    let mut start=0;
+    loop {
+        let end=option_unwrap_or(buf.find_byte(path,start,47),size);
+        let key=path[start..end];
+        if end==start { missing(key,false); return -3i32; }
+        let entry=find(key);
+        if entry==0 || (end!=size && !directory(entry)) {
+            missing(key,entry!=0);
+            return -3i32;
+        }
+        if end==size || end+1==size { return copy_entry(entry); }
+        if enter(entry)<0i32 { return -1i32; }
+        start=end+1;
+    }
+}
+
+// The caller owns the root. Each successful descent transfers one
+// reference and one path suffix to the stack until it is unwound.
+fn _git_tree_walk(int root, bool before, fn(int) -> int count,
+                  fn(int,int) -> bool folder, mut fn(int,int) -> i32 visit,
+                  mut fn(int,int) -> (i32,int) enter, mut fn(int) -> unit leave) -> i32 {
+    let mut stack=[(root,0,count(root),false)];
+    let mut code=0i32;
+    while let some((tree,at,end,returning))=list_pop(stack) {
+        if code<0i32 || at==end {
+            if list_len(stack)>0 { leave(tree); }
+            continue;
+        }
+        if !returning {
+            if before {
+                code=visit(tree,at);
+                if code!=0i32 {
+                    if code>0i32 { code=0i32; }
+                    push(stack,(tree,at+1,end,false));
+                    continue;
+                }
+            }
+            if folder(tree,at) {
+                let (status,child)=enter(tree,at);
+                code=status;
+                push(stack,(tree,at,end,true));
+                if status==0i32 { push(stack,(child,0,count(child),false)); }
+                continue;
+            }
+        }
+        if !before {
+            code=visit(tree,at);
+            if code>0i32 { code=0i32; }
+        }
+        push(stack,(tree,at+1,end,false));
+    }
+    code
+}
+
+// The removal path must not read the unused mode or ID. An update
+// may change the execute bit but cannot change the object's type.
+fn _git_tree_edit(i32 action, fn() -> i32 present, fn() -> int mode,
+                  mut fn() -> i32 remove, mut fn() -> i32 insert,
+                  mut fn(i32,i32) -> i32 conflict, mut fn() -> i32 unknown) -> i32 {
+    if action==1i32 { return remove(); }
+    if action!=0i32 { return unknown(); }
+    let old=present();
+    if old!= -1i32 {
+        let new=_git_tree_kind(mode());
+        if old!=new { return conflict(old,new); }
+    }
+    insert()
+}
+
+// A new entry must name a local tree or blob. A submodule points at a
+// commit in another repository, so its nonzero ID is sufficient.
+fn _git_tree_check(int raw, fn() -> bool valid_name, fn() -> bool empty_id,
+                   fn(i32) -> bool available) -> option<text> {
+    if raw!=0o100644 && raw!=0o100755 && raw!=0o040000 &&
+       raw!=0o120000 && raw!=0o160000 {
+        return some("invalid filemode for file");
+    }
+    if !valid_name() { return some("invalid name for a tree entry"); }
+    if empty_id() { return some("invalid null OID"); }
+    let kind=_git_tree_kind(raw);
+    if kind!=1i32 && !available(kind) { return some("invalid object specified"); }
+    none()
+}
+
+// An entry address remains stable through ID, mode and map updates.
+// A zero address requests removal. Only the adapter owns the memory.
+eq struct _GitTreeEntries(map<bytes,int> entries);
+
+// A builder starts without an owner for any entry.
+fn _git_tree_empty() -> _GitTreeEntries {
+    _GitTreeEntries(map<bytes,int>())
+}
+
+// Count distinct raw names, including submodule entries.
+fn _git_tree_length(_GitTreeEntries index) -> int {
+    map_len(index.entries)
+}
+
+// A borrowed handle is valid until removal or clear.
+fn _git_tree_get(_GitTreeEntries index, bytes name) -> int {
+    option_unwrap_or(map_get(index.entries,name),0)
+}
+
+// Return the previous handle to the owner even on removal.
+fn _git_tree_set(mut _GitTreeEntries index, bytes name, int handle) -> (_GitTreeEntries,int) {
+    let old=if handle==0 { map_take(index.entries,name) } else { map_set(index.entries,name,handle) };
+    (index,option_unwrap_or(old,0))
+}
+
+// Visit each original key once while deleting rejected entries.
+fn _git_tree_filter(mut _GitTreeEntries index, mut fn(int) -> bool drop_entry) -> _GitTreeEntries {
+    for key in map_keys(index.entries) {
+        let handle=_git_tree_get(index,key);
+        if drop_entry(handle) { map_take(index.entries,key); }
+    }
+    index
+}
+
+// Preserve old modes from an existing tree verbatim, including ones
+// that are no longer accepted for a new entry.
+fn _git_tree_octal(mut int raw) -> text {
+    if raw==0o100644 { return "100644 "; }
+    if raw==0o100755 { return "100755 "; }
+    if raw==0o040000 { return "40000 "; }
+    if raw==0o120000 { return "120000 "; }
+    if raw==0o160000 { return "160000 "; }
+    let mut s=" ";
+    loop {
+        s=int_text(raw%8)+s;
+        raw=raw/8;
+        if raw==0 { return s; }
+    }
+}
+
+// Sort handles without moving the records. Publish only complete output.
+fn _git_tree_write(_GitTreeEntries index, fn(int,int) -> bool less, fn(int) -> int mode,
+                   mut fn(int,text) -> bool append, mut fn() -> i32 finish) -> i32 {
+    let entries=map_values(index.entries);
+    let mut order=[for i in 0..list_len(entries) { entries[i] }];
+    _git_stable_sort(list_len(entries),|a,b| less(entries[a],entries[b]),
+        |a,b| { list_swap(order,a,b); });
+    for entry in order {
+        if !append(entry,_git_tree_octal(mode(entry))) { return -1i32; }
+    }
+    finish()
+}
+
+// Index rows already have Git's case-sensitive order. A batch of edits
+// can arrive in any order and may mention each target only once.
+fn _git_tree_order(int count, fn(int) -> bytes path) -> option<list<int>> {
+    let mut names=map<bytes,int>();
+    for i in 0..count {
+        if is_some(map_set(names,path(i),i)) { return none(); }
+    }
+    some(map_values(names))
+}
+
+// Close a directory when the next path leaves it. A cache hit installs
+// the child immediately and returns a zero handle. Include the slash in
+// the skipped prefix to avoid swallowing a sibling like src2 after src.
+fn _git_tree_batch(int root, int count, fn(int) -> bytes path,
+                   mut fn(int,bytes,bytes) -> (i32,int) open,
+                   mut fn(int,int,bytes) -> i32 apply,
+                   mut fn(int,int,bytes) -> i32 save,
+                   mut fn(int) -> unit release) -> i32 {
+    let mut stack=list<(int,bytes,int)>();
+    let mut current=root;
+    let mut previous=b"";
+    let mut skip=b"";
+    let mut code=0i32;
+    for i in 0..count {
+        let name=path(i);
+        if buf.len(skip)>0 && buf.starts_with(name,skip) { continue; }
+        skip=b"";
+        let size=buf.len(name);
+        let mut common=0;
+        while common<size && common<buf.len(previous) &&
+              buf.index(previous,common)==buf.index(name,common) { common+=1; }
+        while list_len(stack)>0 {
+            let (parent,key,start)=stack[list_len(stack)-1];
+            if start<=common { break; }
+            list_pop(stack);
+            code=save(parent,current,key);
+            release(current);
+            current=parent;
+            if code!=0i32 { break; }
+        }
+        if code!=0i32 { break; }
+        let mut start=0;
+        if list_len(stack)>0 {
+            let (_,_,begin)=stack[list_len(stack)-1];
+            start=begin;
+        }
+        loop {
+            let some(end)=buf.find_byte(name,start,47) else {
+                code=apply(current,i,name[start..]);
+                break;
+            };
+            let key=name[start..end];
+            let (status,next)=open(current,key,name[..end]);
+            if status!=0i32 { code=status; break; }
+            start=end+1;
+            if next==0 { skip=name[..start]; break; }
+            push(stack,(current,key,start));
+            current=next;
+        }
+        if code!=0i32 { break; }
+        previous=name;
+    }
+    while let some((parent,key,start))=list_pop(stack) {
+        if code==0i32 { code=save(parent,current,key); }
+        release(current);
+        current=parent;
+    }
+    code
+}
+
+// A failed rebuild invalidates the cached root too. Restore the index's
+// case rules before attempting to populate its pool with the new tree.
+fn _git_tree_index(bool conflicts, fn() -> bool cached, fn() -> bool folded,
+                   mut fn(bool) -> unit set_fold, mut fn() -> i32 write,
+                   mut fn() -> unit invalidate, mut fn() -> i32 refresh) -> i32 {
+    if conflicts { return -10i32; }
+    if cached() { return 0i32; }
+    let restore=folded();
+    if restore { set_fold(false); }
+    let status=write();
+    if restore { set_fold(true); }
+    invalidate();
+    if status<0i32 { return status; }
+    refresh()
+}

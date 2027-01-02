@@ -21,19 +21,6 @@ const _: () = {
     assert!(size_of::<TreeCache>()==64);
 };
 
-unsafe extern "C" {
-    // Each returned entry and its fields borrow the parent tree.
-    fn git_tree_entrycount(*const Object tree) -> usize;
-    // The RustV walker supplies only indices below the entry count.
-    fn git_tree_entry_byindex(*const Object tree,usize index) -> Ptr;
-    // Read the normalized mode, including the directory bit.
-    fn git_tree_entry_filemode(Ptr entry) -> c_int;
-    // Directory names can contain non-UTF-8 bytes.
-    fn git_tree_entry_name(Ptr entry) -> *const u8;
-    // A child lookup copies this ID before the parent is released.
-    fn git_tree_entry_id(Ptr entry) -> *const Id;
-}
-
 // A zeroed last byte terminates the name without reading past the
 // original span. The flexible array follows the fixed layout above.
 unsafe fn cache_node(*mut Pool pool,c_int format,*const u8 name,usize length) -> *mut TreeCache {
@@ -164,10 +151,10 @@ pub unsafe extern "C" fn rustv_git_tree_cache_read_tree(*mut *mut TreeCache out,
         let root=cache_node(pool,format,b"".as_ptr(),0);
         if root.is_null() { return -1; }
         let owner=rustv_git_tree_owner(tree);
-        let entry=|t:u64,i:u64| git_tree_entry_byindex(t as *const Object,i as usize);
+        let entry=|t:u64,i:u64| rustv_git_tree_entry_byindex(t as *const Object,i as usize);
         let code=rv::rv__git_cache_build(tree as u64,root as u64,
-            |t| git_tree_entrycount(t as *const Object) as u64,
-            |t,i| git_tree_entry_filemode(entry(t,i))==0o040000,
+            |t| rustv_git_tree_entrycount(t as *const Object) as u64,
+            |t,i| rustv_git_tree_entry_filemode(entry(t,i))==0o040000,
             |p,t,n| {
                 let node=p as *mut TreeCache;
                 (*node).oid=*rustv_git_tree_id(t as *const Object);
@@ -175,11 +162,11 @@ pub unsafe extern "C" fn rustv_git_tree_cache_read_tree(*mut *mut TreeCache out,
             },|t,i,p,k| {
                 let e=entry(t,i);
                 let mut child=null_mut();
-                if rustv_git_tree_cache_new(&mut child,git_tree_entry_name(e),format,pool)<0 {
+                if rustv_git_tree_cache_new(&mut child,rustv_git_tree_entry_name(e),format,pool)<0 {
                     return (-1,0,0);
                 }
                 let mut obj=null_mut();
-                let status=rustv_git_tree_lookup(&mut obj,owner,git_tree_entry_id(e));
+                let status=rustv_git_tree_lookup(&mut obj,owner,rustv_git_tree_entry_id(e));
                 if status<0 { return (status,0,0); }
                 *(*(p as *mut TreeCache)).children.add(k as usize)=child;
                 (0,obj as u64,child as u64)
