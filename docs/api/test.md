@@ -530,7 +530,7 @@ Check that every scripted reply was consumed and no call failed to match. Call t
 
 ## Run an application
 
-This native example starts a second copy of itself as a child. The child echoes its standard input. Use an absolute path to your own program in an integration test. Check status, output and errors separately.
+This native example starts a second copy of itself as a child. The child echoes its standard input. Use an absolute path to your own program in an integration test. Check status, output and errors separately. To compare a compiled Rust program with a RustV function, follow [Test a Rust command](../../examples/testing/README.md#test-a-rust-command).
 
 ```rustv
 use std test;

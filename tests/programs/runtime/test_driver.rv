@@ -428,6 +428,36 @@ fn score_example(path lab, path driver) -> result<unit> {
     ok(())
 }
 
+// Use the published Rust binary and RustV tests as an integration pair.
+// Build the executable once per version, including the documented defect.
+fn rust_command_example(path driver) -> result<unit> {
+    let work = fs.temporary()?;
+    let root = work.path;
+    let guide = fs.read_text_bounded(path("examples/testing/README.md"), 65536)?;
+    let title = "Test a Rust command";
+    let source = guide_program(guide, title, "rust")?;
+    let tests = example(guide, title)?;
+    let library = fs.read_text_bounded(path("examples/testing/lib.rv"), 65536)?;
+    fs.replace_text(fs.join(root, "lib.rv"), library)?;
+    fs.replace_text(fs.join(root, "bonus_test.rv"), tests)?;
+    let build = ["--edition=2021", "bonus.rs", "-o", "bonus.exe"];
+    let flags = ["test", "lib.rv", "bonus_test.rv"];
+    let suite = [..flags, "--seed", "7", "--cases", "8"];
+    let replay = [..flags, "--filter", "rust_bonus", "--replay", "2"];
+    let file = fs.join(root, "bonus.rs");
+    fs.replace_text(file, source)?;
+    invoke(path("rustc"), root, build, "")?;
+    test.contains(invoke(driver, root, suite, "")?, "2 passed, 0 failed");
+    test.contains(invoke(driver, root, replay, "")?, "1 passed, 0 failed");
+    fs.replace_text(file, text_replace(source, "min(100)", "min(99)"))?;
+    invoke(path("rustc"), root, build, "")?;
+    for command in [suite, replay] {
+        let failure = invoke(driver, root, command, "expected \"100\\n\", received \"99\\n\"")?;
+        test.contains(failure, "replay with --replay 2");
+    }
+    ok(())
+}
+
 // Test Lab must supply its own private fixtures and virtual scheduler.
 // Run real library cases without the inventory or SDK instrumentation.
 fn library_contracts(path lab, path driver) -> result<unit> {
@@ -573,6 +603,7 @@ fn main() -> result<unit> {
     project_lab(lab, driver, project.path)?;
     native_contracts(lab, driver)?;
     score_example(lab, driver)?;
-    print("Workspace reports, timeouts and offline Test Lab passed");
+    rust_command_example(driver)?;
+    print("Workspace reports, timeouts, offline Test Lab and Rust command tests passed");
     library_contracts(lab, driver)
 }

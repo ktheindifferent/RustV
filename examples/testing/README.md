@@ -47,3 +47,66 @@ rustv run tools/test_lab -- --project scores --driver rustv examples/testing
 ```
 
 Open `scores/index.html`. Choose a fresh directory for each run.
+
+## Test a Rust command
+
+Use the same score rule to check a command written in Rust. In a new
+directory, copy [`lib.rv`](lib.rv) and save this as `bonus.rs`. The
+command starts at 98 points and reads one unsigned bonus.
+
+```rust
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let bonus = std::env::args().nth(1).and_then(|s| s.parse::<u64>().ok());
+    let Some(bonus) = bonus else {
+        eprintln!("invalid bonus");
+        return ExitCode::from(2);
+    };
+    println!("{}", 98_u64.saturating_add(bonus).min(100));
+    ExitCode::SUCCESS
+}
+```
+
+Save the following as `bonus_test.rv`. Each generated input runs the
+executable once. The second test checks the error channel and status
+separately from a failure to start the program.
+
+```rustv
+module round;
+use std fs;
+use std test;
+
+fn test_rust_bonus() -> result<unit> {
+    let program = fs.canonical(path("bonus.exe"))?;
+    test.trials(|bonus| {
+        let expected = award(98, bonus)?;
+        let output = test.run(test.command(program, [int_text(bonus)]))?;
+        test.equal(output.code, 0);
+        test.equal(output.stdout, f"{expected}\n");
+        test.equal(output.stderr, "");
+        ok(())
+    })
+}
+
+fn test_invalid_bonus() -> result<unit> {
+    let program = fs.canonical(path("bonus.exe"))?;
+    let output = test.run(test.command(program, ["not a number"]))?;
+    test.equal(output, test.Output(2, "", "invalid bonus\n"));
+    ok(())
+}
+```
+
+Build the Rust command once, then run the tests from the same directory.
+The explicit filename works on Windows, macOS and Linux.
+
+```sh
+rustc --edition=2021 bonus.rs -o bonus.exe
+rustv test lib.rv bonus_test.rv --seed 7 --cases 8
+rustv test lib.rv bonus_test.rv --filter rust_bonus --replay 2
+```
+
+Change `min(100)` to `min(99)` and rebuild to see the failure on bonus
+2. For an existing Cargo project, build with `cargo build` and point
+`fs.canonical` at the executable under `target/debug`. Adapt the input,
+expected output and status to its interface.
