@@ -459,7 +459,10 @@ fn native_contracts(path lab, path driver) -> result<unit> {
     let root = work.path;
     let name = path_text(driver)?;
     let scope = ["--contracts", "compiler.sample", "output", "--driver", name];
-    for folder in ["compiler", "tools/native", "tests/contracts/compiler", "tests/contracts/lantern"] {
+    let help = invoke(lab, root, ["--help"], "")?;
+    for mode in ["--list-contracts", "--contracts", "--project"] { test.contains(help, mode); }
+    for folder in ["compiler", "tools/native", "tests/contracts/compiler", "tests/contracts/lantern",
+                   "tests/contracts/language", "tests/contracts/stdlib"] {
         fs.create_dirs(fs.join(root, folder))?;
     }
     fs.replace_text(fs.join(root, "tests/contracts/support.rv"), "fn factor() -> int { 2 }")?;
@@ -468,10 +471,23 @@ fn native_contracts(path lab, path driver) -> result<unit> {
     fs.replace_text(fs.join(root, "tests/contracts/compiler/sample.rv"),
         "fn test_uses_all() -> bool { factor()*add(read()) == 12 }\nfn test_other() -> bool { false }")?;
     fs.replace_text(fs.join(root, "tests/contracts/compiler/other.rv"), "fn test_wrong(int n) {}")?;
+    fs.replace_text(fs.join(root, "tests/contracts/stdlib/bytes.rv"), "fn test_bytes() {}")?;
+    fs.replace_text(fs.join(root, "tests/contracts/stdlib/needs_adapter.rv"), "fn test_host() {}")?;
+    fs.replace_text(fs.join(root, "tests/contracts/language/sample.rv"), "fn test_true() {}")?;
+    fs.replace_text(fs.join(root, "tests/contracts/lantern/routes.rv"),
+        "fn test_route() -> bool { factor() == 2 }")?;
+    fs.replace_text(fs.join(root, "tests/contracts/lantern/movement.rv"),
+        "fn test_move() -> bool { true }")?;
+    test.equal(invoke(lab, root, ["--list-contracts"], "")?,
+        "compiler.other\ncompiler.sample\nlanguage.sample\nlantern.movement\nlantern.routes\nstdlib.bytes\n");
+    test.equal(invoke(lab, root, ["--list-contracts", "stdlib"], "")?, "stdlib.bytes\n");
+    invoke(lab, root, ["--list-contracts", "../compiler"], "Choose compiler")?;
+    invoke(lab, root, ["--list-contracts", "language", "compiler"], "Usage: test-lab")?;
     invoke(lab, root, ["--contracts", "compiler.../sample", "output"], "No matching")?;
     invoke(lab, root, ["--contracts", "unknown", "output"], "Choose compiler")?;
-    invoke(lab, root, ["--contracts", "stdlib", "output"], "Choose one of these library suites")?;
-    invoke(lab, root, ["--contracts", "stdlib.../test", "output"], "Choose one of these library suites")?;
+    invoke(lab, root, ["--contracts", "stdlib", "output"], "Choose one library suite")?;
+    invoke(lab, root, ["--contracts", "stdlib.../test", "output"], "No matching")?;
+    invoke(lab, root, ["--contracts", "stdlib.needs_adapter", "output"], "No matching")?;
     invoke(lab, root, [..scope, "--driver", name], "Usage: test-lab")?;
     invoke(lab, root, [..scope, "--report", "changed.json"], "Usage: test-lab")?;
     test.equal(fs.entry_exists(fs.join(root, "output"))?, false);
@@ -483,10 +499,6 @@ fn native_contracts(path lab, path driver) -> result<unit> {
     invoke(lab, root, scope, "Choose a new directory")?;
     // Standalone SDKs also exercise game suite selection without needing
     // the optional graphics libraries. Only the named tree contributes.
-    fs.replace_text(fs.join(root, "tests/contracts/lantern/routes.rv"),
-        "fn test_route() -> bool { factor() == 2 }")?;
-    fs.replace_text(fs.join(root, "tests/contracts/lantern/movement.rv"),
-        "fn test_move() -> bool { true }")?;
     test.contains(invoke(lab, root, ["--contracts", "lantern", "game", "--driver", name], "")?,
         "2 passed, 0 failed");
     test.contains(invoke(lab, root, ["--contracts", "lantern.movement", "walk", "--driver", name], "")?,

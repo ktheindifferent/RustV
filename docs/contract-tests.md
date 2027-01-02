@@ -60,7 +60,14 @@ Test Lab publishes all three files together after a complete run, including on t
 
 ## Run RustV contracts without Python
 
-From the repository root, choose an area or one named suite. Each command writes the same offline report as a project run.
+From the repository root, list the suites you can run directly. These commands need neither Python nor a compiler. Use `--help` to see the options even outside a checkout.
+
+```sh
+build/contracts/test-lab --list-contracts
+build/contracts/test-lab --list-contracts stdlib
+```
+
+Choose an area or one named suite. Each run writes the same offline report as a project run.
 
 ```sh
 build/contracts/test-lab --contracts language build/language-tests
@@ -68,6 +75,7 @@ build/contracts/test-lab --contracts compiler.test_cases build/compiler-tests --
 build/contracts/test-lab --contracts language.mutations build/mutation-tests --filter neighbors
 build/contracts/test-lab --contracts language.mutations build/replay-tests --replay 255
 build/contracts/test-lab --contracts stdlib.test build/test-library
+build/contracts/test-lab --contracts stdlib.json build/json-tests
 build/contracts/test-lab --contracts stdlib.webapp build/routes --seed 7 --cases 256
 build/contracts/test-lab --contracts stdlib.physics build/game-physics
 build/contracts/test-lab --contracts lantern build/game-tests
@@ -78,7 +86,9 @@ Choose `language`, `compiler`, `lantern` or an exact name such as `language.pack
 
 The [Lantern suites](../tests/contracts/lantern/README.md) use an SDK with the Lantern library. They check game logic such as movement, collisions, routes, particles and animation without opening a game window.
 
-For a library run choose one of `stdlib.test`, `stdlib.clock_virtual`, `stdlib.bytes`, `stdlib.encoding`, `stdlib.forms`, `stdlib.webapp`, `stdlib.physics` or `stdlib.tween`. Test Lab prepares private text and binary fixtures for `stdlib.test`, including a symbolic link on POSIX systems using `ln`. It enables virtual time for `stdlib.clock_virtual`. Other library suites can need platform adapters, host services or specialized fixtures. Use the repository runner for those checks.
+For a standard library run choose one name from `--list-contracts stdlib`. The list includes collections, numbers, text, file formats, web routes, forms, controls, game physics and other modules. Test Lab prepares private text and binary fixtures for `stdlib.test`, including a symbolic link on POSIX systems using `ln`. It enables virtual time for `stdlib.clock_virtual`.
+
+The list describes the checkout. Use an SDK containing the selected modules. A bare `--contracts stdlib` would skip suites that need platform adapters, host services or specialized fixtures, so Test Lab requires an exact library suite name. Use the repository runner for a complete standard library run.
 
 Both modes accept the [trial options](toolchain.md#replay-a-generated-input) `--seed`, `--cases` and `--replay`. In a contract using `trials`, a failed assertion or returned error identifies the input. Add the reported `--replay` argument and choose a new report directory to run that input again.
 

@@ -19,20 +19,66 @@ fn contract_units(text directory) -> result<list<text>> {
     ok(files)
 }
 
+// These suites use regular SDK calls and private data. Only the test
+// library and virtual clock need setup below. New host adapters, optional
+// services or shared implementation files require a separate source plan.
+fn native_libraries() -> set<text> {
+    set_from([
+        "algorithms", "atlas", "atlas_inputs", "bigdecimal", "binary", "buffer", "bytes", "calendar",
+        "case", "cbor", "clock_virtual", "collections", "color", "color_input", "cron", "csv",
+        "csv_records", "datagrid", "datagrid_edits", "decimal", "diff", "docopt", "editing",
+        "encoding", "error", "forms", "forms_design", "forms_draft", "forms_pages", "forms_review",
+        "fuzzy", "geo", "graph", "grid", "history", "html", "humanize", "ids", "iter", "json",
+        "json_limits", "json_roundtrip", "layout", "math", "math_bytes", "matrix", "multipart",
+        "navigation", "numeric", "option", "packed", "packet", "physics", "plot", "ranges", "semver",
+        "source", "spatial", "sse", "stats", "stats_columns", "stats_inputs", "stats_series",
+        "structured_text", "syntax", "syntax_inputs", "test", "text", "text_decimal", "time_zones",
+        "toml", "tween", "ui", "ui_canvas", "ui_input", "ui_view", "unicode", "url", "url_inputs",
+        "webapp", "webapp_room", "webapp_service", "wire", "xml"
+    ])
+}
+
+fn contract_areas() -> list<text> { ["compiler", "language", "lantern", "stdlib"] }
+
+// Listing and running must agree about which source files are eligible.
+// The area is checked before it can contribute to a directory name.
+fn contract_suites(text area) -> result<list<(text, text)>> {
+    if !list_contains(contract_areas(), area) {
+        return err("Choose compiler, language, lantern or stdlib.");
+    }
+    let library = native_libraries();
+    let mut choices = list<(text, text)>();
+    for file in contract_units("tests/contracts/" + area)? {
+        let stem = option_ok_or(fs.file_stem(path(file)), "Missing suite name")?;
+        let name = path_text(stem)?;
+        if area == "stdlib" && !set_contains(library, name) { continue; }
+        push(choices, (area + "." + name, file));
+    }
+    ok(choices)
+}
+
+// Emit one usable selector per line, without starting a compiler or
+// opening the measured inventory. Avoid partial output on directory errors.
+fn list_contracts(list<path> argv) -> result<unit> {
+    if list_len(argv) > 1 { return err("Usage: test-lab --list-contracts [AREA]"); }
+    let areas = if list_len(argv) == 1 { [path_text(argv[0])?] } else { contract_areas() };
+    let mut names = list<text>();
+    for area in areas {
+        for item in contract_suites(area)? { push(names, item.0); }
+    }
+    list_sort(names);
+    for name in names { print(name); }
+    ok(())
+}
+
 // Select a known file by comparing names from the directory. Never form
 // a path from a user-supplied suite. Packed records share two fixtures.
 fn contract_sources(text selector) -> result<list<text>> {
     let area = text_split(selector, ".")[0];
-    if area == "stdlib" {
-        // Other suites may need host adapters, services or isolation that
-        // is specific to the measured runner. Require an explicit suite.
-        let supported = ["stdlib.test", "stdlib.clock_virtual", "stdlib.bytes", "stdlib.encoding",
-            "stdlib.forms", "stdlib.webapp", "stdlib.physics", "stdlib.tween"];
-        if !list_contains(supported, selector) {
-            return err("Choose one of these library suites: " + text_join(supported, ", "));
-        }
-    } else if area != "compiler" && area != "language" && area != "lantern" {
-        return err("Choose compiler, language, lantern or a supported stdlib suite.");
+    let choices = contract_suites(area)?;
+    // A whole stdlib run would omit the suites requiring special setup.
+    if area == "stdlib" && selector == area {
+        return err("Choose one library suite from test-lab --list-contracts stdlib.");
     }
     let mut files = ["tests/contracts/support.rv"];
     if area == "compiler" {
@@ -44,11 +90,12 @@ fn contract_sources(text selector) -> result<list<text>> {
         push(files, "tests/contracts/packed_reference.rv");
     }
     let first = list_len(files);
-    for file in contract_units("tests/contracts/" + area)? {
-        let stem = option_ok_or(fs.file_stem(path(file)), "Missing suite name")?;
-        if selector == area || selector == area + "." + path_text(stem)? { push(files, file); }
+    for (name, file) in choices {
+        if selector == area || selector == name { push(files, file); }
     }
-    if list_len(files) == first { return err("No matching RustV contract suite."); }
+    if list_len(files) == first {
+        return err("No matching RustV contract suite. See test-lab --list-contracts.");
+    }
     ok(files)
 }
 

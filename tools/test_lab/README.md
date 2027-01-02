@@ -10,11 +10,12 @@ build once with a matching SDK from the checkout root.
 ```sh
 mkdir -p build
 rustv build tools/test_lab/*.rv -o build/test-lab
+build/test-lab --list-contracts
 build/test-lab --project build/project-tests --driver rustv tests/programs/runtime/test_suite.rv
 ```
 
 - [`project.rv`](project.rv) runs [ordinary RustV suites](../../docs/contract-tests.md#run-a-project-without-python) before the catalog loads. It validates the driver report and publishes the JSON, JUnit XML and a searchable [offline page](project.html).
-- [`contract_run.rv`](contract_run.rv) selects [compiler, language, Lantern and library contracts](../../docs/contract-tests.md#run-rustv-contracts-without-python) for the same offline report. It stages relative source names, prepares fixtures and gives generated programs the selected driver.
+- [`contract_run.rv`](contract_run.rv) lists and selects [compiler, language, Lantern and library contracts](../../docs/contract-tests.md#run-rustv-contracts-without-python) for the same offline report. It stages relative source names, prepares fixtures and gives generated programs the selected driver. Run `--list-contracts stdlib` to see the supported library suites in this checkout.
 - `main.rv` loads the assets and starts the local service or writes an
   offline report. `server.rv` handles the session, queue and history.
 - `model.rv` validates saved runs. `directory.rv` reads the compiler,
