@@ -110,8 +110,9 @@ The [RustV migration](migration.md) adds two goals to this release. Both
 are in progress. Goal 23 includes the 16 new RustV modules and four
 extensions from [PR #63](library.md#portable-modules-added-for-010) and
 the five optional [service clients](../stdlib/service_clients/README.md)
-from PR #64. The portable modules and all 12 client entry points use
-RustV. The five clients have no separate native adapters or Cargo
+from PR #64. The [payments package](../stdlib/service_clients/payments/README.md)
+adds a sixth client. The portable modules and client entry points use
+RustV. The six clients have no separate native adapters or Cargo
 dependencies. LDAP shares the SDK TLS transport and SAML uses the SDK's
 certificate parser and AWS-LC signing handles. The [TLS session](../stdlib/tls_sessions/README.md) migration brings
 `stdlib/Cargo.lock` to zero external Rust packages. The SDK still uses

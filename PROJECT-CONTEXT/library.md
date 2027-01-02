@@ -1180,6 +1180,15 @@ for compiler and editor metadata. The optional exports are included by
 by the compiler and Test Lab. `check --for installed` also checks for each
 local artifact. Keep `collect()` for the default manual and playground.
 
+[Hosted payments](../stdlib/service_clients/payments/README.md) use fixed
+provider authorities and integer minor units. Keep the optional package out
+of the default and portable SDKs. The [peer](../tests/sdk/service_payments.py)
+builds a private copy with local authorities for wire checks. The installed
+package checks webhook fixtures from a separate HMAC writer. Include the
+package in `tools/contract_services.py`, the service inventory test and
+the complete client kit list in `tools/compute_clients.rv`. Run
+`make check-service-clients` without provider credentials.
+
 ### Bundled packages
 
 Place workspace packages under `stdlib/packages/NAME`. Keep the directory,

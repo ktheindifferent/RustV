@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The protocol harness builds this program with a private copy of the
+// library pointing to its loopback peer. The installed kit has fixed URLs.
+fn main() -> result<unit> {
+    let back = "https://shop.example.test/success?language=sv&region=eu";
+    let cancel = "https://shop.example.test/cancel";
+    let item = "A & B + 茶";
+    let key = "example";
+    let id = "36cc1aae-f045-453a-9c37-048590c926f7";
+    let stripe = stripe_checkout(key, id, 1234, "USD", item, back, cancel)?;
+    let token = paypal_token(false, "test", key)?;
+    let order = paypal_order(false, token, id, 103, "GBP", item, back, cancel)?;
+    let capture = paypal_capture(false, token, "ORDER01", "second-id")?;
+    let invoice = strike_invoice(key, id, 1200, item)?;
+    let quote = strike_quote(key, id)?;
+    let status = strike_status(key, id)?;
+    let session = stripe_status(key, "cs_test_example")?;
+    let updated = paypal_status(false, token, "ORDER01")?;
+    let live = paypal_status(true, "live-example", "ORDER02")?;
+    for reply in [stripe, order, capture, invoice, quote, status, session, updated, live] {
+        if reply != "{\"fixture\":true}" { return err("Wrong payment response"); }
+    }
+    // An HTTP error, a redirect and a malformed body must never pass.
+    for kind in ["reject", "redirect", "invalid", "array", "oversized"] {
+        let reply = stripe_checkout(key, kind, 100, "USD", item, back, cancel);
+        match reply {
+            ok(_) { return err("Unexpected payment response"); }
+            err(message) {
+                if text_contains(message, "private") { return err("Provider details exposed"); }
+            }
+        }
+    }
+    // These inputs must fail before a request leaves the client.
+    if is_ok(paypal_capture(false, key, "../cancel", "id")) ||
+        is_ok(paypal_status(false, key, "bad?query")) ||
+        is_ok(stripe_status(key, "cs_test_../refund")) ||
+        is_ok(stripe_status(key, "pi_test_example")) ||
+        is_ok(stripe_status(key, "cs_")) ||
+        is_ok(paypal_order(false, key, id, 1, "JPY", item, back, cancel)) ||
+        is_ok(strike_quote(key, "../invoices")) ||
+        is_ok(strike_status(key, "id?x")) ||
+        is_ok(strike_invoice(key, "", 100, item)) ||
+        is_ok(stripe_checkout(key, id, 0, "USD", item, back, cancel)) ||
+        is_ok(stripe_checkout(key, id, 100000000, "USD", item, back, cancel)) ||
+        is_ok(stripe_checkout(key, id, 100, "USD", " ", back, cancel)) ||
+        is_ok(stripe_checkout(key, id, 100, "USD", item, "http://shop.example.test", cancel)) ||
+        is_ok(stripe_checkout(key, "id\r\ninvalid", 100, "USD", item, back, cancel)) ||
+        is_ok(stripe_checkout("key\ninvalid", id, 100, "USD", item, back, cancel)) {
+        return err("Invalid request accepted");
+    }
+    ok(())
+}
