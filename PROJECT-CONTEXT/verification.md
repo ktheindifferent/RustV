@@ -3991,16 +3991,16 @@ run to check actual results and trial hits. The RustV fixtures in
 
 The optional client SDK has its own body inventory. `make check-service-clients`
 tests the installed clients, then runs the same programs with probes in
-a temporary SDK. `tools/contract_services.py` measures RustV and native
+a temporary SDK. `tools/contract_services.py` measures the RustV client
 bodies and rejects stale reports. Run `python3 tools/contracts.py --list
 --service-report build/service-clients/coverage.json` to check the report
 against the current sources and fixtures. Pass the same option on a full
 check to include the result. Keep this opt-in because the test
 requires OpenSSL 3 development files and the command-line executable.
-The five entry files, four SAML helpers and two provider adapters have
+The six entry files and four SAML helpers have
 separate probes. Include future helper files in both the client builder
 and `tools/contract_services.py`. The source stamp covers the independent
-provider fixture, shared OpenSSL sources and package inputs.
+provider and payment fixtures, shared TLS sources and package inputs.
 
 #### Native Windows application checks
 
@@ -4517,7 +4517,7 @@ and `tests/contracts/openssl_device.rv` exchange sealed messages in both
 directions and compare signatures using a new test seed for every input.
 Exercise the installed Linux profile with `make check-service-sdk`. Include
 `hash/crypto_keys.rv` when building the SAML signing adapter. Run
-`python3 tools/contract_services.py` to check all five clients. For on-disk
+`python3 tools/contract_services.py` to check all six clients. For on-disk
 compatibility run `python3 tests/library/vault_files.py OLD_DRIVER build/rustv2 build/service-sdk/rustv`
 on Linux. Each ordered pair reads and edits a separate disposable vault.
 

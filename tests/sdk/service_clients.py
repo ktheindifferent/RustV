@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+import service_payments
+
 ROOT = Path(__file__).resolve().parents[2]
 SDK = ROOT / "build/clients-sdk"
 PROGRAMS = ROOT / "tests/programs/service_clients"
@@ -569,6 +571,7 @@ def check(folder):
         else:
             assert not checked.returncode, checked
     signed_json(folder)
+    service_payments.check(SDK, folder)
     mail_submission(folder)
     directory_bind(folder)
     passwords = folder / "passwords"

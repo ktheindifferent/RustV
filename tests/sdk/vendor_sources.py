@@ -316,6 +316,11 @@ with tempfile.TemporaryDirectory() as td:
     assert functions["mail_smtp"] == {"rustv": ["mail_smtp.send", "mail_smtp.verify"], "other": []}
     assert functions["directory_auth"] == {
         "rustv": ["directory_auth.bind", "directory_auth.verify"], "other": []}
+    assert functions["payments"] == {
+        "rustv": ["payments.kofi_donation", "payments.kofi_link", "payments.paypal_capture",
+                  "payments.paypal_order", "payments.paypal_status", "payments.paypal_token", "payments.strike_invoice",
+                  "payments.strike_quote", "payments.strike_status", "payments.stripe_checkout",
+                  "payments.stripe_status", "payments.verify_strike", "payments.verify_stripe"], "other": []}
     assert functions["saml_sp"] == {
         "rustv": ["saml_sp.finish", "saml_sp.login", "saml_sp.logout", "saml_sp.metadata"], "other": []}
     assert clients["native_adapters"] == []
