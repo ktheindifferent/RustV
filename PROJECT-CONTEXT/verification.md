@@ -77,6 +77,17 @@ controls the read-only attribute. In `tests/sdk/release_archives.py` compare
 the SDK tar mode to the source mode on Windows. ZIP execute bits depend
 on the name and the Lantern archive always uses regular data files.
 
+## Shared kernel coverage
+
+`tools/test_lab/model.rv` checks the entry counts separately from
+the line table. A DEFLATE or inflate function built in the exported codec
+and in the native prelude has two entry probes, `kernel.name` and
+`kernel.native.name`. `tools/contract_sites.py` combines their source
+locations under `core/.../file.rv/name`. Expect a missed row only if
+both entries are absent. Run `python3 tests/test_lab.py`, then check a
+`python3 tools/contracts.py kernel --stage 2 --sdk-coverage --report FILE`
+report with `build/contracts/test-lab --export FILE`.
+
 ## Bootstrap fixtures
 
 Run `make check-bootstrap-fixtures` without Cargo. The native RustV

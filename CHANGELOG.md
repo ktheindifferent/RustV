@@ -608,6 +608,7 @@
 
 ### Fixed
 
+- Test Lab now validates shared compression code once per source function and keeps separate coverage for the native and exported entry points. This fixes rejected kernel reports when both use the same implementation.
 - Test Lab's catalog recognizes the resampling enlargement checks without treating the `Region` constructor as a reviewed function. Generated checks also compare larger input crops with nonzero origins against the full source for every filter.
 - The native Lantern gamepad test builds again with input method support and checks that previews stay disabled by default.
 - The classic HDF5 reader rejects dataset offsets and chunks that overlap file metadata.

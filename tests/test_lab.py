@@ -1231,6 +1231,39 @@ def export(work):
     failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
     assert failed.returncode and b"Invalid kernel source" in failed.stderr, failed
     assert page.read_text(encoding="utf-8") == html
+    # The outer codec and its native prelude share the line table. Check
+    # one, both or neither entry reached, and keep their counts separate.
+    codec = "core/compression/deflate.rv"
+    body = dict(bounds, source=codec, name=codec + "/_bits")
+    aliases = ["kernel._bits", "kernel.native._bits"]
+    totals = dict(adapter, helpers=2, observed=2)
+    shared = dict(paths, functions=[mix, body])
+    for absent in ([], aliases[:1], aliases[1:]):
+        counts = dict(totals, observed=2-len(absent), untouched=absent)
+        proof = dict(kernels, kernel=counts, kernel_coverage=shared)
+        source.write_text(json.dumps(proof), encoding="utf-8")
+        subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    cold = dict(body, hit=0, trial_lines=0, taken=0, trial_taken=0,
+                uncovered=[8, 9, 10], unobserved=[dict(body["unobserved"][0], arm=i) for i in (0, 1)])
+    neither = dict(totals, observed=0, untouched=aliases)
+    unseen = dict(shared, functions=[mix, cold], missed=[body["name"]], hit=2, trial_lines=2,
+                  taken=1, trial_taken=1)
+    source.write_text(json.dumps(dict(kernels, kernel=neither, kernel_coverage=unseen)), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    html = page.read_text(encoding="utf-8")
+    for inventory, details in (
+            (adapter, shared), (neither, shared), (totals, unseen),
+            (dict(neither, untouched=aliases[:1]*2), unseen),
+            (dict(neither, untouched=["kernel._bits", "kernel.unknown"]), unseen),
+            (totals, dict(shared, functions=[dict(mix, name=aliases[0]), body])),
+            (totals, dict(shared, functions=[mix, dict(body, source="core/other.rv")])),
+            (totals, dict(shared, functions=[mix, dict(body, name=codec+"/a.b")])),
+            (totals, dict(shared, functions=[mix, dict(body, name=codec+"/a/b")]))):
+        proof = dict(kernels, kernel=inventory, kernel_coverage=details)
+        source.write_text(json.dumps(proof), encoding="utf-8")
+        failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert failed.returncode and b"Invalid kernel source" in failed.stderr, failed
+        assert page.read_text(encoding="utf-8") == html
     verify_full_trial_gate(work, source, page)
     # A previous report can predate both new inventory counts.
     fixture.pop("coverage")

@@ -248,15 +248,52 @@ fn core_file(text source) -> bool {
     true
 }
 
-fn kernel_function(FunctionCoverage item) -> bool {
+// Both the slice prelude and an exported codec can compile the same
+// source. Entry hits retain both names. A line hit belongs to one body.
+fn kernel_entries(FunctionCoverage item) -> list<text> {
     let parts = text_split(item.source,"/");
     let core = core_file(item.source);
     let sdl = list_len(parts) == 4 && text.starts_with(item.source,"stdlib/sdl/src/");
-    if (!core && !sdl) || item.lines == 0 || list_len(text_split(item.name,"/")) != 1 ||
-       parts[list_len(parts)-1] == ".rv" { return false; }
+    if (!core && !sdl) || item.lines == 0 || parts[list_len(parts)-1] == ".rv" { return []; }
+    let path = text_split(item.name,"/");
+    if list_len(path) > 1 {
+        let name = path[list_len(path)-1];
+        if !core || name == "" || item.name != item.source+"/"+name { return []; }
+        for c in text.codepoints(name) {
+            if (c >= 97 && c <= 122) || (c >= 65 && c <= 90) ||
+               (c >= 48 && c <= 57) || c == 95 { continue; }
+            return [];
+        }
+        return ["kernel."+name,"kernel.native."+name];
+    }
     let name = text_split(item.name,".");
-    list_len(name) >= 2 && name[0] == "kernel" && name[list_len(name)-1] != "" &&
-        (list_len(name) == 2 || (core && list_len(name) == 3 && name[1] == "native"))
+    if list_len(name) >= 2 && name[0] == "kernel" && name[list_len(name)-1] != "" &&
+       (list_len(name) == 2 || (core && list_len(name) == 3 && name[1] == "native")) {
+        return [item.name];
+    }
+    []
+}
+
+// A shared body is missed only when neither entry ran. Reject duplicate
+// entry names, unmatched misses and totals that count one alias twice.
+fn kernel_paths(Coverage paths, Library kernel) -> bool {
+    let some(items) = paths.functions else { return false; };
+    let mut entries = set<text>();
+    let mut missing = set_from([..kernel.missing,..kernel.untouched]);
+    if set_len(missing) != list_len(kernel.missing)+list_len(kernel.untouched) { return false; }
+    for item in items {
+        let keys = kernel_entries(item);
+        if list_len(keys) == 0 { return false; }
+        let mut reached = false;
+        for key in keys {
+            if set_contains(entries,key) { return false; }
+            set_insert(entries,key);
+            if !set_remove(missing,key) { reached = true; }
+        }
+        if reached != (item.hit > 0) { return false; }
+    }
+    set_len(entries) == kernel.public + kernel.helpers && set_len(missing) == 0 &&
+        valid_functions(paths,list_len(items),CoverageArea::Kernel)
 }
 
 // Only newer drivers record source locations. If available they must
@@ -276,15 +313,13 @@ fn valid_functions(Coverage cov, int count, CoverageArea area) -> bool {
     let mut trial_lines = 0;
     let mut trial_taken = 0;
     for item in items {
-        if area == CoverageArea::Kernel {
-            if !kernel_function(item) { return false; }
-        } else if area == CoverageArea::Library {
+        if area == CoverageArea::Library {
             if !core_file(item.source) ||
                item.name == "" || text.starts_with(item.name,"compiler.") ||
                text.starts_with(item.name,"kernel.") || item.lines == 0 { return false; }
-        } else if !text.starts_with(item.name,"compiler.") ||
+        } else if area == CoverageArea::Compiler && (!text.starts_with(item.name,"compiler.") ||
                   (!text.starts_with(item.source,"compiler/") &&
-                   !(text.starts_with(item.source,"tools/native/") && manifest_path(item.source))) {
+                   !(text.starts_with(item.source,"tools/native/") && manifest_path(item.source)))) {
             return false;
         }
         if set_contains(names,item.name) || !text.ends_with(item.source,".rv") ||
@@ -590,9 +625,7 @@ fn read_report(path file) -> result<Report> {
         if is_none(report.sdk_coverage) || count == 0 || paths.hit > paths.lines || paths.taken > paths.branches ||
            paths.lines > 1000000000 || paths.branches > 1000000000 ||
            paths.trial_lines != some(paths.hit) || paths.trial_taken != some(paths.taken) ||
-           list_len(paths.missed) != list_len(kernel.missing) + list_len(kernel.untouched) ||
-           set_from(paths.missed) != set_from([..kernel.missing,..kernel.untouched]) ||
-           !valid_functions(paths,count,CoverageArea::Kernel) {
+           !kernel_paths(paths,kernel) {
             return err("Invalid kernel source coverage.");
         }
     }
