@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
 use std encoding;
+use std hash;
 use std raster;
 use std test;
 
@@ -188,6 +189,76 @@ fn test_jpeg_scan_edits() -> result<unit> {
             }
             ok(())
         })
+    })
+}
+
+// A partially filled block repeats its last row and column. Alternate
+// eight-pixel bands to drive the DC predictor toward both extrema.
+fn jpeg_transform_pattern(int w, int h, int kind) -> result<image> {
+    let pixels = [for pos in 0..w*h {
+        let x = pos%w;
+        let y = pos/w;
+        if kind==0 {
+            if ((x/8+y/8)&1)==0 { 0x000000ff } else { 0xffffffff }
+        } else if kind==1 {
+            ((pos*0x5372d11f) & 0xffffffff) | 255
+        } else {
+            let r = (x*15+y*3)&255;
+            let g = (x*7+y*9)&255;
+            let b = (x*11+y*13)&255;
+            (r<<24)|(g<<16)|(b<<8)|255
+        }
+    }];
+    image_from_pixels(w,h,pixels)
+}
+
+// These lengths and CRCs come from the original integer cosine tables.
+// Check both the coded bytes and the decoded RGBA to catch a change of
+// rounding in just one direction. Dense high-quality blocks force the
+// encoder to retry a short output buffer.
+fn test_jpeg_block_transforms() -> result<unit> {
+    let cases = [
+        (24,16,0,100,639,0x4139b853,0x1da2ee28),
+        (17,9,0,1,624,0x5de88562,0x1412104b),
+        (29,31,1,100,4476,0x622fb018,0x535b369c),
+        (7,8,1,19,629,0xebcf2255,0x9278be92),
+        (37,19,2,91,1718,0x3174dd75,0xe2a47d9c),
+        (1,15,2,50,628,0xaa8d2011,0x5192c105),
+        (9,1,2,64,621,0x90377260,0xd6cd804c),
+        (16,16,1,75,905,0x1bc98816,0xb0b8b2f0)
+    ];
+    for (w,h,kind,q,n,encoded,decoded) in cases {
+        let source = jpeg_transform_pattern(w,h,kind)?;
+        let file = raster.encode_jpeg(source,q)?;
+        test.equal((bytes.len(file),hash.crc32(file)),(n,encoded));
+        let pixels = raster.decode(file)?;
+        test.equal((image_width(pixels),image_height(pixels)),(w,h));
+        test.equal(hash.crc32(image_bytes(pixels)),decoded);
+    }
+    // Explicitly repeating the right and bottom edges up to the next
+    // block boundary must produce exactly the same coded scan.
+    trials(|n| {
+        let w = 1 + draw(n,0)%17;
+        let h = 1 + draw(n,1)%17;
+        let pw = (w+7)/8*8;
+        let ph = (h+7)/8*8;
+        let q = 1 + draw(n,2)%100;
+        let source = jpeg_transform_pattern(w,h,draw(n,3)%3)?;
+        let pixels = [for i in 0..pw*ph {
+            let x = if i%pw < w { i%pw } else { w-1 };
+            let y = if i/pw < h { i/pw } else { h-1 };
+            image_pixel(source,x,y)
+        }];
+        let padded = image_from_pixels(pw,ph,pixels)?;
+        let file = raster.encode_jpeg(source,q)?;
+        let expanded = raster.encode_jpeg(padded,q)?;
+        test.equal(file[607..],expanded[607..]);
+        let actual = raster.decode(file)?;
+        let full = raster.decode(expanded)?;
+        let x = draw(n,4)%w;
+        let y = draw(n,5)%h;
+        test.equal(image_pixel(actual,x,y),image_pixel(full,x,y));
+        ok(())
     })
 }
 

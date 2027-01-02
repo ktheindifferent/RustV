@@ -1388,6 +1388,10 @@ Run `python3 tools/contracts.py stdlib.codec_buffers stdlib.compression stdlib.l
 The independent fixtures cover reset transitions, CRC-correct unsupported
 capabilities and the 64 KiB stored fallback boundaries. JPEG default output
 is pinned separately in `tests/contracts/stdlib/raster_jpeg.rv`.
+The JPEG encoder and decoder share the odd-frequency transform and keep
+the two 2^14-scaled passes exact. Check the block and quality fixtures
+before changing their integer bounds. The DWA reader also calls `_j_zig`.
+Run `stdlib.raster_jpeg`, `stdlib.raster_dwa` and `stdlib.raster_exr`.
 
 ## ZIP output
 

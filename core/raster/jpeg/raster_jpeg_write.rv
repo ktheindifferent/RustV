@@ -64,7 +64,11 @@ fn _j_assign(native.View file, native.Buffer work, int counts, int table) {
         let count = native.u8(file, counts + width - 1);
         for i in 0..count {
             let symbol = native.u8(file, pos);
-            native.put_u32(work, table + symbol * 4, (width << 16) | code);
+            // _j_symbol reads individual bytes in this order on every host.
+            let entry = table + symbol * 4;
+            native.put_u8(work, entry, code);
+            native.put_u8(work, entry + 1, code >> 8);
+            native.put_u8(work, entry + 2, width);
             code += 1;
             pos += 1;
         }
@@ -72,13 +76,13 @@ fn _j_assign(native.View file, native.Buffer work, int counts, int table) {
     }
 }
 
-// Flush whole bytes only. A 0xff inside a coded scan needs a zero byte
-// to distinguish it from the start of a marker.
-fn _j_emit(native.Buffer out, native.Buffer work, int value, int width) {
-    let state = native.view(work);
-    let mut bits = native.u8(state, 6) + width;
-    let word = (native.u8(state, 4) << width) | value;
-    let mut pos = native.u32(state, 0);
+// Carry the cursor, partial byte and bit count between symbols.
+// A 0xff inside a coded scan needs a following zero byte to distinguish
+// it from the start of a marker.
+fn _j_emit(native.Buffer out, (int, int, int) stream, int value, int width) -> (int, int, int) {
+    let mut pos = stream.0;
+    let mut bits = stream.2 + width;
+    let word = (stream.1 << width) | value;
     while bits >= 8 {
         bits -= 8;
         let byte = (word >> bits) & 255;
@@ -89,105 +93,192 @@ fn _j_emit(native.Buffer out, native.Buffer work, int value, int width) {
             pos += 1;
         }
     }
-    native.put_u32(work, 0, pos);
-    native.put_u8(work, 4, word & ((1 << bits) - 1));
-    native.put_u8(work, 6, bits);
+    (pos, word & ((1 << bits) - 1), bits)
 }
 
-// Encode a signed coefficient using its magnitude class and extra bits.
-fn _j_value(native.Buffer out, native.Buffer work, int table, int run, i64 value) {
-    let magnitude = math.i64_bits(if value < 0i64 { 0i64 - value } else { value });
-    let mut width = 0;
-    while 1 << width <= magnitude { width += 1; }
-    let signed = if value < 0i64 { ((1 << width) - 1) - magnitude } else { magnitude };
+// AC magnitudes have at most 10 bits and DC differences at most 11.
+// Look up the length of the leading nonzero byte. Zero has length zero.
+fn _j_width(int magnitude) -> int {
+    // Entry n is the number of bits needed for unsigned byte n.
+    let lengths = hex"00010202030303030404040404040404050505050505050505050505050505050606060606060606060606060606060606060606060606060606060606060606070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808";
+    if magnitude < 256 {
+        native.u8(lengths, magnitude)
+    } else {
+        8 + native.u8(lengths, magnitude >> 8)
+    }
+}
+
+// Negative coefficients complement the low bits of the magnitude.
+// The sign mask is either all zeroes or all ones.
+fn _j_symbol(native.Buffer out, (int, int, int) stream, native.View state,
+             int table, int run, int magnitude, int sign) -> (int, int, int) {
+    let width = _j_width(magnitude);
+    let signed = magnitude ^ (sign & ((1 << width) - 1));
     let symbol = (run << 4) | width;
-    let item = native.u32(native.view(work), table + 4 * symbol);
-    _j_emit(out, work, ((item & 65535) << width) | signed, (item >> 16) + width);
+    let entry = table + 4 * symbol;
+    let code = native.u8(state, entry) | (native.u8(state, entry + 1) << 8);
+    let bits = native.u8(state, entry + 2);
+    _j_emit(out, stream, (code << width) | signed, bits + width)
 }
 
-// Derive a transform input channel from an RGB pixel.
-fn _j_channel(native.View data, int at, int channel) -> i64 {
-    let r = math.i64_from_bits(native.u8(data, at));
-    let g = math.i64_from_bits(native.u8(data, at + 1));
-    let b = math.i64_from_bits(native.u8(data, at + 2));
-    if channel == 0 { return ((19595i64 * r + 38470i64 * g + 7471i64 * b + 32768i64) >> 16) - 128i64; }
-    if channel == 1 { return (32768i64 * b - 11059i64 * r - 21709i64 * g + 32767i64) >> 16; }
-    (32768i64 * r - 27439i64 * g - 5329i64 * b + 32767i64) >> 16
+// Apply the transpose of the same scaled cosine basis as the decoder.
+// Keep every partial sum exact until quantization after the second pass.
+fn _j_forward_row(array<i64, 8> s) -> array<i64, 8> {
+    // Each input has magnitude at most 128 before the first pass and
+    // less than 8 * 128 * 8192 before the second. Sign extension from
+    // 32 bits makes the range explicit and retains every input bit.
+    let x0 = (s[0] << 32) >> 32;
+    let x1 = (s[1] << 32) >> 32;
+    let x2 = (s[2] << 32) >> 32;
+    let x3 = (s[3] << 32) >> 32;
+    let x4 = (s[4] << 32) >> 32;
+    let x5 = (s[5] << 32) >> 32;
+    let x6 = (s[6] << 32) >> 32;
+    let x7 = (s[7] << 32) >> 32;
+    let p = x0 + x7;
+    let q = x1 + x6;
+    let r = x2 + x5;
+    let t = x3 + x4;
+    let a = p + t;
+    let b = q + r;
+    let d = p - t;
+    let e = q - r;
+    let odd = _j_odd(x0 - x7, x1 - x6, x2 - x5, x3 - x4);
+    array[5793i64 * (a + b), odd[0], 7568i64 * d + 3135i64 * e, odd[1],
+        5793i64 * (a - b), odd[2], 3135i64 * d - 7568i64 * e, odd[3]]
 }
 
-// Compute and encode a forward transform block for one component.
-fn _j_forward(native.View data, int w, int h, int col, int row, int channel,
-              native.Buffer out, native.Buffer work) {
+// Round a magnitude to the closest step, with ties away from zero.
+// The scaled basis is applied twice, so the divisor includes 2^28.
+fn _j_quantize(int magnitude, int step) -> int {
+    let units = (magnitude + (step << 27)) >> 28;
+    units / step
+}
+
+// Compute the vertical transform and encode one component.
+fn _j_forward(array<i64, 64> temp, int channel, native.Buffer out,
+              native.Buffer work, (int, int, int) input) -> (int, int, int) {
     let state = native.view(work);
     let file = native.view(out);
-    let dt = if channel == 0 { 24 } else { 2072 };
+    let dt = if channel == 0 { 12 } else { 2060 };
     let at = dt + 1024;
     let table = if channel == 0 { 25 } else { 90 };
-    let mut temp = array[0i64; 64];
-    for y in 0..8 {
+    let mut coeff = array[0i64; 64];
+    for u in 0..8 {
         let mut samples = array[0i64; 8];
-        let sy = if row + y >= h { h - 1 } else { row + y };
-        for x in 0..8 {
-            let sx = if col + x >= w { w - 1 } else { col + x };
-            samples[x] = _j_channel(data, 4 * (sy * w + sx), channel);
+        for y in 0..8 {
+            samples[y] = temp[8 * u + y];
         }
-        for u in 0..8 {
-            let mut sum = 0i64;
-            for x in 0..8 { sum += samples[x] * _j_basis(8 * x + u); }
-            temp[8 * y + u] = sum;
+        let vertical = _j_forward_row(samples);
+        for v in 0..8 {
+            coeff[8 * v + u] = vertical[v];
         }
     }
+    let offset = channel * 4;
+    let first = coeff[0];
+    let first_abs = math.i64_bits(if first < 0i64 { 0i64 - first } else { first });
+    let units = math.i64_from_bits(_j_quantize(first_abs, native.u8(file, table)));
+    let dc = if first < 0i64 { 0i64 - units } else { units };
+    let delta = dc - native.i32(state, offset);
+    let size = math.i64_bits(if delta < 0i64 { 0i64 - delta } else { delta });
+    let mut stream = _j_symbol(out, input, state, dt, 0, size, math.i64_bits(delta >> 63));
+    native.put_i32(work, offset, dc);
     let mut zeros = 0;
-    for i in 0..64 {
+    for i in 1..64 {
         let point = _j_zig(i);
-        let u = point & 7;
-        let v = point / 8;
-        let mut sum = 0i64;
-        for y in 0..8 { sum += temp[8 * y + u] * _j_basis(8 * y + v); }
-        let scale = math.i64_from_bits(native.u8(file, table + i)) << 28;
-        let rounded = if sum < 0i64 { sum - scale / 2i64 } else { sum + scale / 2i64 };
-        let value = rounded / scale;
-        if i == 0 {
-            let offset = 8 + channel * 4;
-            let previous = native.i32(state, offset);
-            _j_value(out, work, dt, 0, value - previous);
-            native.put_i32(work, offset, value);
-        } else if value == 0i64 {
+        let sum = coeff[point];
+        // The sign mask is all ones for negative coefficients. Calculate
+        // the magnitude without branching on each coefficient's sign.
+        let sign = sum >> 63;
+        let magnitude = math.i64_bits((sum ^ sign) - sign);
+        // Values below half a step round to zero without division.
+        let step = native.u8(file, table + i);
+        if magnitude < (step << 27) {
             zeros += 1;
+            continue;
+        }
+        while zeros >= 16 {
+            stream = _j_symbol(out, stream, state, at, 15, 0, 0);
+            zeros -= 16;
+        }
+        stream = _j_symbol(out, stream, state, at, zeros, _j_quantize(magnitude, step), math.i64_bits(sign));
+        zeros = 0;
+    }
+    if zeros > 0 {
+        stream = _j_symbol(out, stream, state, at, 0, 0, 0);
+    }
+    stream
+}
+
+// Extend boundary pixels once for all three components. Each input
+// pixel supplies one Y, Cb and Cr sample. Transpose the first pass so
+// the column transforms read contiguous data.
+fn _j_components(native.View data, int w, int h, int col, int row,
+    native.Buffer out, native.Buffer work, (int, int, int) input) -> (int, int, int) {
+    let mut luma = array[0i64; 64];
+    let mut blue = array[0i64; 64];
+    let mut red = array[0i64; 64];
+    for y in 0..8 {
+        let sy = if row + y >= h {
+            h - 1
         } else {
-            while zeros >= 16 {
-                _j_value(out, work, at, 15, 0i64);
-                zeros -= 16;
-            }
-            _j_value(out, work, at, zeros, value);
-            zeros = 0;
+            row + y
+        };
+        let mut light = array[0i64; 8];
+        let mut cb = array[0i64; 8];
+        let mut cr = array[0i64; 8];
+        for x in 0..8 {
+            let sx = if col + x >= w {
+                w - 1
+            } else {
+                col + x
+            };
+            let at = 4 * (sy * w + sx);
+            let r = math.i64_from_bits(native.u8(data, at));
+            let g = math.i64_from_bits(native.u8(data, at + 1));
+            let b = math.i64_from_bits(native.u8(data, at + 2));
+            light[x] = ((19595i64 * r + 38470i64 * g + 7471i64 * b + 32768i64) >> 16) - 128i64;
+            cb[x] = (32768i64 * b - 11059i64 * r - 21709i64 * g + 32767i64) >> 16;
+            cr[x] = (32768i64 * r - 27439i64 * g - 5329i64 * b + 32767i64) >> 16;
+        }
+        let yc = _j_forward_row(light);
+        let bc = _j_forward_row(cb);
+        let rc = _j_forward_row(cr);
+        for u in 0..8 {
+            luma[8 * u + y] = yc[u];
+            blue[8 * u + y] = bc[u];
+            red[8 * u + y] = rc[u];
         }
     }
-    if zeros > 0 { _j_value(out, work, at, 0, 0i64); }
+    let y_end = _j_forward(luma, 0, out, work, input);
+    let cb_end = _j_forward(blue, 1, out, work, y_end);
+    _j_forward(red, 2, out, work, cb_end)
 }
 
 // Write the JPEG headers, encoded blocks and end marker.
 fn _j_send(native.View data, int w, int h, int quality, native.Buffer out, native.Buffer work) -> result<int> {
     _j_header(out, w, h, quality);
     let file = native.view(out);
-    let state = native.view(work);
-    native.put_u32(work, 0, 607);
-    _j_assign(file, work, 178, 24);
-    _j_assign(file, work, 207, 1048);
-    _j_assign(file, work, 386, 2072);
-    _j_assign(file, work, 415, 3096);
+    let mut stream = (607, 0, 0);
+    // Three signed DC predictors followed by four Huffman tables of
+    // 256 four-byte entries. The output starts after the JFIF header.
+    _j_assign(file, work, 178, 12);
+    _j_assign(file, work, 207, 1036);
+    _j_assign(file, work, 386, 2060);
+    _j_assign(file, work, 415, 3084);
     for y in 0..((h + 7) / 8) {
         for x in 0..((w + 7) / 8) {
-            for channel in 0..3 {
-                _j_forward(data, w, h, 8 * x, 8 * y, channel, out, work);
+            stream = _j_components(data, w, h, 8 * x, 8 * y, out, work, stream);
+            if stream.0 + 2 > native.capacity(out) {
+                return ok(0);
             }
-            if native.u32(state, 0) + 2 > native.capacity(out) { return ok(0); }
         }
     }
-    let padding = (8 - native.u8(state, 6)) & 7;
-    _j_emit(out, work, (1 << padding) - 1, padding);
-    let end = native.u32(state, 0);
-    if end + 2 > native.capacity(out) { return ok(0); }
+    let padding = (8 - stream.2) & 7;
+    let end = _j_emit(out, stream, (1 << padding) - 1, padding).0;
+    if end + 2 > native.capacity(out) {
+        return ok(0);
+    }
     native.copy(out, end, hex"ffd9", 0, 2);
     ok(end + 2)
 }
@@ -202,7 +293,7 @@ fn _write_jpeg(image source, int quality) -> result<bytes> {
     let mut size = 1024 + blocks * 128;
     loop {
         let file = encode_pixels(source, size, |data, out| {
-            storage(4120, |work| { _j_send(data, w, h, quality, out, work) })
+            storage(4108, |work| { _j_send(data, w, h, quality, out, work) })
         })?;
         // A zero-length result requests a retry. byte_at returns 256 at EOF.
         if byte_at(file, 0) < 256 { return ok(file); }
