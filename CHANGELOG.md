@@ -291,6 +291,7 @@
 
 ### Changed
 
+- [Bilinear RGB enlargement](docs/api/raster.md) reuses neighboring linear-light samples across each output row. The `bilinear-srgb-fast` mode retains its byte rounding at every scale.
 - [F32 image filters](docs/api/tensor.md#apply-f32-filters-to-image-rows) append output in small blocks. Channel means use local accumulators and channel splines can reuse widened slopes. The operations retain the previous F32 rounding order and storage limits.
 - The [streaming checksums](docs/api/hash.md) used by PNG, ZIP and gzip process four bytes at a time for CRC-32 and borrow each block once for Adler-32. Their contract check retains fixed zlib vectors and exercises generated update splits.
 - Convert [image pixels](docs/api/core.md#create-an-rgba-image-in-memory) between RGBA and separate RGB and alpha planes in bulk. Full-width bands share one pass across rows. Cropped updates keep their original row stride.
