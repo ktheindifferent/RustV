@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Run ordinary RustV compiler and language contracts without the Python
+// Run ordinary RustV compiler, language and library contracts without the Python
 // inventory. Measured release checks have a separate report format.
+use std bytes;
+use std env;
 use std fs;
 use std io;
 use std test;
@@ -21,12 +23,22 @@ fn contract_units(text directory) -> result<list<text>> {
 // a path from a user-supplied suite. Packed records share two fixtures.
 fn contract_sources(text selector) -> result<list<text>> {
     let area = text_split(selector, ".")[0];
-    if area != "compiler" && area != "language" {
-        return err("Choose compiler, language or one suite in either area.");
+    if area == "stdlib" {
+        // Other suites may need host adapters, services or isolation that
+        // is specific to the measured runner. Require an explicit suite.
+        let supported = ["stdlib.test", "stdlib.clock_virtual", "stdlib.bytes", "stdlib.encoding",
+            "stdlib.forms", "stdlib.webapp", "stdlib.physics", "stdlib.tween"];
+        if !list_contains(supported, selector) {
+            return err("Choose one of these library suites: " + text_join(supported, ", "));
+        }
+    } else if area != "compiler" && area != "language" {
+        return err("Choose compiler, language or a supported stdlib suite.");
     }
     let mut files = ["tests/contracts/support.rv"];
     if area == "compiler" {
         files = [..files, ..contract_units("compiler")?, ..contract_units("tools/native")?];
+    } else if selector == "stdlib.test" {
+        push(files, "core/test/test_assertions.rv");
     } else if selector == "language" || selector == "language.packed" {
         push(files, "tests/contracts/packed_fixture.rv");
         push(files, "tests/contracts/packed_reference.rv");
@@ -40,11 +52,34 @@ fn contract_sources(text selector) -> result<list<text>> {
     ok(files)
 }
 
+// Only the temporary workspace supplies fixture inputs. The escaping
+// link on POSIX points at another file inside this same workspace.
+fn contract_fixtures(path work) -> result<text> {
+    let fixtures = fs.join(work, "tests/fixtures");
+    let samples = fs.join(fixtures, "samples");
+    fs.create_dirs(samples)?;
+    for i, value in ["", "λ\0z\n", "line one\r\nlast"] {
+        fs.replace_text(fs.join(samples, f"{i}.txt"), value)?;
+    }
+    let mut binary = bytes.zeroed(256);
+    for i in 0..256 { binary[i] = i; }
+    io.save_file(fs.join(samples, "binary"), binary)?;
+    if env.os() == "windows" { return ok("nt"); }
+    fs.replace_text(fs.join(work, "outside.txt"), "outside the fixture directory")?;
+    let mut link = test.command(path("ln"), ["-s", "../../outside.txt", "outside"]);
+    link.directory = some(fixtures);
+    let built = test.run(link)?;
+    if built.code != 0 || fs.link_kind(fs.join(fixtures, "outside"))? != "link" {
+        return err("Cannot prepare the outside fixture link: " + built.stderr);
+    }
+    ok("posix")
+}
+
 // Work from private copies. Relative input names keep source locations
 // useful and avoid repeating a long checkout path for each compiler file.
 fn run_contracts(list<path> argv) -> result<unit> {
     let count = list_len(argv);
-    let usage = "Usage: test-lab --contracts AREA[.SUITE] NEW_DIRECTORY [--driver FILE] [--filter TEXT] [--timeout-ms N]";
+    let usage = "Usage: test-lab --contracts AREA[.SUITE] NEW_DIRECTORY [--driver FILE] [--filter TEXT] [--timeout-ms N] [--seed N] [--cases N] [--replay N]";
     if count < 2 || count % 2 != 0 { return err(usage); }
     let target = argv[1];
     if fs.entry_exists(target)? { return err("Choose a new directory for the project report."); }
@@ -56,13 +91,16 @@ fn run_contracts(list<path> argv) -> result<unit> {
         let flag = path_text(argv[i])?;
         if !set_insert(seen, flag) { return err(usage); }
         if flag == "--driver" { driver = argv[i+1]; }
-        else if flag == "--filter" || flag == "--timeout-ms" {
+        else if flag == "--filter" || flag == "--timeout-ms" ||
+            flag == "--seed" || flag == "--cases" || flag == "--replay" {
             push(flags, flag);
             push(flags, path_text(argv[i+1])?);
         } else { return err(usage); }
         i += 2;
     }
-    let files = contract_sources(path_text(argv[0])?)?;
+    let selector = path_text(argv[0])?;
+    let files = contract_sources(selector)?;
+    if selector == "stdlib.clock_virtual" { push(flags, "--virtual-time"); }
     let program = fs.canonical(driver)?;
     let scratch = fs.temporary()?;
     let work = fs.join(scratch.path, "sources");
@@ -72,8 +110,10 @@ fn run_contracts(list<path> argv) -> result<unit> {
         fs.create_dirs(option_ok_or(fs.parent(output), "Missing source directory")?)?;
         io.save_file(output, fs.read_scoped_regular(path("."), file, 16777216)?)?;
     }
+    let mut vars = map["RUSTV_CONTRACT_DRIVER" => path_text(program)?];
+    if selector == "stdlib.test" { put(vars, "RUSTV_CONTRACT_FIXTURES", contract_fixtures(work)?); }
     let mut job = test.command(program, ["test", "--report", path_text(report)?, ..flags, ..files]);
     job.directory = some(work);
-    job.environment = map["RUSTV_CONTRACT_DRIVER" => path_text(program)?];
+    job.environment = vars;
     publish_project(job, report, target)
 }

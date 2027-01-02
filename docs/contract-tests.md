@@ -37,18 +37,28 @@ and rerun the check.
 
 ## Run a project without Python
 
-Build Test Lab once from a source checkout with `make build/contracts/test-lab`. Its project mode uses the normal RustV driver directly. From the repository root, try a shared suite and a RustV contract that needs no external fixtures.
+With a matching RustV SDK already on `PATH`, you can build and run Test Lab without Python. Start at the repository root. The first command creates a directory for your tools and reports.
 
 ```sh
-build/contracts/test-lab --project build/project-tests tests/programs/runtime/test_suite.rv
+mkdir -p build
+rustv build tools/test_lab/*.rv -o build/test-lab
+build/test-lab --project build/project-tests --driver rustv tests/programs/runtime/test_suite.rv
+```
+
+When building the SDK from source, `make build/contracts/test-lab` also builds the local compiler. Use that compiler by default or select another stage to run the same tests.
+
+```sh
+build/contracts/test-lab --project build/local-tests tests/programs/runtime/test_suite.rv
 build/contracts/test-lab --project build/byte-tests --driver build/rustv2 tests/contracts/support.rv tests/contracts/language/mutations.rv
 ```
 
 For your own project, replace the sources with a project directory. The form is `test-lab --project NEW_DIRECTORY [--driver PROGRAM] [TEST OPTIONS...]`. The default driver is `build/rustv1`. A copied Test Lab binary can run from another directory with `--driver rustv` on the SDK path. Supply ordinary test arguments such as `--workspace`, `--filter`, `--virtual-time` and `--timeout-ms 30000`. Test Lab supplies `--report` itself.
 
-Open `index.html` in the new directory to search names, packages and files or show only failures and timeouts. The adjacent `results.json` is the [runner report](toolchain.md#limit-a-test-and-save-results). Both files are published together after the run, including on test failure. Test Lab exits unsuccessfully when the driver fails. Read the terminal for assertion details. Test Lab limits the entire command to one hour, each captured stream to 16 MiB and the JSON file to 16 MiB.
+Open `index.html` in the new directory to search names, packages and files or show only failures and timeouts. The adjacent `results.json` is the [runner report](toolchain.md#limit-a-test-and-save-results). Point a CI test reporter at `junit.xml` in the same directory. The XML gives each case its package, file, line and duration in seconds. A failed test is a failure, a timeout is an error and a driver failure after every case passes adds a separate `rustv test` error, for example when coverage falls below a threshold.
 
-## Run language and compiler contracts without Python
+Test Lab publishes all three files together after a complete run, including on test failure. Test Lab exits unsuccessfully when the driver fails. Read the terminal for assertion details. The reports exclude captured program output. Test Lab limits the entire command to one hour, each captured stream to 16 MiB and the JSON file to 16 MiB.
+
+## Run RustV contracts without Python
 
 From the repository root, choose an area or one named suite. Each command writes the same offline report as a project run.
 
@@ -56,11 +66,17 @@ From the repository root, choose an area or one named suite. Each command writes
 build/contracts/test-lab --contracts language build/language-tests
 build/contracts/test-lab --contracts compiler.test_cases build/compiler-tests --driver build/rustv2
 build/contracts/test-lab --contracts language.mutations build/mutation-tests --filter neighbors
+build/contracts/test-lab --contracts language.mutations build/replay-tests --replay 255
+build/contracts/test-lab --contracts stdlib.test build/test-library
+build/contracts/test-lab --contracts stdlib.webapp build/routes --seed 7 --cases 256
+build/contracts/test-lab --contracts stdlib.physics build/game-physics
 ```
 
 Choose `language`, `compiler`, or an exact name such as `language.packed`. Use `--driver FILE` to select a compiler by path, `--filter TEXT` to narrow the test names and `--timeout-ms N` to set a limit for each case. Test Lab copies the sources into a temporary workspace. The compiler group includes the RustV compiler and native translator sources. Language tests that generate programs build them with the same compiler.
 
-Both modes collect case results without starting the live server, loading the repository catalog or running Python. Building RustV from source, measuring SDK execution and validating the release inventory still use repository tooling including Python. Use the [measured runner](#run-the-rustv-contract-tests) when you need trial hits or release evidence.
+For a library run choose one of `stdlib.test`, `stdlib.clock_virtual`, `stdlib.bytes`, `stdlib.encoding`, `stdlib.forms`, `stdlib.webapp`, `stdlib.physics` or `stdlib.tween`. Test Lab prepares private text and binary fixtures for `stdlib.test`, including a symbolic link on POSIX systems using `ln`. It enables virtual time for `stdlib.clock_virtual`. Other library suites can need platform adapters, host services or specialized fixtures. Use the repository runner for those checks.
+
+Both modes accept the [trial options](toolchain.md#replay-a-generated-input) `--seed`, `--cases` and `--replay`. They collect case results without starting the live server, loading the repository catalog or running Python. Building RustV from source, measuring SDK execution and validating the release inventory still use repository tooling including Python. Use the measured runner when you need trial hits or release evidence.
 
 ## Use Test Lab
 

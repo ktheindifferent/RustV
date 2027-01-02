@@ -130,6 +130,39 @@ pub type Command = rv_Command;
 pub type Output = rv_Output;
 pub type Mock<I, O> = rv_Mock<I, O>;
 
+// The RustV loop reports returned errors. An assertion can unwind before
+// it gets control back. Guard only the active poll, so a suspended trial
+// cannot attach its input to an unrelated task's failure.
+struct Trial<C>(C);
+struct Replay(u64);
+
+impl Drop for Replay {
+    // A diagnostic must not panic again if the stderr reader has gone away.
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "replay with --replay {}", self.0);
+        }
+    }
+}
+
+impl<C: rustv_std::RvAction<(u64,), Result<(), String>>> rustv_std::RvAction<(u64,), Result<(), String>> for Trial<C> {
+    // Preserve the callback's mutable captures and let the panic propagate.
+    async fn rv_invoke(&mut self, (input,): (u64,)) -> Result<(), String> {
+        use std::future::Future;
+        let mut call = std::pin::pin!(self.0.rv_invoke((input,)));
+        await_rust(std::future::poll_fn(|cx| {
+            let _hint = Replay(input);
+            call.as_mut().poll(cx)
+        }))
+    }
+}
+
+// Share the same RustV input selection and error formatting in both SDKs.
+pub async fn rv_trials(impl rustv_std::RvAction<(u64,), Result<(), String>> check) -> Result<(), String> {
+    await_rust(cases::rv_trials(Trial(check)))
+}
+
 // Read one extra byte so a complete reply that fits exactly is accepted.
 fn read_stream(impl std::io::Read pipe, u64 limit, &'static str label) -> Result<String, String> {
     use std::io::Read;

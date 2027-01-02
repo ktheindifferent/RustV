@@ -161,6 +161,20 @@ stages with `make check-test-coverage`.
 
 `case_timeout` checks the per-process limit and `case_record` escapes one result. Keep their stage-zero mirrors in `bootstrap/test_report.rs`. Only the parent observes statuses and elapsed time. `bootstrap/test_time.rs` applies a monotonic deadline to each replay and reaps a timed-out child. Missing probe files suppress coverage independently of a completed case list. If discovery or compilation fails for any workspace member, discard all case rows. Publish a complete report by linking a staged file into a new path, so a file created during a run cannot be overwritten.
 
+`case_trials` in `compiler/test_cases.rv` validates explicit native input
+settings. Mirror it in `bootstrap/testing.rs`. Install the resulting
+seed, count and replay value only for each test child. Without switches,
+keep inherited trial settings for `tools/contracts.py`. Check all stages
+with `make check-test-driver` including zero and maximum inputs.
+
+Select the test name before creating its future. Putting every test
+await inside one async match makes the compiler build one state machine
+for the entire suite. Each test process needs only its own future.
+Benchmarks still share a runtime across the timing loop. Check the
+generated source in `tests/contracts/compiler/test_cases.rv`, the mixed
+return types in `tests/programs/runtime/test_driver.rv` and a large run
+with `build/contracts/test-lab --contracts compiler build/compiler-tests`.
+
 ## Source locations
 
 `compiler/recovery.rv` and the `bootstrap/recovery.rs` seed isolate a complete failed statement inside a balanced function, insert a missing terminator before a statement keyword, or omit the body with `@elided`. `compile_tokens` retries only for failed native source parses, using fresh declarations and original byte offsets. Carry package ownership and target restrictions into each pass. Otherwise a syntax error can make unrelated dependencies with the same module name collide. See the `east.config` and `west.config` edit checks in `python3 tests/compiler/lsp.py build/rustv1`. It always returns an error and discards recovered code. Up to seven retries are allowed. Use `statement_start` for both diagnostic hints and fixes. `function_sites` in `compiler/interfaces.rv` supplies the same balanced functions to incremental checks and recovery. `recovery_edit` returns the range and optional token with its original byte offset. Match the last token at an offset so a synthetic semicolon cannot hide the next statement. `recovery_messages` retains the first error even if a later parse succeeds. Run `python3 tools/contracts.py compiler.recovery --stage 2`. After a completed block followed by a new statement keyword, preserve the block when recovering a later statement. Check `tests/stages/recovery.py` for Unicode ranges, failed builds, dependency suppression and verified repairs. Keep the editor and CLI on the same exact hint in `bootstrap/lsp/fixes.rs`.

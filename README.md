@@ -53,6 +53,8 @@ rustv doctor
 
 The SDK provides both `rustv` and `rustv1`. See [RustV projects](docs/toolchain.md#rustv-projects) for local dependencies, formatting and tests. Use [the SDK commands](docs/portable-sdk.md#manage-the-sdk) to open the offline manual or check for updates.
 
+Write `test_` functions in RustV with [`use std test;`](docs/api/test.md) and run `rustv test`. [Check a web route](docs/api/test.md#check-a-web-route), [test a game one move at a time](docs/api/test.md#check-every-move-in-a-game) or [replay a failing input](docs/api/test.md#replay-a-failing-input). [Test Lab](docs/contract-tests.md#run-a-project-without-python) can save HTML, JSON and JUnit XML reports without Python.
+
 To make a game, use the portable SDK with its offline manual. From a source checkout, run `make compiler docs` and add the absolute path to `build/` to PATH first.
 
 ```sh

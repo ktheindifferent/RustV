@@ -7,6 +7,7 @@ Fixtures for command parsing, terminal streams, structured errors and the Test L
 - [Line and branch coverage](coverage_driver.rv) checks [source positions](coverage/), threshold failures and LCOV totals with `make check-test-coverage`.
 - [Benchmarks](benchmark_driver.rv) check saved measurements and regression limits with `make check-test-benchmarks`.
 - [Clock replay](clock_driver.rv) checks recorded events, cancellation, deadlines and invalid traces with `make check-test-clock`.
+- The [failing assertions](assertion_failures.rv) and their [expected diagnostics](assertion_failures.txt) are shared with the [playground checks](../../browser/playground_tests.cjs). Each case must fail at the original line and column.
 - [Data producer](portable_data.rv) and [host consumer](portable_consumer.rv) exchange an observation and its database key using a kit with `--data-libs`.
 - [Catalog lookup](catalog_index.rv), [JSON](driver_json.rv) and [compiler arguments](emit_options.rv) compare the seed with generated code in `make check-bootstrap-fixtures`.
 - [Application starters](starters.rv) compare the embedded examples, project guides and collision handling from the seed and both compiler stages with `make check-app-starters`.

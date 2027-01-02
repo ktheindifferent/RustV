@@ -28,6 +28,11 @@ assert.match(fixed.stdout, /2 passed, 0 failed/);
 const shared = tests(fs.readFileSync(path.join(root, "tests/programs/runtime/test_suite.rv"), "utf8"));
 assert.equal(shared.status, 0, shared.error || shared.stdout);
 assert.equal(shared.tests.length, 5);
+const failures = path.join(root, "tests/programs/runtime/assertion_failures");
+const rejected = tests(fs.readFileSync(failures + ".rv", "utf8"));
+assert.equal(rejected.status, 1, rejected.error || rejected.stdout);
+assert.deepEqual(rejected.tests.map(t => `${t.line}:${t.column}: ${t.error}`),
+                 fs.readFileSync(failures + ".txt", "utf8").trimEnd().split(/\r?\n/));
 const extended = tests(`use std test as verify;
 fn test_wrong() { verify.fails(ok(7), "quantity"); }
 fn test_missing() { verify.present(none::<int>()); }

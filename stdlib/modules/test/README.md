@@ -4,6 +4,8 @@
 the full and standalone SDKs. It reports scalar assertion failures, reads
 fixtures on an I/O worker and records named events, time advances and the
 selected branch of a channel operation. Keep payloads out of trace rows.
+When a trial callback unwinds, the adapter prints the current input for
+`--replay`. The normal error path stays in RustV.
 
 The command worker starts a program with its argument vector, writes stdin
 and drains each output pipe separately. A failed launch, timeout, excess

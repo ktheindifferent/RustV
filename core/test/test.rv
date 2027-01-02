@@ -6,6 +6,7 @@ use std encoding;
 use std math;
 use std test as verify;
 use std task;
+use std env;
 
 struct Counterexample<T>(int seed, int index, int trial, T original, T value,
                          text reason, int attempts);
@@ -341,6 +342,39 @@ fn snapshot_bytes(text name, bytes actual) -> result<unit> {
 }
 
 // @native-only
+// Use the same input stream as the repository contracts. The command
+// driver installs explicit settings only in each isolated test child.
+fn trial_inputs() -> result<list<int>> {
+    if let some(value) = env.get("RUSTV_REPLAY") {
+        return ok([parse_int(value)?]);
+    }
+    let count = parse_int(option_unwrap_or(env.get("RUSTV_CASES"), "64"))?;
+    if count == 0 || count > 100000 { return err("choose 1 to 100000 trials"); }
+    let largest = 0xffffffffffffffff;
+    if let some(value) = env.get("RUSTV_FROM_INPUT") {
+        let begin = parse_int(value)?;
+        if count - 1 > largest - begin { return err("input range exceeds the largest value"); }
+        return ok([for i in 0..count { begin + i }]);
+    }
+    let seed = parse_int(option_unwrap_or(env.get("RUSTV_SEED"), "42"))?;
+    let start = env.get("RUSTV_FROM_DRAW");
+    let first = parse_int(option_unwrap_or(start, "0"))?;
+    if count - 1 > largest - first { return err("draw range exceeds the largest index"); }
+    let mut inputs = if is_some(start) { list<int>() } else { boundaries() };
+    for i in 0..count { push(inputs, random.int_at(seed, first + i)); }
+    ok(inputs)
+}
+
+// Keep the exact failing value, even when it came from the boundary set.
+fn trials(mut fn(int) -> result<unit> check) -> result<unit> {
+    for input in trial_inputs()? {
+        if let err(reason) = check(input) {
+            return err(f"input {input}: {reason}\nreplay with --replay {input}");
+        }
+    }
+    ok(())
+}
+
 // Commands use argument vectors, a per-child working directory and environment overrides.
 struct Command(path program, list<text> arguments, option<path> directory,
                map<text, text> environment, text stdin, int timeout_ms, int max_output);

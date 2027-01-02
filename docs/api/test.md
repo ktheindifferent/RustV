@@ -452,6 +452,42 @@ Describe an edit by its name, byte offset into the original and full replacement
 
 Send each edited byte string to a callback. The first error names the edit and its offset. Keep the original input and seed to reproduce it. Include known accepted and rejected examples too.
 
+## Replay a failing input
+
+Save as `roundtrip_test.rv`. Run `rustv test roundtrip_test.rv --cases 256 --seed 7`. The test checks that printing and parsing a number recovers the original value. If the callback returns an error, use the reported value with [`--replay`](../toolchain.md#replay-a-generated-input).
+
+```rustv
+use std test;
+
+fn test_round_trip() -> result<unit> {
+    let inputs = test.trial_inputs()?;
+    test.expect(list_len(inputs) > 0, "expected inputs");
+    test.trials(|n| {
+        let recovered = parse_int(int_text(n))?;
+        if recovered != n { return err("changed number"); }
+        ok(())
+    })
+}
+
+fn main() -> result<unit> {
+    test_round_trip()?;
+    print("round trip passed");
+    ok(())
+}
+```
+
+```text
+round trip passed
+```
+
+### `test.trial_inputs`
+
+Return the native runner's selected integers. The default list starts with `test.boundaries()`, followed by 64 draws from seed 42. Use this list to batch inputs for an expensive operation. A single replay returns exactly one value.
+
+### `test.trials`
+
+Run the callback once per selected input. A returned error stops iteration and reports the input with a replay argument. An assertion failure inside the callback still stops the case. The native runner prints the same replay argument when the callback unwinds. An abort, a timeout or a failure in a separately spawned task can skip that diagnostic.
+
 ## Script a dependency
 
 Replace a price service with a native mock that expects two requests. The same product has different prices on successive calls. Verification detects missing calls even if the final total happens to be correct.

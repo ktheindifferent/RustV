@@ -13,6 +13,7 @@ Check a RustV program. Import with `use std test;`.
 | Clean up a temporary resource | `test.with_fixture` |
 | Check rows of data | `test.each`, `test.table` |
 | Generate repeatable inputs | `test.property`, `test.integers` |
+| Replay a failing input | `test.trials`, `test.trial_inputs` |
 | Reduce a counterexample | `test.check`, `test.shrink_int` |
 | Try every index and its neighbors | `test.exhaustive`, `test.fuzz_limit`, `test.boundaries` |
 | Exercise a parser with changed inputs | `test.sample_text`, `test.sample_bytes`, `test.fuzz_bytes` |
@@ -35,5 +36,6 @@ Run from the repository root.
 ```sh
 make check-test-suite
 build/rustv1 test tests/programs/runtime/test_suite.rv
+build/contracts/test-lab --contracts stdlib.test build/test-library
 python3 tools/contracts.py stdlib.test --stage 2
 ```

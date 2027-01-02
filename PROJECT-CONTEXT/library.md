@@ -1269,8 +1269,17 @@ reduction, state transitions and fixtures. Trial `i` receives
 candidate budget prevents cycles. Use returned errors for reduction and
 fixture cleanup. Panics still end a runner process. Keep `test.boundaries`
 in sync with the independent input oracle in `tools/contracts.py`.
-`tests/contracts/support.rv` delegates to the SDK generators and
+`test.trial_inputs` interprets the existing `RUSTV_SEED`, `RUSTV_CASES`,
+`RUSTV_REPLAY`, `RUSTV_FROM_DRAW` and `RUSTV_FROM_INPUT` settings. The
+contract harness keeps trial markers in `tests/contracts/support.rv`
+for measured reports. It delegates to the SDK generators and
 `tools/contract_kernels.py` reads the same fixed probes from the core source.
+
+For `test.trials` the SDK adapter wraps each poll of the callback in a
+guard that prints the current input during unwinding. A guard held
+across suspension could mislabel a panic in another task. Keep the loop
+and ordinary error reporting in RustV. Check the source site, replay
+argument and mutable captures in `tests/programs/runtime/test_driver.rv`.
 
 `tools/build_docs.py` loads the core file up to `// @native-only`. Native
 mock copies share a `task.Slot`. Its revision reserves the next scripted

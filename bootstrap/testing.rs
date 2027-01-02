@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-const USAGE: &str =
-    "usage: rustv test [--workspace [--package NAME]] [PROJECT | SOURCE...] [--filter TEXT] [--list] [--timeout-ms N] [--report FILE] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--coverage-by-test] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]";
+pub(super) const USAGE: &str =
+    "usage: rustv test [--workspace [--package NAME]] [PROJECT | SOURCE...] [--filter TEXT] [--list] [--timeout-ms N] [--report FILE] [--seed N] [--cases N] [--replay N] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--coverage-by-test] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]";
 
 #[cfg(rv_scanner)]
 pub(super) use super::scanner::rv_SuiteCase as Case;
@@ -182,34 +182,39 @@ fn main() -> std::process::ExitCode {
     let name = std::env::var("RUSTV_TEST_CASE").unwrap_or_default();
 "#,
     );
-    code.push_str(if virtual_time {
-        "rustv_std::test_clock::run(Box::pin(async move {\n"
-    } else {
-        "run_app(Box::pin(async move {\n"
-    });
-    if let Some(samples) = samples {
-        writeln!(
-            code,
-            "let mut timings = String::new(); for _ in 0..{samples} {{"
-        )
-        .unwrap();
-    }
-    code.push_str("let start = std::time::Instant::now();\n");
+    let run = if virtual_time { "rustv_std::test_clock::run" } else { "run_app" };
+    // Keep the future for an isolated test independent of the size of
+    // its suite. A benchmark shares one runtime across all iterations.
+    let single = iterations.is_none() && samples.is_none();
     let count = iterations.unwrap_or(1);
-    writeln!(
-        code,
-        "for _ in 0..{count}u64 {{ let status = match name.as_str() {{"
-    )
-    .unwrap();
+    if single {
+        code.push_str("match name.as_str() {\n");
+    } else {
+        writeln!(code, "{run}(Box::pin(async move {{").unwrap();
+        if let Some(samples) = samples {
+            writeln!(code, "let mut timings = String::new(); for _ in 0..{samples} {{").unwrap();
+        }
+        code.push_str("let start = std::time::Instant::now();\n");
+        writeln!(code, "for _ in 0..{count}u64 {{ let status = match name.as_str() {{").unwrap();
+    }
     // Names are validated ASCII identifiers. No user strings or paths are
     // spliced into the generated source.
     for (name, case) in cases {
         let symbol = &case.symbol;
-        if case.boolean {
-            writeln!(code, "{name:?} => if rv_{symbol}().await {{ ExitCode::SUCCESS }} else {{ eprintln!(\"returned false\"); ExitCode::FAILURE }},").unwrap();
+        let body = if case.boolean {
+            format!("if rv_{symbol}().await {{ ExitCode::SUCCESS }} else {{ eprintln!(\"returned false\"); ExitCode::FAILURE }}")
         } else {
-            writeln!(code, "{name:?} => rv_{symbol}().await.exit_status(),").unwrap();
+            format!("rv_{symbol}().await.exit_status()")
+        };
+        if single {
+            writeln!(code, "{name:?} => {run}(Box::pin(async move {{ {body} }})),").unwrap();
+        } else {
+            writeln!(code, "{name:?} => {body},").unwrap();
         }
+    }
+    if single {
+        code.push_str("_ => ExitCode::FAILURE,\n}\n}\n");
+        return code;
     }
     code.push_str("_ => return ExitCode::FAILURE, }; if std::hint::black_box(status) != ExitCode::SUCCESS { return status; } }\n");
     if samples.is_some() {
@@ -229,6 +234,35 @@ fn main() -> std::process::ExitCode {
     code
 }
 
+type Trials = (u64, u64, Option<u64>);
+
+fn trial_options(raw: [Option<OsString>; 3], running: bool) -> Result<Option<Trials>> {
+    let [seed, count, replay] = raw.map(|arg| arg.map(|s| s.into_string().unwrap_or_default()));
+    #[cfg(rv_scanner)]
+    return super::scanner::rv_case_trials(seed, count, replay, running);
+    #[cfg(not(rv_scanner))]
+    {
+        if seed.is_none() && count.is_none() && replay.is_none() {
+            return Ok(None);
+        }
+        if !running {
+            return Err("--seed, --cases and --replay require running tests".into());
+        }
+        if let Some(value) = replay {
+            if seed.is_some() || count.is_some() {
+                return Err("use --replay separately from --seed and --cases".into());
+            }
+            let input = value.parse().map_err(|_| "expected an unsigned integer after --replay")?;
+            return Ok(Some((42, 1, Some(input))));
+        }
+        let key = seed.as_deref().unwrap_or("42").parse()
+            .map_err(|_| "expected an unsigned integer after --seed")?;
+        let size = count.as_deref().unwrap_or("64").parse().ok()
+            .filter(|n| (1..=100000).contains(n)).ok_or("choose 1 to 100000 trials")?;
+        Ok(Some((key, size, None)))
+    }
+}
+
 pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     let usage = if direct { benchmark::USAGE } else { USAGE };
     let mut args = args.to_owned();
@@ -243,6 +277,11 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     let count = launch::option(&mut args, "--iterations")?;
     let timeout = launch::option(&mut args, "--timeout-ms")?;
     let output = launch::option(&mut args, "--report")?;
+    let trials = [
+        launch::option(&mut args, "--seed")?,
+        launch::option(&mut args, "--cases")?,
+        launch::option(&mut args, "--replay")?,
+    ];
     let lcov = launch::option(&mut args, "--lcov")?;
     let minimum = launch::option(&mut args, "--min-coverage")?;
     let branch_minimum = launch::option(&mut args, "--min-branch-coverage")?;
@@ -324,6 +363,7 @@ pub(super) fn run(args: &[OsString], direct: bool) -> Result<()> {
     let request = Request {
         time,
         timeout,
+        trials: trial_options(trials, !list && !bench)?,
         direct,
         history,
         filter,
@@ -442,6 +482,7 @@ fn matches_filter(count: usize, filter: Option<&str>) -> Result<()> {
 struct Request {
     time: test_time::Plan,
     timeout: Option<u64>,
+    trials: Option<Trials>,
     direct: bool,
     history: bool,
     filter: Option<String>,
@@ -587,6 +628,16 @@ fn suite(
         let (name, case) = remaining.next().ok_or("missing test case")?;
         let mut command = Command::new(&program);
         command.current_dir(&root).env("RUSTV_TEST_CASE", name);
+        // Leave the external contract runner's protocol alone when no
+        // trial settings were supplied. Never modify the parent environment.
+        if let Some((seed, count, replay)) = request.trials {
+            command.env("RUSTV_SEED", seed.to_string()).env("RUSTV_CASES", count.to_string())
+                .env_remove("RUSTV_FROM_DRAW").env_remove("RUSTV_FROM_INPUT")
+                .env_remove("RUSTV_REPLAY");
+            if let Some(input) = replay {
+                command.env("RUSTV_REPLAY", input.to_string());
+            }
+        }
         let hits = scratch.0.join(format!("hits-{index}"));
         if measure {
             command.env(test_coverage::HITS, &hits);

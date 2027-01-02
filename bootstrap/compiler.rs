@@ -1389,7 +1389,7 @@ Projects
   rustv doc [--private] [--json] [--check] [--locked] [--stdout | -o FILE] [PROJECT | SOURCE...]
   rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]
   rustv fix [--check | --dry-run] [PROJECT | SOURCE...]
-  rustv test [PROJECT] [--filter TEXT] [--list] [--virtual-time] [--record-time FILE | --replay-time FILE [--repeat N]] [--coverage] [--coverage-by-test] [--lcov FILE] [--min-coverage PERCENT] [--min-branch-coverage PERCENT] [--bench [--iterations N]]
+  {}
   rustv bench [PROJECT] [--filter TEXT] [--iterations N] [--samples N] [--save NAME] [--compare NAME] [--history]
   rustv lock [--check] [PROJECT]
   rustv check [--lib] [--locked] [--incremental-dir DIR] [PROJECT]
@@ -1403,6 +1403,7 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         watch::USAGE,
         library::USAGE,
         console::USAGE,
+        testing::USAGE.trim_start_matches("usage: "),
     ))
 }
 

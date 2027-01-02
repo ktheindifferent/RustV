@@ -4,6 +4,11 @@ Look up the import in [the API index](../../../docs/api/README.md)
 and find its suite with `python3 tools/contracts.py --list`. A large
 module can have several suites for distinct protocols or input types.
 
+Run `build/contracts/test-lab --contracts stdlib.test build/test-library`
+to check the testing module and its private fixtures directly. See the
+[native contract guide](../../../docs/contract-tests.md#run-rustv-contracts-without-python)
+for the supported library suites.
+
 Run `python3 tools/contracts.py stdlib.tensor_vectors --stage 2` for
 [local vector search](tensor_vectors.rv). Compare the ranked prefix with
 an independent sort after each edit, then load valid and malformed

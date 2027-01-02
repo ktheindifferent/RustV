@@ -16,7 +16,8 @@
 ### Added
 
 - [`std test`](docs/api/test.md) checks results, options, text, intervals, floating-point tolerances and read-only snapshots. Exercise boundary inputs, replay byte edits and check every state in an action sequence in native tests or the playground. Native suites can also script dependencies and [test commands](docs/api/test.md#run-an-application) with bounded output and timeouts.
-- [`rustv test --timeout-ms N --report FILE`](docs/toolchain.md#limit-a-test-and-save-results) can limit each case and save JSON outcomes across projects and workspaces. [Test Lab](docs/contract-tests.md#run-a-project-without-python) runs projects and RustV language and compiler contracts directly with `--project` and `--contracts`. Both produce a searchable offline report without Python.
+- [`rustv test --timeout-ms N --report FILE`](docs/toolchain.md#limit-a-test-and-save-results) can limit each case and save JSON outcomes across projects and workspaces. [Test Lab](docs/contract-tests.md#run-a-project-without-python) runs projects, compiler and language contracts and eight library suites with `--project` and `--contracts`. Both publish searchable HTML, JSON and JUnit XML without Python.
+- [`test.trials`](docs/api/test.md#replay-a-failing-input) uses the same boundary inputs and seeded draws as RustV’s own contract tests. Choose `--seed` and `--cases` on the command line or repeat the `--replay` value reported by a failed callback or assertion.
 - [Review and update Windows directory thumbnails](stdlib/windows/directory/README.md#review-a-directory-thumbnail) by GUID. The separate binary read keeps images out of contact pages. Updates compare the reviewed snapshot and verify the stored bytes.
 
 - [Exercise native Android screens](stdlib/android/app/README.md#check-screens-on-android) with RustV test scripts on a selected device. The host validates commands before installation. An isolated test APK records effects and the driver requests removal after the run.
@@ -312,6 +313,7 @@
 
 ### Changed
 
+- `rustv test` selects the test before creating its async runtime task, reducing the memory needed to compile large suites. Benchmarks continue to use one runtime for all iterations.
 - `make check-test-suite` runs RustV checks for discovery, assertion locations, properties, workspace reports, line and branch coverage, benchmark history and clock replay across all three compiler stages. These checks replace five Python drivers in `make check-bootstrap` and `make check-standard`.
 - [Bilinear RGB enlargement](docs/api/raster.md) reuses neighboring linear-light samples across each output row. The `bilinear-srgb-fast` mode retains its byte rounding at every scale.
 - [F32 image filters](docs/api/tensor.md#apply-f32-filters-to-image-rows) append output in small blocks. Channel means use local accumulators and channel splines can reuse widened slopes. The operations retain the previous F32 rounding order and storage limits.

@@ -34,6 +34,55 @@ fn project_result(text raw, int code) -> result<ProjectResult> {
     ok(report)
 }
 
+// XML 1.0 disallows several characters that can occur in filenames.
+// Numeric references preserve whitespace through attribute normalization.
+fn junit_value(text value) -> text {
+    let mut out = "";
+    for c in text.codepoints(text.escape_html(value)) {
+        if c == 9 || c == 10 || c == 13 { text_append(out, f"&#{c};"); }
+        else if c < 32 || c == 65534 || c == 65535 { text_append(out, "\u{fffd}"); }
+        else { text_push_codepoint(out, c); }
+    }
+    out
+}
+
+// Project reports contain only parent-observed outcomes. Keep application
+// output out of CI artifacts even when a test fails.
+fn project_junit(ProjectResult report, int code) -> text {
+    let mut rows = list<text>();
+    let mut errors = 0;
+    for item in report.cases {
+        let class = if item.package == "" { "RustV" } else { item.package };
+        let time = int_text(item.elapsed_ms / 1000) + "." +
+            text.drop_chars(int_text(1000 + item.elapsed_ms % 1000), 1);
+        let mut row = "  <testcase classname='" + junit_value(class) +
+            "' name='" + junit_value(item.name) + "' time='" + time + "'";
+        if let some(parts) = text.rsplit_once(item.location, ":") {
+            if let some(line) = text.parse_u64(parts.second) {
+                text_append(row, " file='" + junit_value(parts.first) + f"' line='{line}'");
+            }
+        }
+        if item.outcome == "passed" { push(rows, row + "/>"); continue; }
+        let timeout = item.outcome == "timeout";
+        if timeout { errors += 1; }
+        let tag = if timeout { "error" } else { "failure" };
+        push(rows, row + "><" + tag + " type='" + item.outcome + "' message='" +
+            junit_value(item.status) + "'>" + junit_value(item.location) + "</" + tag + "></testcase>");
+    }
+    let failures = report.failed - errors;
+    // A driver can fail a coverage threshold after all cases pass. Surface
+    // it separately so CI never presents an unsuccessful run as green.
+    if code != 0 && report.failed == 0 {
+        errors += 1;
+        push(rows, "  <testcase classname='RustV' name='rustv test' time='0.000'>" +
+            f"<error type='driver' message='rustv test exited with code {code}'/></testcase>");
+    }
+    let total = list_len(rows);
+    "<?xml version='1.0' encoding='UTF-8'?>\n" +
+        f"<testsuite name='RustV' tests='{total}' failures='{failures}' errors='{errors}' skipped='0'>\n" +
+        text_join(rows, "\n") + "\n</testsuite>\n"
+}
+
 // Only the three validated outcomes and numeric values enter attributes.
 // Keep diagnostic text and source names out of CSS, links and scripts.
 fn project_page(ProjectResult report, int code) -> text {
@@ -75,7 +124,7 @@ fn project_page(ProjectResult report, int code) -> text {
 }
 
 // Run the normal driver with a fresh private report, including on a failing
-// suite. Publish the JSON and HTML together, never over an existing run.
+// suite. Publish the JSON, JUnit XML and HTML together in a fresh directory.
 fn run_project(list<path> argv) -> result<unit> {
     let count = list_len(argv);
     let custom = count > 1 && argv[1] == path("--driver");
@@ -110,6 +159,7 @@ fn publish_project(mut test.Command job, path file, path target) -> result<unit>
     let report = project_result(raw, run.code)?;
     fs.build_dir(target, |folder| {
         fs.replace_text(fs.join(folder, "results.json"), raw)?;
+        fs.replace_text(fs.join(folder, "junit.xml"), project_junit(report, run.code))?;
         fs.replace_text(fs.join(folder, "index.html"), project_page(report, run.code))
     })?;
     print("Saved " + fs.display(fs.join(target, "index.html")));
