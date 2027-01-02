@@ -1,0 +1,191 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Index cache nodes, their trailing names and the pointer arrays all
+// live in the index's byte pool. Tree lookups have independent owners.
+use super::pool::{Pool,rustv_git_pool_mallocz};
+
+#[repr(C)]
+pub struct TreeCache {
+    *mut *mut TreeCache children, usize children_count, c_int oid_type,
+    isize entry_count, Id oid, usize namelen, [u8;0] name,
+}
+
+const _: () = {
+    assert!(offset_of!(TreeCache,children)==0);
+    assert!(offset_of!(TreeCache,children_count)==8);
+    assert!(offset_of!(TreeCache,oid_type)==16);
+    assert!(offset_of!(TreeCache,entry_count)==24);
+    assert!(offset_of!(TreeCache,oid)==32);
+    assert!(offset_of!(TreeCache,namelen)==56);
+    assert!(offset_of!(TreeCache,name)==64);
+    assert!(size_of::<TreeCache>()==64);
+};
+
+unsafe extern "C" {
+    // Each returned entry and its fields borrow the parent tree.
+    fn git_tree_entrycount(*const Object tree) -> usize;
+    // The RustV walker supplies only indices below the entry count.
+    fn git_tree_entry_byindex(*const Object tree,usize index) -> Ptr;
+    // Read the normalized mode, including the directory bit.
+    fn git_tree_entry_filemode(Ptr entry) -> c_int;
+    // Directory names can contain non-UTF-8 bytes.
+    fn git_tree_entry_name(Ptr entry) -> *const u8;
+    // A child lookup copies this ID before the parent is released.
+    fn git_tree_entry_id(Ptr entry) -> *const Id;
+}
+
+// A zeroed last byte terminates the name without reading past the
+// original span. The flexible array follows the fixed layout above.
+unsafe fn cache_node(*mut Pool pool,c_int format,*const u8 name,usize length) -> *mut TreeCache {
+    let Some(n)=length.checked_add(size_of::<TreeCache>()+1) else { return null_mut(); };
+    unsafe {
+        let p=rustv_git_pool_mallocz(pool,n).cast::<TreeCache>();
+        if !p.is_null() {
+            (*p).oid_type=format;
+            (*p).namelen=length;
+            std::ptr::copy_nonoverlapping(name,p.add(1).cast(),length);
+        }
+        p
+    }
+}
+
+// Leaves never require an allocation for a zero-length array.
+unsafe fn cache_slots(*mut TreeCache item,*mut Pool pool,usize count) -> bool {
+    let Some(n)=count.checked_mul(size_of::<*mut TreeCache>()) else { return false; };
+    if n==0 { return true; }
+    unsafe {
+        let slots=rustv_git_pool_mallocz(pool,n);
+        if slots.is_null() { return false; }
+        (*item).children=slots.cast();
+        (*item).children_count=count;
+        true
+    }
+}
+
+// The caller owns the pool for the lifetime of the returned pointer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_cache_new(*mut *mut TreeCache out,*const u8 name,
+    c_int format,*mut Pool pool) -> c_int {
+    if out.is_null() || name.is_null() || format!=1 { return -1; }
+    unsafe {
+        let p=cache_node(pool,format,name,CStr::from_ptr(name.cast()).to_bytes().len());
+        if p.is_null() { return -1; }
+        *out=p;
+        0
+    }
+}
+
+// The read cursor belongs to the caller. Never publish a partial tree.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_cache_read(*mut *mut TreeCache out,*const u8 data,
+    usize len,c_int format,*mut Pool pool) -> c_int {
+    if out.is_null() || data.is_null() || format!=1 { return -1; }
+    unsafe {
+        let (state,root)=rv::rv__git_cache_read(len as u64,|i| *data.add(i as usize) as u64,|parent,k,row| {
+            let p=cache_node(pool,format,data.add(row.p_start as usize),row.p_length as usize);
+            if p.is_null() || !cache_slots(p,pool,row.p_children as usize) { return 0; }
+            (*p).entry_count=row.p_entries as isize;
+            if row.p_entries>=0 { (*p).oid=data.add(row.p_id as usize).cast::<Id>().read(); }
+            if parent!=0 { *(*(parent as *mut TreeCache)).children.add(k as usize)=p; }
+            p as u64
+        });
+        match state {
+            0 => { *out=root as *mut TreeCache; 0 }
+            2 => failure(10,b"corrupted TREE extension in index (unexpected trailing data)\0",-1),
+            3 => -1,
+            _ => failure(10,b"corrupted TREE extension in index\0",-1),
+        }
+    }
+}
+
+// The output buffer grows in the client's allocator. Stop at the first
+// failed append so a write error never triggers more allocations.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_cache_write(*mut Output out,*const TreeCache tree) -> c_int {
+    if out.is_null() || tree.is_null() { return -1; }
+    unsafe {
+        let ok=rv::rv__git_cache_write(tree as u64,|p| {
+            let t=&*(p as *const TreeCache);
+            (t.entry_count as i64,t.children_count as u64)
+        },|p,k| *(*(p as *const TreeCache)).children.add(k as usize) as u64,|p,fields,valid| {
+            let node=p as *const TreeCache;
+            let t=&*node;
+            strings::rustv_git_str_put(out,node.add(1).cast(),t.namelen+1)==0 &&
+            strings::rustv_git_str_put(out,fields.as_ptr(),fields.len())==0 &&
+            (!valid || strings::rustv_git_str_put(out,t.oid.as_ptr(),t.oid.len())==0)
+        });
+        if ok { 0 } else { -1 }
+    }
+}
+
+// Compare a single component with the names in the borrowed child array.
+unsafe fn cached_child(u64 node,Arc<[u8]> name) -> u64 {
+    unsafe {
+        let t=&*(node as *const TreeCache);
+        for i in 0..t.children_count {
+            let p=*t.children.add(i);
+            if (*p).namelen==name.len() &&
+               std::slice::from_raw_parts(p.add(1).cast::<u8>(),name.len())==name.as_ref() {
+                return p as u64;
+            }
+        }
+        0
+    }
+}
+
+// The result borrows the same pool as the parent, even after edits.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_cache_get(*const TreeCache tree,*const u8 path) -> *const TreeCache {
+    if tree.is_null() || path.is_null() { return null(); }
+    unsafe {
+        let raw=Arc::from(CStr::from_ptr(path.cast()).to_bytes());
+        rv::rv__git_cache_path(tree as u64,raw,false,|p,s| cached_child(p,s),|_| {}) as *const TreeCache
+    }
+}
+
+// Borrow the node mutably only while changing its cached count.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_cache_invalidate_path(*mut TreeCache tree,*const u8 path) {
+    if tree.is_null() || path.is_null() { return; }
+    unsafe {
+        let raw=Arc::from(CStr::from_ptr(path.cast()).to_bytes());
+        rv::rv__git_cache_path(tree as u64,raw,true,|p,s| cached_child(p,s),|p| {
+            (*(p as *mut TreeCache)).entry_count= -1;
+        });
+    }
+}
+
+// Populate the cache from a borrowed root and owned subtree lookups.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tree_cache_read_tree(*mut *mut TreeCache out,*const Object tree,
+    c_int format,*mut Pool pool) -> c_int {
+    if out.is_null() || tree.is_null() || format!=1 { return -1; }
+    unsafe {
+        let root=cache_node(pool,format,b"".as_ptr(),0);
+        if root.is_null() { return -1; }
+        let owner=rustv_git_tree_owner(tree);
+        let entry=|t:u64,i:u64| git_tree_entry_byindex(t as *const Object,i as usize);
+        let code=rv::rv__git_cache_build(tree as u64,root as u64,
+            |t| git_tree_entrycount(t as *const Object) as u64,
+            |t,i| git_tree_entry_filemode(entry(t,i))==0o040000,
+            |p,t,n| {
+                let node=p as *mut TreeCache;
+                (*node).oid=*rustv_git_tree_id(t as *const Object);
+                cache_slots(node,pool,n as usize)
+            },|t,i,p,k| {
+                let e=entry(t,i);
+                let mut child=null_mut();
+                if rustv_git_tree_cache_new(&mut child,git_tree_entry_name(e),format,pool)<0 {
+                    return (-1,0,0);
+                }
+                let mut obj=null_mut();
+                let status=rustv_git_tree_lookup(&mut obj,owner,git_tree_entry_id(e));
+                if status<0 { return (status,0,0); }
+                *(*(p as *mut TreeCache)).children.add(k as usize)=child;
+                (0,obj as u64,child as u64)
+            },|p,n| { (*(p as *mut TreeCache)).entry_count=n as isize; },
+            |t| rustv_git_tree_free(t as *mut Object));
+        if code==0 { *out=root; }
+        code
+    }
+}

@@ -44,45 +44,10 @@ fn _index_entry(bytes data, int at, int end, bool compressed, bytes previous)
     some((name,stage,next))
 }
 
-// Read one delimited field of a cache or resolve-undo record. Do not
-// interpret paths as UTF-8, even for conflict names and cache directories.
-fn _index_field(bytes data, mut int at, int end, int radix, int separator, int limit)
-        -> option<(int,int)> {
-    let start = at;
-    let mut value = 0;
-    while at<end {
-        let c = byte_at(data,at);
-        if c==separator && at>start { return some((value,at+1)); }
-        if c<48 || c>=48+radix { return none(); }
-        value = value*radix+(c-48);
-        if value>limit { return none(); }
-        at+=1;
-    }
-    none()
-}
-
-// A cached tree is serialized in preorder. A pending count validates
-// deeply nested directories without allocating nodes or recursing.
-fn _index_tree(bytes data, mut int at, int end) -> bool {
-    let mut pending = 1;
-    while pending>0 {
-        let some(nul) = buf.find_byte(data,at,0) else { return false; };
-        if nul>=end { return false; }
-        at = nul+1;
-        let invalidated = at<end && byte_at(data,at)==45;
-        if invalidated { at+=1; }
-        let limit = if invalidated { 2147483648 } else { 2147483647 };
-        let some((count,first)) = _index_field(data,at,end,10,32,limit) else { return false; };
-        let some((children,after)) = _index_field(data,first,end,10,10,2147483647) else { return false; };
-        at = after;
-        if !invalidated || count==0 {
-            if end-at<20 { return false; }
-            at+=20;
-        }
-        pending = pending-1+children;
-        if pending>(end-at)/5 { return false; }
-    }
-    at==end
+// Validate the same preorder stream as a cache import without
+// allocating nodes or copying the index image.
+fn _index_tree(bytes data, int at, int end) -> bool {
+    end<=buf.len(data) && _git_tree_rows(at,end,|offset| data[offset],|row| true)==0
 }
 
 // NAME has three paths per record. REUC has one path, three octal
@@ -98,7 +63,7 @@ fn _index_undo(bytes data, mut int at, int end, bool names) -> bool {
         if !names {
             let mut size = 0;
             for i in 0..3 {
-                let some((mode,after)) = _index_field(data,at,end,8,0,4294967295) else { return false; };
+                let some((mode,after)) = _git_index_number(at,end,8,0,4294967295,|offset| data[offset]) else { return false; };
                 if mode!=0 { size+=20; }
                 at = after;
             }

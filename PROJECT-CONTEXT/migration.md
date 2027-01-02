@@ -203,6 +203,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+The index reader and the bundled client use `core/git/git_cache_data.rv`
+for TREE records, including invalidated directories without IDs.
+`core/git/git_tree_cache.rv` attaches children in preorder, rebuilds
+counts in postorder and marks only parents of edited paths. The adapter
+borrows the root tree and releases every subtree after use, including
+failed reads. Check pool ownership and the encoded bytes with
+`python3 tests/library/git_http.py` and run `python3 tools/contracts.py
+stdlib.git_build stdlib.git --stage 2` for the shared reader.
+
 `core/git/git_tag_data.rv` supplies borrowed object IDs, tag headers
 and message boundaries to both revision selection and the Git adapter.
 `core/git/git_tags.rv` implements the name, wildcard, annotation and

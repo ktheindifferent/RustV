@@ -1738,6 +1738,81 @@ unsafe fn check_tags(*mut git_repository repo,&Oid a,&Oid b) {
     }
 }
 
+// Exercise the same byte pool with a decoded index and a cache built
+// from real tree objects. A gitlink counts as one file, even when the
+// referenced commit is absent from this repository.
+unsafe fn check_tree_cache(*mut git_repository repo,*mut c_void db,&Oid empty) {
+    type Handle=*mut c_void;
+    #[repr(C)]
+    struct Pool { *mut c_void pages, usize item_size, usize page_size }
+    extern "C" {
+        fn rustv_git_pool_init(*mut Pool pool,usize size) -> c_int;
+        fn rustv_git_pool_clear(*mut Pool pool);
+        fn rustv_git_tree_lookup(*mut Handle out,*mut git_repository repo,*const Oid id) -> c_int;
+        fn rustv_git_tree_free(Handle obj);
+        fn git_odb_write(*mut Oid out,Handle db,*const u8 data,usize size,c_int kind) -> c_int;
+        fn rustv_git_tree_cache_new(*mut Handle out,*const u8 name,c_int format,*mut Pool pool) -> c_int;
+        fn rustv_git_tree_cache_read(*mut Handle out,*const u8 data,usize n,c_int format,*mut Pool pool) -> c_int;
+        fn rustv_git_tree_cache_write(*mut StringBuf out,Handle node) -> c_int;
+        fn rustv_git_tree_cache_invalidate_path(Handle root,*const u8 path);
+        fn rustv_git_tree_cache_get(Handle root,*const u8 path) -> Handle;
+        fn rustv_git_tree_cache_read_tree(*mut Handle out,Handle tree,c_int format,*mut Pool pool) -> c_int;
+    }
+    unsafe {
+        let mut pool=Pool { pages:null_mut(),item_size:0,page_size:0 };
+        assert_eq!(rustv_git_pool_init(&mut pool,1),0);
+        let encode=|p:Handle| {
+            let mut out=StringBuf { data:null_mut(),capacity:0,size:0 };
+            assert_eq!(rustv_git_tree_cache_write(&mut out,p),0);
+            let raw=std::slice::from_raw_parts(out.data,out.size).to_vec();
+            rustv_git_str_dispose(&mut out);
+            raw
+        };
+        let write=|data:&[u8],kind| {
+            let mut id=[0;20];
+            assert_eq!(git_odb_write(&mut id,db,data.as_ptr(),data.len(),kind),0);
+            id
+        };
+        let file=write(b"body",3);
+        let leaf=write(&[b"100644 f\0".as_slice(),&file].concat(),2);
+        let sub=write(&[b"40000 leaf\0".as_slice(),&leaf,b"160000 sub\0",&[5;20]].concat(),2);
+        let top=write(&[b"40000 dir\0".as_slice(),&sub,b"100755 f\0",&file,b"40000 \xff\0",&leaf].concat(),2);
+        let mut tree=null_mut();
+        let mut root=null_mut();
+        assert_eq!(rustv_git_tree_cache_new(&mut root,b"test\0".as_ptr(),1,&mut pool),0);
+        assert_eq!(encode(root),[b"test\0".as_slice(),b"0 0\n",&[0;20]].concat());
+        for (id,fields) in [(empty,b"0 0\n"),(&top,b"4 2\n")] {
+            assert_eq!(rustv_git_tree_lookup(&mut tree,repo,id),0);
+            assert_eq!(rustv_git_tree_cache_read_tree(&mut root,tree,1,&mut pool),0);
+            rustv_git_tree_free(tree);
+            assert!(encode(root).starts_with(&[b"\0".as_slice(),fields,id].concat()));
+        }
+        let full=[b"\x004 2\n".as_slice(),&top,b"dir\x002 1\n",&sub,b"leaf\x001 0\n",&leaf,
+                  b"\xff\x001 0\n",&leaf].concat();
+        assert_eq!(encode(root),full);
+        let mut copy=null_mut();
+        for len in 0..full.len() {
+            assert_eq!(rustv_git_tree_cache_read(&mut copy,full.as_ptr(),len,1,&mut pool),-1);
+            assert!(copy.is_null());
+        }
+        let extra=[full.as_slice(),b"x"].concat();
+        assert_eq!(rustv_git_tree_cache_read(&mut copy,extra.as_ptr(),extra.len(),1,&mut pool),-1);
+        assert!(copy.is_null());
+        assert_eq!(rustv_git_tree_cache_read(&mut copy,full.as_ptr(),full.len(),1,&mut pool),0);
+        assert_eq!(encode(copy),full);
+        let get=|path:&[u8]| rustv_git_tree_cache_get(copy,path.as_ptr());
+        assert!(get(b"dir/other\0").is_null());
+        assert!(get(b"di\0").is_null());
+        assert_eq!(encode(get(b"dir/leaf\0")),[b"leaf\x001 0\n".as_slice(),&leaf].concat());
+        rustv_git_tree_cache_invalidate_path(copy,b"dir/leaf/f\0".as_ptr());
+        let partial=[b"\0-1 2\ndir\0-1 1\nleaf\0-1 0\n\xff\x001 0\n".as_slice(),&leaf].concat();
+        assert_eq!(encode(copy),partial);
+        assert_eq!(encode(get(b"\xff\0")),[b"\xff\x001 0\n".as_slice(),&leaf].concat());
+        assert_eq!(encode(root),full);
+        rustv_git_pool_clear(&mut pool);
+    }
+}
+
 unsafe fn check_history(*mut git_repository repo) {
     extern "C" {
         fn git_repository_odb(*mut *mut c_void out,*mut git_repository repo) -> c_int;
@@ -1778,6 +1853,7 @@ unsafe fn check_history(*mut git_repository repo) {
         check_commit_graph(repo,&many,&parents);
         check_revwalk(repo,&root,&a,&b,&merge);
         check_tags(repo,&a,&b);
+        check_tree_cache(repo,db,&tree);
         git_odb_free(db);
         for (left,right,pair) in [(a,b,(1,1)),(root,merge,(0,3)),(reverse,merge,(1,1)),
                                   (merge,other,(4,1)),(merge,merge,(0,0))] {

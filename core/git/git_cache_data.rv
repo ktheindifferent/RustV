@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The index reader and the bundled Git client borrow the same spans.
+// A TREE record stores its short name and two decimal counts. Only a
+// valid directory has a binary object ID after its final newline.
+copy struct _GitTreeRow(int start, int length, i64 entries, int children, int id);
+
+// The next separator must immediately follow at least one digit. Check
+// before the next multiplication so even a very long field stays bounded.
+fn _git_index_number(mut int at, int end, int radix, int separator, int limit,
+                    fn(int) -> int read) -> option<(int,int)> {
+    let start=at;
+    let mut value=0;
+    while at<end {
+        let c=read(at);
+        if c==separator && at>start { return some((value,at+1)); }
+        if c<48 || c>=48+radix { return none(); }
+        value=value*radix+(c-48);
+        if value>limit { return none(); }
+        at+=1;
+    }
+    none()
+}
+
+// Count unconsumed records in preorder. Even a directory with an
+// empty name needs a NUL, two digits, a space and a newline. Check
+// that bound before the visitor allocates slots for the children.
+// Return 1 for malformed input, 2 for a suffix and 3 for a failed visit.
+fn _git_tree_rows(mut int at, int end, fn(int) -> int read, mut fn(_GitTreeRow) -> bool visit) -> int {
+    let mut pending=1;
+    while pending>0 {
+        let first=at;
+        while at<end && read(at)!=0 { at+=1; }
+        if at>=end { return 1; }
+        let width=at-first;
+        at+=1;
+        let negative=at<end && read(at)==45;
+        if negative { at+=1; }
+        let limit=if negative { 2147483648 } else { 2147483647 };
+        let some((magnitude,next))=_git_index_number(at,end,10,32,limit,read) else { return 1; };
+        let some((children,id))=_git_index_number(next,end,10,10,2147483647,read) else { return 1; };
+        let count=bit_cast::<i64>(magnitude);
+        let entries=if negative { -count } else { count };
+        at=id;
+        if entries>=0i64 {
+            if end-at<20 { return 1; }
+            at+=20;
+        }
+        pending=pending-1+children;
+        if pending>(end-at)/5 { return 1; }
+        if !visit(_GitTreeRow(first,width,entries,children,id)) { return 3; }
+    }
+    if at==end { 0 } else { 2 }
+}

@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+The [index cache reader](../../core/git/git_cache_data.rv) validates
+directory counts and object ID spans for both index readers.
+[Tree cache operations](../../core/git/git_tree_cache.rv) walk the
+directories without recursion. The [adapter](tree_cache.rv) keeps
+the nodes in the index pool and borrows names as raw bytes.
+
 [Tag headers](../../core/git/git_tag_data.rv) share one reader with
 revision lookup. [Tag operations](../../core/git/git_tags.rv) format
 annotations, handle name conflicts and select short names by wildcard.

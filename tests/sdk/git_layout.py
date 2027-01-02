@@ -38,6 +38,7 @@ def assertions(source):
             body = body.replace("DiffFile", "git_diff_file").replace("DiffDelta", "git_diff_delta")
             body = re.sub(r"size_of::<(\w+)>\(\)", r"sizeof(\1)", body)
             body = re.sub(r"align_of::<(\w+)>\(\)", r"_Alignof(\1)", body)
+            body = body.replace("Tag,kind", "Tag,type").replace("Tag,name", "Tag,tag_name")
             yield body.replace("offset_of!(", "offsetof(")
 
 
@@ -107,6 +108,12 @@ def main():
         node += declaration(private.with_name("object.h"), "struct git_object {", "\n};")
         node += "typedef git_cached_obj Cached;\ntypedef git_object Object;\n"
         source += (ROOT / "stdlib/git_driver/object.rv").read_text(encoding="utf-8")
+        node += declaration(private.with_name("tag.h"), "struct git_tag {", "\n};")
+        node += declaration(private.with_name("tree-cache.h"), "typedef struct git_tree_cache {",
+                            "} git_tree_cache;")
+        node += "typedef git_tag Tag;\ntypedef git_tree_cache TreeCache;\n"
+        source += (ROOT / "stdlib/git_driver/tags.rv").read_text(encoding="utf-8")
+        source += (ROOT / "stdlib/git_driver/tree_cache.rv").read_text(encoding="utf-8")
         node += declaration(util / "array.h", "#define git_array_t(type)", "size_t size, asize; }")
         node += declaration(private.with_name("oidarray.h"), "typedef git_array_t(git_oid)", "git_array_oid_t;")
         node += declaration(private.with_name("annotated_commit.h"), "typedef enum {", "\n};")

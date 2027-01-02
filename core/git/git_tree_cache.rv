@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// Attach records to the next free slot of their parent. Handles are
+// owned by the index pool. Zero denotes the root parent or an error.
+fn _git_cache_read(int size, fn(int) -> int read,
+                   mut fn(int,int,_GitTreeRow) -> int add) -> (int,int) {
+    let mut stack=list<(int,int,int)>();
+    let mut root=0;
+    let status=_git_tree_rows(0,size,read,|row| {
+        let (parent,at,count)=option_unwrap_or(list_pop(stack),(0,0,0));
+        let node=add(parent,at,row);
+        if node==0 { return false; }
+        if parent==0 { root=node; }
+        else if at+1<count { push(stack,(parent,at+1,count)); }
+        if row.children>0 { push(stack,(node,0,row.children)); }
+        true
+    });
+    (status,if status==0 { root } else { 0 })
+}
+
+// An index edit marks the root and every cached parent. Lookup also
+// consumes the final component and does not change any counts.
+fn _git_cache_path(mut int node, bytes path, bool dirty,
+                   fn(int,bytes) -> int find, mut fn(int) -> unit invalidate) -> int {
+    let mut from=0;
+    let size=buf.len(path);
+    while node!=0 {
+        if dirty { invalidate(node); }
+        let some(end)=buf.find_byte(path,from,47) else {
+            if dirty { return node; }
+            return find(node,path[from..]);
+        };
+        node=find(node,path[from..end]);
+        from=end+1;
+    }
+    0
+}
+
+// Writing visits each node once. Each cursor remembers only the next
+// child and its parent, independent of the width of the directory.
+fn _git_cache_write(int root, fn(int) -> (i64,int) info, fn(int,int) -> int child,
+                    mut fn(int,text,bool) -> bool emit) -> bool {
+    let mut stack=[(root,0,0)];
+    while let some((node,at,total))=list_pop(stack) {
+        if node==0 { return false; }
+        let mut count=total;
+        if at==0 {
+            let (entries,children)=info(node);
+            let fields=i64_text(entries)+" "+int_text(children)+"\n";
+            if !emit(node,fields,entries>=0i64) { return false; }
+            count=children;
+        }
+        if at<count {
+            if at+1<count { push(stack,(node,at+1,count)); }
+            push(stack,(child(node,at),0,0));
+        }
+    }
+    true
+}
+
+copy struct _GitCacheFrame(int source, int node, int next, int slot, int entries, int size);
+
+// Build from tree objects in postorder. Only directory entries need
+// child slots. Each other entry, including a submodule, contributes one
+// file. Keep the caller's tree borrowed and release each lookup once.
+fn _git_cache_build(int tree, int root, fn(int) -> int size, fn(int,int) -> bool folder,
+                    mut fn(int,int,int) -> bool reserve, mut fn(int,int,int,int) -> (i32,int,int) descend,
+                    mut fn(int,int) -> unit finish, mut fn(int) -> unit release) -> i32 {
+    let mut stack=[_GitCacheFrame(tree,root,0,0,0,size(tree))];
+    let mut result=0i32;
+    let mut extra=0;
+    while let some(frame)=list_pop(stack) {
+        let source=frame.source;
+        let node=frame.node;
+        let n=frame.size;
+        let mut at=frame.next;
+        let mut entries=frame.entries+extra;
+        extra=0;
+        if at==0 {
+            let mut dirs=0;
+            for i in 0..n { if folder(source,i) { dirs+=1; } }
+            if !reserve(node,source,dirs) { result= -1i32; }
+            entries=n-dirs;
+        }
+        while result==0i32 && at<n && !folder(source,at) { at+=1; }
+        if result==0i32 && at<n {
+            let (code,subtree,child)=descend(source,at,node,frame.slot);
+            if code==0i32 {
+                push(stack,_GitCacheFrame(source,node,at+1,frame.slot+1,entries,n));
+                push(stack,_GitCacheFrame(subtree,child,0,0,0,size(subtree)));
+                continue;
+            }
+            result=code;
+        }
+        if node!=root { release(source); }
+        if result!=0i32 {
+            while let some(parent)=list_pop(stack) {
+                if parent.node!=root { release(parent.source); }
+            }
+            return result;
+        }
+        finish(node,entries);
+        extra=entries;
+    }
+    result
+}
