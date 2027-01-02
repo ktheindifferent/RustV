@@ -1777,7 +1777,64 @@ unsafe fn check_fetchhead(*mut git_repository repo) {
     }
 }
 
-// Write an object chain without touching refs. Exercise the cache and
+// Exercise merge inputs after releasing the caller's commit, tag
+// reference and branch spelling. Only genuine references carry a name.
+unsafe fn check_annotations(*mut git_repository repo,&Oid commit,&Oid tag,&Oid blob) {
+    type Handle=*mut c_void;
+    extern "C" {
+        fn rustv_git_annotated_commit_lookup(*mut Handle out,*mut git_repository repo,*const Oid id) -> c_int;
+        fn rustv_git_annotated_commit_from_commit(*mut Handle out,Handle commit) -> c_int;
+        fn rustv_git_annotated_commit_from_revspec(*mut Handle out,*mut git_repository repo,*const u8 name) -> c_int;
+        fn rustv_git_annotated_commit_from_fetchhead(*mut Handle out,*mut git_repository repo,*const u8 branch,
+                                                    *const u8 url,*const Oid id) -> c_int;
+        fn rustv_git_annotated_commit_from_ref(*mut Handle out,*mut git_repository repo,Handle value) -> c_int;
+        fn rustv_git_annotated_commit_id(Handle item) -> *const Oid;
+        fn rustv_git_annotated_commit_ref(Handle item) -> *const u8;
+        fn rustv_git_annotated_commit_free(Handle item);
+        fn rustv_git_commit_lookup(*mut Handle out,*mut git_repository repo,*const Oid id) -> c_int;
+        fn rustv_git_commit_free(Handle item);
+        fn git_reference_create(*mut Handle out,*mut git_repository repo,*const u8 name,*const Oid id,
+                                c_int force,*const u8 message) -> c_int;
+        fn git_reference_delete(Handle value) -> c_int;
+        fn git_reference_free(Handle value);
+    }
+    unsafe {
+        let check=|item,expected:Option<&[u8]>| {
+            assert_eq!(*rustv_git_annotated_commit_id(item),*commit);
+            let name=rustv_git_annotated_commit_ref(item);
+            assert_eq!(if name.is_null() { None } else { Some(CStr::from_ptr(name.cast()).to_bytes()) },expected);
+            rustv_git_annotated_commit_free(item);
+        };
+        let mut item=null_mut();
+        assert_eq!(rustv_git_annotated_commit_lookup(&mut item,repo,commit),0);
+        check(item,None);
+        let mut original=null_mut();
+        assert_eq!(rustv_git_commit_lookup(&mut original,repo,commit),0);
+        assert_eq!(rustv_git_annotated_commit_from_commit(&mut item,original),0);
+        rustv_git_commit_free(original);
+        check(item,None);
+        let name=b"refs/tags/rustv-merge-input\0";
+        let mut value=null_mut();
+        assert_eq!(git_reference_create(&mut value,repo,name.as_ptr(),tag,0,std::ptr::null()),0);
+        assert_eq!(rustv_git_annotated_commit_from_revspec(&mut item,repo,name.as_ptr()),0);
+        check(item,None);
+        assert_eq!(rustv_git_annotated_commit_from_ref(&mut item,repo,value),0);
+        assert_eq!(git_reference_delete(value),0);
+        git_reference_free(value);
+        check(item,Some(&name[..name.len()-1]));
+        let mut branch=b"release/next\0".to_vec();
+        let url=b"https://example.invalid/project\0".as_ptr();
+        assert_eq!(rustv_git_annotated_commit_from_fetchhead(&mut item,repo,branch.as_ptr(),url,commit),0);
+        branch.fill(0);
+        check(item,Some(b"release/next"));
+        assert_eq!(rustv_git_annotated_commit_from_fetchhead(&mut item,repo,name.as_ptr(),url,blob),-1);
+        assert!(item.is_null());
+        git_error_clear();
+        rustv_git_annotated_commit_free(item);
+    }
+}
+
+// Write an object chain and a temporary tag reference. Exercise the cache and
 // database, then release the original handle before reading its duplicate.
 unsafe fn check_object_lookup(*mut git_repository repo) {
     type Handle=*mut c_void;
@@ -1855,6 +1912,7 @@ unsafe fn check_object_lookup(*mut git_repository repo) {
         let one=tagged(&commit,"commit");
         let two=tagged(&one,"tag");
         git_odb_free(db);
+        check_annotations(repo,&commit,&two,&blob);
         assert_eq!(rustv_git_object_rawcontent_is_valid(&mut valid,b".".as_ptr(),1,1),0);
         assert_eq!(valid,0);
         git_error_clear();

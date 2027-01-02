@@ -107,6 +107,11 @@ def main():
         node += declaration(private.with_name("object.h"), "struct git_object {", "\n};")
         node += "typedef git_cached_obj Cached;\ntypedef git_object Object;\n"
         source += (ROOT / "stdlib/git_driver/object.rv").read_text(encoding="utf-8")
+        node += declaration(util / "array.h", "#define git_array_t(type)", "size_t size, asize; }")
+        node += declaration(private.with_name("oidarray.h"), "typedef git_array_t(git_oid)", "git_array_oid_t;")
+        node += declaration(private.with_name("annotated_commit.h"), "typedef enum {", "\n};")
+        node += "typedef git_array_oid_t Parents;\ntypedef git_annotated_commit Annotated;\n"
+        source += (ROOT / "stdlib/git_driver/annotated.rv").read_text(encoding="utf-8")
 
 
 

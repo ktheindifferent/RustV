@@ -196,6 +196,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_annotated.rv` sequences revision, HEAD, reference and fetch
+lookups. Resolve references in their owner and look up the result again in
+the destination repository. `stdlib/git_driver/annotated.rv` copies strings
+before releasing the source reference. It also disposes of virtual merge
+bases with an index and parents. Run `python3 tests/sdk/git_layout.py` and
+`python3 tools/contracts.py stdlib.git_build stdlib.git_exports --sdk-coverage`
+for the private layout, operation order and linked ownership checks.
+
 `core/git/git_object.rv` selects full and prefix lookups, validates header
 boundaries, and follows tags and commit trees. The adapter borrows the
 database, retains raw or parsed cache hits and releases each intermediate

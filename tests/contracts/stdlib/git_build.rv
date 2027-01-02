@@ -5,7 +5,7 @@ use std bytes as buf;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c","annotated_commit.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -216,6 +216,15 @@ fn test_git_build_options() -> result<unit> {
                      "git_tag_owner=rustv_git_tag_owner",
                      "git_tag_dup=rustv_git_tag_dup",
                      "git_object__strict_input_validation=rustv_git_object__strict_input_validation",
+                     "git_annotated_commit_lookup=rustv_git_annotated_commit_lookup",
+                     "git_annotated_commit_from_commit=rustv_git_annotated_commit_from_commit",
+                     "git_annotated_commit_from_revspec=rustv_git_annotated_commit_from_revspec",
+                     "git_annotated_commit_from_ref=rustv_git_annotated_commit_from_ref",
+                     "git_annotated_commit_from_head=rustv_git_annotated_commit_from_head",
+                     "git_annotated_commit_from_fetchhead=rustv_git_annotated_commit_from_fetchhead",
+                     "git_annotated_commit_id=rustv_git_annotated_commit_id",
+                     "git_annotated_commit_ref=rustv_git_annotated_commit_ref",
+                     "git_annotated_commit_free=rustv_git_annotated_commit_free",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -2066,4 +2075,39 @@ fn test_git_build_object_peel() -> result<unit> {
         }
         ok(())
     })
+}
+
+// Each failed operation must stop the transaction, including a failure
+// after retaining a commit but before copying the last string.
+fn test_git_build_merge_input() -> result<unit> {
+    let sources=[_GitMergeInput::Commit,_GitMergeInput::Id,_GitMergeInput::Revision,
+                 _GitMergeInput::Reference,_GitMergeInput::Head,_GitMergeInput::Fetch];
+    let plans=[["C"],["L","C"],["P","X","C"],["R","L","C","N"],
+               ["H","R","L","C","N"],["L","C","N","U"]];
+    for i in 0..6 {
+        for stop in 0..6 {
+            let mut trace = list<text>();
+            let mut count=0;
+            let code=_git_annotate(sources[i],|step| {
+                let name=match step {
+                    _GitMergeOp::ReadHead { "H" }
+                    _GitMergeOp::ResolveRef { "R" }
+                    _GitMergeOp::Parse { "P" }
+                    _GitMergeOp::Peel { "X" }
+                    _GitMergeOp::Lookup { "L" }
+                    _GitMergeOp::Retain { "C" }
+                    _GitMergeOp::Name { "N" }
+                    _GitMergeOp::Remote { "U" }
+                };
+                push(trace,name);
+                count+=1;
+                if count==stop { -19i32 } else { 0i32 }
+            });
+            let failed=stop>0 && stop<=list_len(plans[i]);
+            let generic=(i==4 && stop==1) || (i==5 && stop<=2);
+            test.equal(code,if !failed { 0i32 } else if generic { -1i32 } else { -19i32 });
+            test.equal(trace,if failed { plans[i][0..stop] } else { plans[i] });
+        }
+    }
+    ok(())
 }

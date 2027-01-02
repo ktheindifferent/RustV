@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Merge inputs carry the spelling the caller supplied. Resolving a tag
+// or a symbolic reference must not replace that spelling with its target.
+enum _GitMergeInput { Commit, Id, Revision, Reference, Head, Fetch }
+enum _GitMergeOp { ReadHead, ResolveRef, Parse, Peel, Lookup, Retain, Name, Remote }
+
+// A reference may point into a different repository. Peel it in its
+// owner's repository and look the ID up again in the destination. A
+// revision expression already resolves against the right repository.
+fn _git_annotate(_GitMergeInput input, mut fn(_GitMergeOp) -> i32 run) -> i32 {
+    let mut resolve=false;
+    let mut lookup=false;
+    let mut fetched=false;
+    match input {
+        _GitMergeInput::Commit {}
+        _GitMergeInput::Id { lookup=true; }
+        _GitMergeInput::Revision {
+            let parsed=run(_GitMergeOp::Parse);
+            if parsed<0i32 { return parsed; }
+            let peeled=run(_GitMergeOp::Peel);
+            if peeled!=0i32 { return peeled; }
+        }
+        _GitMergeInput::Reference { resolve=true; }
+        _GitMergeInput::Head {
+            if run(_GitMergeOp::ReadHead)<0i32 { return -1i32; }
+            resolve=true;
+        }
+        _GitMergeInput::Fetch { lookup=true; fetched=true; }
+    }
+    if resolve {
+        let status=run(_GitMergeOp::ResolveRef);
+        if status<0i32 { return status; }
+    }
+    if resolve || lookup {
+        let status=run(_GitMergeOp::Lookup);
+        if status<0i32 { return if fetched { -1i32 } else { status }; }
+    }
+    let saved=run(_GitMergeOp::Retain);
+    if saved<0i32 { return if fetched { -1i32 } else { saved }; }
+    if resolve || fetched {
+        let status=run(_GitMergeOp::Name);
+        if status<0i32 { return status; }
+    }
+    if fetched { return run(_GitMergeOp::Remote); }
+    0i32
+}

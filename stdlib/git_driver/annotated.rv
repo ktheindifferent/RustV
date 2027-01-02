@@ -1,0 +1,215 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The caller lends a commit, a reference or a spelling. The returned
+// merge input owns a reference to its commit and copies of its strings.
+use super::{allocation,git__allocator,object,oid,primitives,refdb};
+use super::super::engine::{git_repository,git_revparse_single};
+use primitives::{rv__GitMergeInput as Input,rv__GitMergeOp as Op};
+use std::ffi::{c_int,c_void};
+use std::mem::{offset_of,size_of};
+use std::ptr::{null,null_mut};
+
+type Id=oid::Oid;
+type Obj=object::Object;
+type Repo=*mut git_repository;
+type Reference=refdb::Reference;
+type Name=*const u8;
+type Out=*mut *mut Annotated;
+
+#[repr(C)]
+pub struct Parents { *mut Id ptr, usize size, usize asize }
+
+#[repr(C)]
+pub struct Annotated {
+    c_int kind, *mut Obj commit, *mut Obj tree,
+    *mut c_void index, Parents parents,
+    Name description, Name ref_name, Name remote_url, [u8;41] id_str,
+}
+
+const _: () = {
+    assert!(size_of::<Parents>()==24);
+    assert!(offset_of!(Parents,ptr)==0);
+    assert!(size_of::<Annotated>()==128);
+    assert!(offset_of!(Annotated,commit)==8);
+    assert!(offset_of!(Annotated,tree)==16);
+    assert!(offset_of!(Annotated,index)==24);
+    assert!(offset_of!(Annotated,parents)==32);
+    assert!(offset_of!(Annotated,description)==56);
+    assert!(offset_of!(Annotated,ref_name)==64);
+    assert!(offset_of!(Annotated,remote_url)==72);
+    assert!(offset_of!(Annotated,id_str)==80);
+};
+
+unsafe extern "C" {
+    // Keep the symbolic name HEAD when opening the current checkout.
+    fn git_reference_lookup(*mut *mut Reference out,Repo repo,Name name) -> c_int;
+    // Resolve an annotated tag before looking up the merge commit.
+    fn git_reference_peel(*mut *mut Obj out,*const Reference value,c_int kind) -> c_int;
+    // Borrow the name until the reference is released.
+    fn git_reference_name(*const Reference value) -> *const u8;
+    // Release only the reference obtained from HEAD.
+    fn git_reference_free(*mut Reference value);
+    // A virtual merge base owns an index in place of a commit.
+    fn git_index_free(*mut c_void index);
+}
+
+// Publish nothing until every string has been copied. Zeroed storage
+// lets the normal destructor unwind a partially initialized real input.
+unsafe fn annotate(Out out,Repo repo,Input input,*mut Obj borrowed,*const Id id,
+                   *const Reference reference,Name label,Name url) -> c_int {
+    if out.is_null() { return -1; }
+    unsafe {
+        let mut head=null_mut();
+        let mut parsed=null_mut();
+        let mut peeled=null_mut();
+        let mut loaded=null_mut();
+        let mut commit=borrowed;
+        let mut target=id;
+        let mut name=label;
+        let mut item:*mut Annotated=null_mut();
+        let status=primitives::rv__git_annotate(input,|step| match step {
+            Op::v_ReadHead => git_reference_lookup(&mut head,repo,b"HEAD\0".as_ptr()),
+            Op::v_ResolveRef => {
+                let source=if head.is_null() { reference } else { head };
+                let result=git_reference_peel(&mut peeled,source,1);
+                if result==0 {
+                    name=git_reference_name(source);
+                    target=object::rustv_git_object_id(peeled);
+                }
+                result
+            }
+            Op::v_Parse => git_revparse_single(&mut parsed,repo,name.cast()),
+            Op::v_Peel => {
+                let result=object::rustv_git_object_peel(&mut peeled,parsed.cast(),1);
+                commit=peeled;
+                result
+            }
+            Op::v_Lookup => {
+                let result=object::rustv_git_commit_lookup(&mut loaded,repo,target);
+                commit=loaded;
+                result
+            }
+            Op::v_Retain => {
+                item=allocation::rustv_git__calloc(1,size_of::<Annotated>()).cast();
+                if item.is_null() { return -1; }
+                (*item).kind=1;
+                let result=object::rustv_git_commit_dup(&mut (*item).commit,commit);
+                if result<0 { return result; }
+                let hex=oid::rustv_git_oid_tostr((*item).id_str.as_mut_ptr(),41,
+                                                  object::rustv_git_commit_id(commit));
+                let description=if name.is_null() { hex.cast_const() } else { name };
+                copy(&mut (*item).description,description)
+            }
+            Op::v_Name => copy(&mut (*item).ref_name,name),
+            Op::v_Remote => copy(&mut (*item).remote_url,url),
+        });
+        object::rustv_git_commit_free(loaded);
+        object::rustv_git_object_free(peeled);
+        object::rustv_git_object_free(parsed.cast());
+        git_reference_free(head);
+        if status==0 { *out=item; } else { rustv_git_annotated_commit_free(item); }
+        status
+    }
+}
+
+// Keep an owned copy of the name until the annotated commit is freed.
+unsafe fn copy(&mut Name slot,Name text) -> c_int {
+    *slot=unsafe { allocation::rustv_git__strdup(text.cast()).cast() };
+    if slot.is_null() { -1 } else { 0 }
+}
+
+// Look up an ID with its full hexadecimal name as the description.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_annotated_commit_lookup(Out out,Repo repo,*const Id id) -> c_int {
+    if out.is_null() || repo.is_null() || id.is_null() { return -1; }
+    unsafe {
+        *out=null_mut();
+        annotate(out,repo,Input::v_Id,null_mut(),id,null(),null(),null())
+    }
+}
+
+// Share an existing commit without a second database lookup.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_annotated_commit_from_commit(Out out,*mut Obj commit) -> c_int {
+    if out.is_null() || commit.is_null() { return -1; }
+    unsafe {
+        *out=null_mut();
+        annotate(out,null_mut(),Input::v_Commit,commit,null(),null(),null(),null())
+    }
+}
+
+// A failed revision parse or peel leaves the caller's output untouched.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_annotated_commit_from_revspec(Out out,Repo repo,Name spec) -> c_int {
+    if repo.is_null() || spec.is_null() { return -1; }
+    unsafe { annotate(out,repo,Input::v_Revision,null_mut(),null(),null(),spec,null()) }
+}
+
+// Keep the original reference name independently of the reference.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_annotated_commit_from_ref(Out out,Repo repo,*const Reference value) -> c_int {
+    if out.is_null() || repo.is_null() || value.is_null() { return -1; }
+    unsafe {
+        *out=null_mut();
+        annotate(out,repo,Input::v_Reference,null_mut(),null(),value,null(),null())
+    }
+}
+
+// Retain HEAD itself even when it points to a named branch.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_annotated_commit_from_head(Out out,Repo repo) -> c_int {
+    if out.is_null() || repo.is_null() { return -1; }
+    unsafe {
+        *out=null_mut();
+        annotate(out,repo,Input::v_Head,null_mut(),null(),null(),null(),null())
+    }
+}
+
+// FETCH_HEAD supplies both a branch spelling and a remote URL.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_annotated_commit_from_fetchhead(
+    Out out,Repo repo,Name branch,Name url,*const Id id) -> c_int {
+    if out.is_null() || repo.is_null() || branch.is_null() || url.is_null() || id.is_null() { return -1; }
+    unsafe {
+        *out=null_mut();
+        annotate(out,repo,Input::v_Fetch,null_mut(),id,null(),branch,url)
+    }
+}
+
+// Both accessors borrow values from the retained merge input.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_annotated_commit_id(*const Annotated item) -> *const Id {
+    if item.is_null() { return null(); }
+    unsafe { object::rustv_git_commit_id((*item).commit) }
+}
+
+// Revision strings describe commits but do not name references.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_annotated_commit_ref(*const Annotated item) -> Name {
+    if item.is_null() { return null(); }
+    unsafe { (*item).ref_name }
+}
+
+// Recursive merges also construct virtual inputs with an owned index
+// and a dynamic parent array. Their object fields are unused.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_annotated_commit_free(*mut Annotated item) {
+    if item.is_null() { return; }
+    unsafe {
+        match (*item).kind {
+            1 => {
+                object::rustv_git_commit_free((*item).commit);
+                object::rustv_git_tree_free((*item).tree);
+                for field in [(*item).description,(*item).ref_name,(*item).remote_url] {
+                    if !field.is_null() { (git__allocator.free)(field.cast_mut().cast()); }
+                }
+            }
+            2 => {
+                git_index_free((*item).index);
+                (git__allocator.free)((*item).parents.ptr.cast());
+            }
+            _ => std::process::abort(),
+        }
+        (git__allocator.free)(item.cast());
+    }
+}

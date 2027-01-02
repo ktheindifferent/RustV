@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Merge inputs](../../core/git/git_annotated.rv) preserve the spelling of a
+revision, reference or fetch result while resolving its commit. The
+[adapter](annotated.rv) retains the commit, copies the selected names and
+releases merge bases created in memory by the client.
+
 [Object lookup](../../core/git/git_object.rv) searches the cache for full
 IDs and the object databases for unique prefixes. Resolving nested tags
 stops at the requested kind or at a change of kind for an untyped request.
