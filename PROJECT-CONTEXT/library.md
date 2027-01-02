@@ -11,9 +11,9 @@
 
 ## Classic HDF5
 
-[The numeric HDF5 reader](../core/hdf5/hdf5.rv) is a shared RustV module. The file directory uses version 1 object messages, group B-trees and local name heaps. Keep addresses local to one byte buffer and enforce the per-file metadata budget before processing a chunk. Validate header continuations, full index nodes, heaps and separately stored data in one ordered sweep. Compact data belongs to its layout message. Count a shared global heap collection once. Keep untagged opaque records distinct from numeric data even when a separate attribute describes a numeric type. Only the application knows the producer’s convention. Scalar text attributes can also refer to a global heap collection, so validate those references on lookup. No native HDF5 library or plug-ins are needed.
+[The numeric HDF5 reader](../core/hdf5/hdf5.rv) is a shared RustV module. The file directory uses version 1 object messages, group B-trees and local name heaps. Keep addresses local to one byte buffer and enforce the per-file metadata budget before processing a chunk. Validate header continuations, full index nodes, heaps and separately stored data in one ordered sweep. Compact data belongs to its layout message. Count a shared global heap collection once. Bound even deferred reads by the [stored file extent](https://github.com/HDFGroup/hdf5/blob/f0498c149154c9573f9ae2de76cf1f0ad90d5afd/src/H5Fsuper.c#L573-L577). Keep untagged opaque records distinct from numeric data even when a separate attribute describes a numeric type. Only the application knows the producer’s convention. Scalar text attributes can also refer to a global heap collection, so validate those references on lookup. No native HDF5 library or plug-ins are needed.
 
-For chunked datasets, keep the index separate from the public entry. Zero is the offset sentinel for a complete checked grid of version 1 B-tree leaves. Validate the padded byte budget across all datasets before decoding any of them. Check Fletcher32 first, then supply the raw DEFLATE stream to a bounded callback. Verify the exact size and Adler-32 before unshuffling. Passing a callback keeps compression out of the synchronous dependency set. Preserve skip masks and partial rows on each axis.
+For chunked datasets, keep the index separate from the public entry. Zero is the offset sentinel for a complete checked grid of version 1 B-tree leaves. Validate the padded byte budget across all datasets before decoding any of them. Check [both Fletcher32 byte orders](https://github.com/HDFGroup/hdf5/blob/f0498c149154c9573f9ae2de76cf1f0ad90d5afd/src/H5Zfletcher32.c#L99-L121) first, then pass the complete zlib stream through `hdf5.raw_zlib` to a bounded callback such as `compression.unzlib`. Keep `hdf5.raw_with` compatible with raw DEFLATE callbacks by stripping the checked wrapper inside its adapter. Its decoder needs the header to enforce the advertised history window. Verify the exact size and Adler-32 before unshuffling. Passing a callback keeps compression out of the synchronous dependency set. Preserve skip masks and partial rows on each axis.
 
 The [contracts](../tests/contracts/stdlib/hdf5.rv) use independent h5py files with four floating-point formats, both byte orders, a fixed string, a variable UTF-8 string, opaque records and an integer. Each Test Lab checklist case must exercise its listed APIs inside its generated trial. Run `python3 tools/contracts.py stdlib.hdf5 --stage 2 --cases 256 --sdk-coverage`. Keep digits after the first character in the module-name patterns used for standard signatures, documentation and the target matrix.
 
@@ -1317,6 +1317,10 @@ For raw DEFLATE, pass the whole input to `inflate` with zero starting
 offset and history. Check `end` before allocating a retry buffer. An extra
 byte or a second stream is an error. Leave final-byte padding to the kernel.
 `tests/library/compression.py` exchanges raw and gzip data with zlib.
+For `compression.unzlib`, keep the zlib header on both the counting and
+writing passes. Pass the input up to the Adler-32 trailer to
+`inflate_zlib_payload` and reject any gap before the trailer. The same
+window check protects compressed PNG and HDF5 chunks.
 The private DEFLATE kernel already uses `build/compression.rs` in the
 bootstrap importer, so generate the public declarations as `compression_api.rs`.
 The SDK, compiled web runtime and playground include one

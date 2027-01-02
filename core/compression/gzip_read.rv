@@ -83,3 +83,24 @@ export fn gzip_decompress(native.View src, int limit, native.Buffer output,
     }
     return member;
 }
+
+// Decode one RFC 1950 stream. Exclude the checksum from the bit reader
+// so a truncated final code cannot borrow its bits. A counting pass
+// checks the window and size. Only a complete output can verify Adler-32.
+export fn zlib_decompress(native.View src, int limit, native.Buffer output,
+                          native.Buffer work) -> InflateResult {
+    let size = native.length(src);
+    if size < 6 { return _truncated(); }
+    let end = size - 4;
+    let step = inflate_zlib_payload(native.slice(src, 0, end), limit, output, work);
+    if step.status == 3 { return InflateResult(7, 0, 0); }
+    if step.status != 0 { return InflateResult(step.status, 0, 0); }
+    if step.end != end { return InflateResult(1, 0, 0); }
+    if step.written <= native.capacity(output) {
+        let expected = (native.u8(src, end) << 24) | (native.u8(src, end + 1) << 16) |
+                       (native.u8(src, end + 2) << 8) | native.u8(src, end + 3);
+        let data = native.slice(native.view(output), 0, step.written);
+        if native.adler32(data) != expected { return InflateResult(8, 0, 0); }
+    }
+    return InflateResult(0, size, step.written);
+}

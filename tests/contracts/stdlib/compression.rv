@@ -575,6 +575,45 @@ fn test_compression_deflate() -> result<unit> {
     })
 }
 
+// RFC 1950 wraps a single stream. This fixed tree expands one "a",
+// a 256-byte match at distance 1 and a final match at distance 257.
+// Both headers pass FCHECK. Only the larger window allows that match.
+fn test_compression_zlib() -> result<unit> {
+    let plain = encoding.bytes(text.repeat("a", 260));
+    test.equal(compression.unzlib(hex"18194b1ce9001800003c3c6285", 260)?, plain);
+    test.expect(is_err(compression.unzlib(hex"081d4b1ce9001800003c3c6285", 260)), "small history window");
+    test.equal(compression.unzlib(hex"081d030000000001", 0)?, b"");
+    test.equal(compression.unzlib(hex"789c4b4c4a0600024d0127", 3)?, b"abc");
+    for invalid in [hex"789d030000000001", hex"7820030000000001", hex"8800030000000001",
+        hex"789c030000000000", hex"789c03000000000100", hex"789c0300030000000001"] {
+        test.expect(is_err(compression.unzlib(invalid, 10)), "invalid zlib stream");
+    }
+    let long = encoding.bytes(text.repeat("abcdefgh", 17421));
+    let packed = bytes.join([hex"789c", compression.deflate(long, 9)?, encoding.uint_be(hash.adler32(long), 4)?], b"");
+    test.equal(compression.unzlib(packed, bytes.len(long))?, long);
+    test.expect(is_err(compression.unzlib(packed, bytes.len(long) - 1)), "count exceeds limit");
+    let wrong = bytes.concat(packed[..bytes.len(packed) - 4], hex"00000000");
+    test.expect(is_err(compression.unzlib(wrong, bytes.len(long))), "checksum on retry");
+    test.expect(is_err(compression.unzlib(packed, 67108865)), "invalid output budget");
+    trials(|n| {
+        let data = sample_bytes(n, n % 521);
+        let length = bytes.len(data);
+        let stream = compression.deflate(data, n % 10)?;
+        let checksum = hash.adler32(data);
+        let body = bytes.join([hex"7801", stream, encoding.uint_be(checksum, 4)?], b"");
+        test.equal(compression.unzlib(body, length)?, data);
+        let cut = draw(n, 5) % bytes.len(body);
+        test.expect(is_err(compression.unzlib(body[..cut], length)), "truncated zlib");
+        let broken = bytes.join([hex"7801", stream, encoding.uint_be(checksum ^ (1 << (n % 32)), 4)?], b"");
+        test.expect(is_err(compression.unzlib(broken, length)), "Adler-32 mismatch");
+        test.expect(is_err(compression.unzlib(bytes.concat(body, body), length * 2)), "second stream");
+        if length > 0 {
+            test.expect(is_err(compression.unzlib(body, length - 1)), "short budget");
+        }
+        ok(())
+    })
+}
+
 // Independent xz streams, including optional block sizes and all three
 // supported checks. The first uses matched literals and repeated runs.
 fn test_xz_interchange() -> result<unit> {

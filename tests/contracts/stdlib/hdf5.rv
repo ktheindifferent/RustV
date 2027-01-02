@@ -184,6 +184,12 @@ fn test_hdf5_bounds() -> result<unit> {
     for cut in [0, 8, 95, 96, 135, 712, 6144, 8208, 8227] {
         test.expect(is_err(h.parse(data[..cut])), "truncated file");
     }
+    let padded = bytes.concat(data, bytes.zeroed(64));
+    let original = h.parse(data)?;
+    test.equal(h.parse(padded)?, original);
+    test.expect(is_err(h.parse(replaced(padded, 6266, encoding.u64_le(8228)))), "offset in file padding");
+    test.expect(is_err(h.parse(replaced(padded, 40, encoding.u64_le(8227)))), "data crosses declared EOF");
+    test.expect(is_err(h.parse(replaced(padded, 40, encoding.u64_le(95)))), "short extent");
     for pos in [0, 8, 13, 14, 24, 40, 64, 72, 96, 98, 100, 104, 114, 120, 128, 136, 141, 142, 168, 680, 695, 711,
         1504, 1508, 1510, 1512, 1520, 1528, 1552, 1560, 6144, 6168, 6169, 6170, 6176, 6216, 6220, 6230, 6264, 6265, 6274] {
         test.expect(is_err(h.parse(replaced(data, pos, hex"ff"))), f"malformed header at {pos}");
@@ -220,6 +226,8 @@ fn test_hdf5_bounds() -> result<unit> {
         }
     }
     trials(|n| {
+        let tail = bytes.zeroed(1 + n % 257);
+        test.equal(h.parse(bytes.concat(data, tail))?, original);
         let offset = 2048 + n % 4096;
         test.expect(is_err(h.parse(replaced(data, 6266, encoding.u64_le(offset)))), "global heap overlap");
         let at = [64, 120, 128, 168, 688, 704, 1512, 1520, 1552, 1560, 6176, 6266, 6274][n % 13];
@@ -277,21 +285,47 @@ fn test_hdf5_chunks() -> result<unit> {
         let compressed = h.parse(data)?;
         test.expect(is_err(h.raw(compressed, "/z")), "missing DEFLATE handler");
         test.expect(is_err(h.read_f32(compressed, "/z")), "compressed numeric read needs a handler");
-        test.equal(h.raw_with(compressed, "/z", |stream, limit| {
-            compression.inflate(stream, limit)
+        test.equal(h.raw_zlib(compressed, "/z", |stream, limit| {
+            compression.unzlib(stream, limit)
         })?, expected);
-        test.expect(is_err(h.raw_with(compressed, "/z", |_, limit| {
+        test.expect(is_err(h.raw_zlib(compressed, "/z", |_, limit| {
             ok(bytes.zeroed(limit + 1))
         })), "wrong size");
-        test.expect(is_err(h.raw_with(compressed, "/z", |_, limit| {
+        test.expect(is_err(h.raw_zlib(compressed, "/z", |_, limit| {
             ok(bytes.zeroed(limit))
         })), "wrong checksum");
     }
+    // Pre-1.6.3 little-endian writer. Swap the two bytes of each
+    // sum in the odd-sized first packet and the even-sized second.
+    let legacy = replaced(replaced(chunked_4()?, 4037, hex"adc8965e"), 4061, hex"dff3b37b");
+    test.equal(h.raw_zlib(h.parse(legacy)?, "/z", |data, limit| {
+        compression.unzlib(data, limit)
+    })?, expected);
+    let wrong_order = h.parse(replaced(legacy, 4037, hex"5e96c8ad"))?;
+    test.expect(is_err(h.raw_zlib(wrong_order, "/z", |data, limit| {
+        compression.unzlib(data, limit)
+    })), "swapped Fletcher32 sums");
+    // h5py direct chunk with a fixed-tree DEFLATE match at distance
+    // 257. Change the declared window from 512 to 256 with a valid FCHECK.
+    let window = compression.gunzip(encoding.decode64(text_join([
+        "H4sIAAAAAAAC/+v0cHHj5ZLiYgABDg4GFgYBBmTwHwq28qLyYfIJUJoRSndA6RVMMHFGsJwEVFwQaj66upAgV1eQ",
+        "6v9oAGaPAQuE5mAYBSMReLg6BoDoCCgflkpPMKGqK0NLjx4U2svIwAYxixHGh6RkRkaIAAtUHEYzA13GCHUfI1KK",
+        "ZQXSID4TMxNYmJtBAcxnhJvLAc4pKalpOYklqQzQ5A4UhdjHzMRUwYqwihHhwgy6xkOwn78LI9i1EKDAPJo2yQGg",
+        "8o4RS3nHi0P9CjQJFkbUdD4KRsEoGAWjYBSMguEHJCS9ZV6C2oI2NkmtACzcIT+1DQAA"
+    ], ""))?, 3509)?;
+    let valid = h.parse(window)?;
+    test.equal(h.raw_zlib(valid, "/v", |data, limit| {
+        compression.unzlib(data, limit)
+    })?, encoding.bytes(text.repeat("a", 260)));
+    let small = h.parse(replaced(window, 3496, hex"081d"))?;
+    test.expect(is_err(h.raw_zlib(small, "/v", |data, limit| {
+        compression.unzlib(data, limit)
+    })), "distance beyond the zlib window");
     let stream = chunked_2()?;
     for at in [4016, 4017, 4039, 4040] {
         let broken = h.parse(replaced(stream, at, hex"ff"))?;
-        test.expect(is_err(h.raw_with(broken, "/z", |body, n| {
-            compression.inflate(body, n)
+        test.expect(is_err(h.raw_zlib(broken, "/z", |body, n| {
+            compression.unzlib(body, n)
         })), "invalid zlib data");
     }
     trials(|n| {
@@ -303,6 +337,9 @@ fn test_hdf5_chunks() -> result<unit> {
         let copy = h.parse(variant)?;
         test.equal(h.raw_with(copy, "/z", |payload, limit| {
             compression.inflate(payload, limit)
+        })?, expected);
+        test.equal(h.raw_zlib(copy, "/z", |payload, limit| {
+            compression.unzlib(payload, limit)
         })?, expected);
         ok(())
     })
@@ -323,8 +360,11 @@ fn test_hdf5_chunk_bounds() -> result<unit> {
         let mask = 1 << (n % 8);
         let bad = encoding.uint_le(data[at] ^ mask, 1)?;
         let broken = h.parse(replaced(data, at, bad))?;
-        let read = h.raw_with(broken, "/z", |body, limit| {
+        test.expect(is_err(h.raw_with(broken, "/z", |body, limit| {
             compression.inflate(body, limit)
+        })), "damaged packet before raw DEFLATE callback");
+        let read = h.raw_zlib(broken, "/z", |body, limit| {
+            compression.unzlib(body, limit)
         });
         test.expect(is_err(read), "damaged Fletcher32 packet");
         ok(())

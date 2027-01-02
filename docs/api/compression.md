@@ -84,6 +84,36 @@ Decode stored, fixed and dynamic blocks up to the final block. Reject
 truncated streams, trailing bytes, a second stream and output beyond the
 byte limit. An empty message still requires a complete encoded stream.
 
+## Read one zlib stream
+
+A [zlib](https://www.rfc-editor.org/rfc/rfc1950) stream carries its
+own history window and Adler-32 checksum. Pass the complete stream,
+including the two-byte header and four-byte trailer.
+
+```rustv playground
+use std compression;
+use std encoding;
+
+fn main() -> result<unit> {
+    let body = hex"789c4b4c4a0600024d0127";
+    print(encoding.text(compression.unzlib(body, 3)?)?);
+    print(f"{is_err(compression.unzlib(body, 2))}");
+    ok(())
+}
+```
+
+```text
+abc
+true
+```
+
+### `compression.unzlib`
+
+Decode exactly one zlib stream within the supplied byte limit. Reject
+preset dictionaries, backward references beyond the declared history,
+trailing bytes and checksum mismatches. Use this decoder with
+[compressed HDF5 chunks](hdf5.md#read-compressed-chunks).
+
 ## Store a raw Snappy block
 
 Use a raw block when the surrounding format already records the compressed
