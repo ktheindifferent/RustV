@@ -318,3 +318,59 @@ fn test_avi_bitmap_limits() -> result<unit> {
         ok(())
     })
 }
+
+// YUV uses tight rows in top-down order. Partial blocks contribute one
+// full chroma sample to the packet, even with an odd width or height.
+fn test_avi_yuv_packets() -> result<unit> {
+    let formats = ["yuy2","uyvy","yvyu","i420","iyuv","yv12","nv12","nv21","y42b","y41b","y800","grey"];
+    let tags = [b"YUY2",b"UYVY",b"YVYU",b"I420",b"IYUV",b"YV12",b"NV12",b"NV21",b"Y42B",b"Y41B",b"Y800",b"GREY"];
+    for i in 0..3 {
+        let odd = avi.Video(formats[i],3,2,25,1);
+        test.expect(is_err(avi.envelope(odd,none(),[avi.Chunk("bitmap",12)])),"incomplete horizontal pair");
+    }
+    let v = avi.Video("i420",7,5,25,1);
+    let env = avi.envelope(v,none(),[avi.Chunk("bitmap",59)])?;
+    let total = bytes.len(env.header)+68+bytes.len(env.index);
+    // A muxer can report ceil(7*5*12/8)=53, while two 4x3 chroma
+    // planes make the actual payload 59. Neither includes the pad byte.
+    let mut header = env.header;
+    header[192] = 53;
+    let info = avi.parse(header,total)?;
+    test.equal(info.video,v);
+    test.expect(is_err(avi.packet(info,info.start,hex"3030646335000000")),"short chroma planes");
+    test.equal(avi.packet(info,info.start,hex"303064633b000000")?.next,info.end);
+    for field in [152,186,192] {
+        let mut bad = header;
+        bad[field] = 49;
+        test.expect(is_err(avi.parse(bad,total)),"inconsistent sample size, depth or bitmap size");
+    }
+    header[180] = 251;
+    for k in 181..184 { header[k] = 255; }
+    test.equal(avi.parse(header,total)?.video,v);
+    trials(|seed| {
+        let index = seed%list_len(formats);
+        let codec = formats[index];
+        let w = (1+draw(seed,0)%13)*(if index<3 { 2 } else { 1 });
+        let h = 1+draw(seed,1)%8;
+        let chroma = if index<3 { w*h/2 }
+            else if index<8 { (1+(w-1)/2)*(1+(h-1)/2) }
+            else if index==8 { (1+(w-1)/2)*h }
+            else if index==9 { (1+(w-1)/4)*h }
+            else { 0 };
+        let n = w*h+2*chroma;
+        let video = avi.Video(codec,w,h,24000,1001);
+        let item = avi.Chunk("bitmap",n);
+        let packet = avi.chunk("bitmap",sample_bytes(seed,n))?;
+        let ends = avi.envelope(video,none(),[item])?;
+        test.equal(ends.header[188..192],tags[index]);
+        let count = bytes.len(ends.header)+bytes.len(packet)+bytes.len(ends.index);
+        let parsed = avi.parse(ends.header,count)?;
+        test.equal(parsed.video,video);
+        let lead = packet[..8];
+        let frame = avi.packet(parsed,parsed.start,lead)?;
+        test.equal((frame.kind,frame.size,frame.next),("video",n,parsed.end));
+        test.expect(is_err(avi.envelope(video,none(),[avi.Chunk("bitmap",n+1)])),"padded YUV payload");
+        test.expect(is_err(avi.envelope(video,none(),[avi.Chunk("video",n)])),"compressed packet tag");
+        ok(())
+    })
+}
