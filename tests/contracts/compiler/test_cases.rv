@@ -227,3 +227,28 @@ fn test_case_publication() -> result<unit> {
         ok(())
     })
 }
+
+// Every switch combination and both ends of the timeout interval are
+// exercised during real trials. Status text stays inside one JSON record.
+fn test_case_reporting() -> result<unit> {
+    trials(|n| {
+        let ms = n % 86400000 + 1;
+        let blocked = "--timeout-ms and --report require running tests";
+        let invalid = "choose a test timeout of 1 to 86400000 ms";
+        test.equal(case_timeout(none(), false, false), ok(none::<int>()));
+        test.equal(case_timeout(none(), true, false), err(blocked));
+        test.equal(case_timeout(some(int_text(ms)), false, false), err(blocked));
+        test.equal(case_timeout(none(), true, true), ok(none::<int>()));
+        for value in [1, ms, 86400000] {
+            test.equal(case_timeout(some(int_text(value)), true, true), ok(some(value)));
+        }
+        for word in ["0", "86400001", "-1", "", int_text(n) + "ms", "18446744073709551616"] {
+            test.equal(case_timeout(some(word), false, true), err(invalid));
+        }
+        let row = case_record("app\\one", "test_" + int_text(n), "a\"雪.rv:2", n, "failed", "a\nb\t");
+        test.equal(row, "{\"package\":\"app\\\\one\",\"name\":\"test_" + int_text(n) +
+            "\",\"location\":\"a\\\"雪.rv:2\",\"elapsed_ms\":" + int_text(n) +
+            ",\"outcome\":\"failed\",\"status\":\"a\\nb\\t\"}");
+        ok(())
+    })
+}

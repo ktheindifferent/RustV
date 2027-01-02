@@ -187,8 +187,9 @@ def exercise(dist, target, *, language_only=False, previous=()):
                            check=True, timeout=420)
         subprocess.run([sys.executable, ROOT / "tests/stages/task_channels.py", primary], cwd=work,
                        check=True, timeout=300)
-        subprocess.run([sys.executable, ROOT / "tests/stages/task_deadlines.py", primary], cwd=work,
-                       check=True, timeout=300)
+        subprocess.run([primary, "run", ROOT / "tests/programs/runtime/runner_support.rv",
+                        ROOT / "tests/programs/runtime/clock_driver.rv", "--", ROOT, primary],
+                       cwd=work, check=True, timeout=300)
         subprocess.run([sys.executable, ROOT / "tests/stages/detailed_errors.py", primary], cwd=work,
                        check=True, timeout=300)
         subprocess.run([sys.executable, ROOT / "tests/stages/runtime_sites.py", primary], cwd=work,

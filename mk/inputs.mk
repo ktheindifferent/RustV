@@ -30,7 +30,7 @@ COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs $(wild
     bootstrap/frontend.rs bootstrap/type_report.rs bootstrap/incremental.rs bootstrap/lockfile.rs \
     bootstrap/package_scope.rs bootstrap/library.rs compiler/escapes.rv \
     bootstrap/format.rs
-COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_time.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs \
+COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_time.rs bootstrap/test_report.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs \
     bootstrap/source_sites.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard \

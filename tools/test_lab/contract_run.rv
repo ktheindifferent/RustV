@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run ordinary RustV compiler and language contracts without the Python
+// inventory. Measured release checks have a separate report format.
+use std fs;
+use std io;
+use std test;
+use std text;
+
+// Keep compiler units in the same input order as the stage builds. Only
+// immediate regular sources belong to each group, never subdirectories.
+fn contract_units(text directory) -> result<list<text>> {
+    let mut files = list<text>();
+    for name in fs.walk_regular(path(directory), list<text>(), 0)? {
+        if text.ends_with(name, ".rv") { push(files, directory + "/" + name); }
+    }
+    if list_len(files) == 0 { return err("No RustV files in " + directory); }
+    ok(files)
+}
+
+// Select a known file by comparing names from the directory. Never form
+// a path from a user-supplied suite. Packed records share two fixtures.
+fn contract_sources(text selector) -> result<list<text>> {
+    let area = text_split(selector, ".")[0];
+    if area != "compiler" && area != "language" {
+        return err("Choose compiler, language or one suite in either area.");
+    }
+    let mut files = ["tests/contracts/support.rv"];
+    if area == "compiler" {
+        files = [..files, ..contract_units("compiler")?, ..contract_units("tools/native")?];
+    } else if selector == "language" || selector == "language.packed" {
+        push(files, "tests/contracts/packed_fixture.rv");
+        push(files, "tests/contracts/packed_reference.rv");
+    }
+    let first = list_len(files);
+    for file in contract_units("tests/contracts/" + area)? {
+        let stem = option_ok_or(fs.file_stem(path(file)), "Missing suite name")?;
+        if selector == area || selector == area + "." + path_text(stem)? { push(files, file); }
+    }
+    if list_len(files) == first { return err("No matching RustV contract suite."); }
+    ok(files)
+}
+
+// Work from private copies. Relative input names keep source locations
+// useful and avoid repeating a long checkout path for each compiler file.
+fn run_contracts(list<path> argv) -> result<unit> {
+    let count = list_len(argv);
+    let usage = "Usage: test-lab --contracts AREA[.SUITE] NEW_DIRECTORY [--driver FILE] [--filter TEXT] [--timeout-ms N]";
+    if count < 2 || count % 2 != 0 { return err(usage); }
+    let target = argv[1];
+    if fs.entry_exists(target)? { return err("Choose a new directory for the project report."); }
+    let mut driver = path("build/rustv1");
+    let mut seen = set<text>();
+    let mut flags = list<text>();
+    let mut i = 2;
+    while i < count {
+        let flag = path_text(argv[i])?;
+        if !set_insert(seen, flag) { return err(usage); }
+        if flag == "--driver" { driver = argv[i+1]; }
+        else if flag == "--filter" || flag == "--timeout-ms" {
+            push(flags, flag);
+            push(flags, path_text(argv[i+1])?);
+        } else { return err(usage); }
+        i += 2;
+    }
+    let files = contract_sources(path_text(argv[0])?)?;
+    let program = fs.canonical(driver)?;
+    let scratch = fs.temporary()?;
+    let work = fs.join(scratch.path, "sources");
+    let report = fs.join(scratch.path, "cases.json");
+    for file in files {
+        let output = fs.join(work, file);
+        fs.create_dirs(option_ok_or(fs.parent(output), "Missing source directory")?)?;
+        io.save_file(output, fs.read_scoped_regular(path("."), file, 16777216)?)?;
+    }
+    let mut job = test.command(program, ["test", "--report", path_text(report)?, ..flags, ..files]);
+    job.directory = some(work);
+    job.environment = map["RUSTV_CONTRACT_DRIVER" => path_text(program)?];
+    publish_project(job, report, target)
+}

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The project runner is independent of the repository's contract catalog.
+use std fs;
+use std json;
+use std test;
+use std text;
+
+json strict struct ProjectCase(text package, text name, text location, int elapsed_ms, text outcome, text status);
+json strict struct ProjectResult(text format, int passed, int failed, list<ProjectCase> cases);
+
+// Accept only a complete runner report. Identically named workspace cases
+// belong to separate packages. Program output is never a source of results.
+fn project_result(text raw, int code) -> result<ProjectResult> {
+    let report = json.decode::<ProjectResult>(raw)?;
+    if report.format != "rustv-test-1" || list_len(report.cases) == 0 {
+        return err("Expected a nonempty rustv-test-1 report.");
+    }
+    let mut seen = set<(text, text)>();
+    let mut passed = 0;
+    for item in report.cases {
+        if item.name == "" || item.location == "" || item.status == "" ||
+            !set_insert(seen, (item.package, item.name)) {
+            return err("Duplicate or incomplete test case.");
+        }
+        if item.outcome == "passed" { passed += 1; }
+        else if item.outcome != "failed" && item.outcome != "timeout" {
+            return err("Unknown test outcome.");
+        }
+    }
+    if passed != report.passed || list_len(report.cases) - passed != report.failed ||
+        (code == 0 && report.failed != 0) {
+        return err("Test counts or exit status disagree.");
+    }
+    ok(report)
+}
+
+// Only the three validated outcomes and numeric values enter attributes.
+// Keep diagnostic text and source names out of CSS, links and scripts.
+fn project_page(ProjectResult report, int code) -> text {
+    let mut longest = 1;
+    let mut timeouts = 0;
+    for item in report.cases {
+        if item.elapsed_ms > longest { longest = item.elapsed_ms; }
+        if item.outcome == "timeout" { timeouts += 1; }
+    }
+    let total = list_len(report.cases);
+    let noun = if total == 1 { "test" } else { "tests" };
+    let mut rows = list<text>();
+    let title = if code != 0 && report.failed == 0 { "Test command failed" }
+        else if report.failed > 0 { f"{report.failed} of {total} {noun} failed" }
+        else { f"{total} {noun} passed" };
+    push(rows, "<h1>" + title + "</h1>");
+    if code != 0 && report.failed == 0 {
+        push(rows, f"<p>All cases passed, but the driver exited with code {code}. Check the terminal for details.</p>");
+    }
+    push(rows, "<div class='tools' hidden><label>Find a test<input type='search' placeholder='Name, package or file'></label>" +
+        "<label>Show<select><option value='all'>All results</option>" +
+        f"<option value='failed'>All failures ({report.failed})</option>" +
+        f"<option value='timeout'>Timed out ({timeouts})</option>" +
+        f"<option value='passed'>Passed ({report.passed})</option></select></label>" +
+        "<output aria-live='polite'></output></div>");
+    push(rows, "<table aria-label='Project tests'><thead><tr><th>Result</th><th>Test and location</th>" +
+        "<th>Process status</th><th>Elapsed</th></tr></thead><tbody>");
+    for item in report.cases {
+        let name = if item.package == "" { item.name } else { item.package + " / " + item.name };
+        let label = if item.outcome == "passed" { "Passed" }
+            else if item.outcome == "failed" { "Failed" } else { "Timed out" };
+        push(rows, f"<tr data-outcome='{item.outcome}'><td>{label}</td>" +
+            "<th scope='row'>" + text.escape_html(name) + "<small>" + text.escape_html(item.location) +
+            "</small></th><td>" + text.escape_html(item.status) +
+            f"</td><td>{item.elapsed_ms} ms<meter aria-hidden='true' max='{longest}' value='{item.elapsed_ms}'></meter></td></tr>");
+    }
+    push(rows, "</tbody></table><p id='empty' hidden>No matching tests. Change the search or result filter.</p>");
+    text_replace(embed_text("project.html"), "<!-- results -->", text_join(rows, "\n"))
+}
+
+// Run the normal driver with a fresh private report, including on a failing
+// suite. Publish the JSON and HTML together, never over an existing run.
+fn run_project(list<path> argv) -> result<unit> {
+    let count = list_len(argv);
+    let custom = count > 1 && argv[1] == path("--driver");
+    if count == 0 || (custom && count < 3) {
+        return err("Usage: test-lab --project DIRECTORY [--driver PROGRAM] [TEST OPTIONS...]");
+    }
+    let target = argv[0];
+    if fs.entry_exists(target)? { return err("Choose a new directory for the project report."); }
+    let driver = if custom { argv[2] } else { path("build/rustv1") };
+    let scratch = fs.temporary()?;
+    let file = fs.join(scratch.path, "cases.json");
+    let mut flags = ["test", "--report", path_text(file)?];
+    let start = if custom { 3 } else { 1 };
+    for i in start..count {
+        let flag = path_text(argv[i])?;
+        if flag == "--report" { return err("Test Lab supplies --report."); }
+        push(flags, flag);
+    }
+    publish_project(test.command(driver, flags), file, target)
+}
+
+// Treat the compiler status and the report as separate evidence. A suite
+// can pass every case and still miss a requested coverage threshold.
+fn publish_project(mut test.Command job, path file, path target) -> result<unit> {
+    job.timeout_ms = 3600000;
+    job.max_output = 16777216;
+    let run = test.run(job)?;
+    if run.stdout != "" { print(run.stdout); }
+    if run.stderr != "" { stderr(run.stderr); }
+    if !fs.exists(file)? { return err("The driver did not complete a test report."); }
+    let raw = fs.read_text_bounded(file, 16777216)?;
+    let report = project_result(raw, run.code)?;
+    fs.build_dir(target, |folder| {
+        fs.replace_text(fs.join(folder, "results.json"), raw)?;
+        fs.replace_text(fs.join(folder, "index.html"), project_page(report, run.code))
+    })?;
+    print("Saved " + fs.display(fs.join(target, "index.html")));
+    if run.code != 0 { return err("Project tests failed."); }
+    ok(())
+}

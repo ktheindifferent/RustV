@@ -2081,6 +2081,28 @@ A snapshot of a `task.Slot` at a particular revision. The value is absent initia
 
 `int revision` · `option<T> value`
 
+### `test.ByteMutation`
+
+A [labelled input edit](api/test.md#exercise-a-parser-with-changed-inputs). The offset refers to the seed. The bytes contain the entire changed input.
+
+`text kind` · `int at` · `bytes data`
+
+### `test.Command`
+
+A [child process specification](api/test.md#run-an-application). Start with `test.command` and set limits before calling `test.run`.
+
+`path program` · `list<text> arguments` · `option<path> directory` · `map<text, text> environment` · `text stdin` · `int timeout_ms` · `int max_output`
+
+### `test.Mock`
+
+An ordered [script of requests and replies](api/test.md#script-a-dependency) built with `test.mock`. Copies share the position and any mismatch.
+
+### `test.Output`
+
+A [completed command](api/test.md#run-an-application), including a command with a nonzero exit code.
+
+`int code` · `text stdout` · `text stderr`
+
 ### `test.Counterexample`
 
 A [failed generated case](api/test.md#reduce-a-counterexample). Use `trial` to regenerate `original`. The `reason` belongs to the final reduced `value`. The attempt count excludes the initial check.

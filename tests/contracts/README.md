@@ -1,5 +1,7 @@
 # Function contracts
 
+Run a [language or compiler suite without Python](../../docs/contract-tests.md#run-language-and-compiler-contracts-without-python) with `build/contracts/test-lab --contracts language.mutations build/mutation-tests`. Choose a new report directory for each run.
+
 Run `python3 tools/contracts.py --list` for the inventory or `make test-lab`
 to search by function. Each suite uses the runner's seed and replay
 conventions. See [the contract guide](../../docs/contract-tests.md)

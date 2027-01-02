@@ -2,6 +2,11 @@
 
 Fixtures for command parsing, terminal streams, structured errors and the Test Lab index. The contract recipe supplies the dashboard sources for the index test.
 
+- `make check-test-suite` runs the four drivers below against the seed and both self-hosted compilers. They use the same [command helpers](runner_support.rv) to check exit codes, output and documented examples.
+- [Test discovery](test_driver.rv) runs the [property examples](test_cases.rv) and [shared native and playground suite](test_suite.rv). `make check-test-driver` also checks diagnostics, timeouts and workspace reports against [Test Lab](../../../tools/test_lab/project.rv).
+- [Line and branch coverage](coverage_driver.rv) checks [source positions](coverage/), threshold failures and LCOV totals with `make check-test-coverage`.
+- [Benchmarks](benchmark_driver.rv) check saved measurements and regression limits with `make check-test-benchmarks`.
+- [Clock replay](clock_driver.rv) checks recorded events, cancellation, deadlines and invalid traces with `make check-test-clock`.
 - [Data producer](portable_data.rv) and [host consumer](portable_consumer.rv) exchange an observation and its database key using a kit with `--data-libs`.
 - [Catalog lookup](catalog_index.rv), [JSON](driver_json.rv) and [compiler arguments](emit_options.rv) compare the seed with generated code in `make check-bootstrap-fixtures`.
 - [Application starters](starters.rv) compare the embedded examples, project guides and collision handling from the seed and both compiler stages with `make check-app-starters`.

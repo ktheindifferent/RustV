@@ -8,13 +8,14 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
+use std::time::{Duration, Instant};
 
 const HEADER: &str = "rustv-time-v1";
 const LIMIT: u64 = 16 * 1024 * 1024;
 
 pub(super) struct Plan {
     pub enabled: bool,
-    record: Option<PathBuf>,
+    pub(super) record: Option<PathBuf>,
     replay: Option<PathBuf>,
     repeat: u32,
 }
@@ -131,6 +132,56 @@ pub(super) struct Session {
     repeat: u32,
 }
 
+// A timeout is a test failure even if the child exits between the deadline
+// and the kill request. Only a launch or wait error interrupts the runner.
+#[derive(Clone, Copy)]
+pub(super) enum Outcome {
+    Exit(ExitStatus),
+    Timeout(u64),
+}
+
+impl Outcome {
+    pub(super) fn success(&self) -> bool {
+        matches!(self, Self::Exit(status) if status.success())
+    }
+}
+
+impl std::fmt::Display for Outcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Exit(status) => status.fmt(f),
+            Self::Timeout(ms) => write!(f, "timed out after {ms} ms"),
+        }
+    }
+}
+
+// Use a monotonic wall clock even when the case pauses its scheduler.
+// Preserve the blocking wait and inherited streams for ordinary runs.
+fn execute(command: &mut Command, timeout: Option<u64>) -> std::io::Result<Outcome> {
+    let Some(ms) = timeout else { return command.status().map(Outcome::Exit) };
+    let budget = Duration::from_millis(ms);
+    let mut child = command.spawn()?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(Outcome::Exit(status)),
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+        let left = budget.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            let _ = child.kill();
+            child.wait()?;
+            return Ok(Outcome::Timeout(ms));
+        }
+        std::thread::sleep(left.min(Duration::from_millis(5)));
+    }
+}
+
 impl Session {
     pub fn run(
         &mut self,
@@ -138,7 +189,8 @@ impl Session {
         name: &str,
         scratch: &Path,
         index: usize,
-    ) -> Result<ExitStatus> {
+        timeout: Option<u64>,
+    ) -> Result<Outcome> {
         command
             .env_remove("RUSTV_TIME_INPUT")
             .env_remove("RUSTV_TIME_OUTPUT");
@@ -154,10 +206,12 @@ impl Session {
             command.env("RUSTV_TIME_OUTPUT", &path);
         }
         let repeat = self.repeat;
-        let mut invoke = || -> Result<ExitStatus> {
-            let status = command
-                .status()
+        let mut invoke = || -> Result<Outcome> {
+            let status = execute(command, timeout)
                 .map_err(|e| format!("cannot run {name}: {e}"))?;
+            // A killed child cannot flush a complete trace. Leave its case
+            // absent so a later replay cannot mistake it for an empty trace.
+            if matches!(status, Outcome::Timeout(_)) { return Ok(status); }
             if let Some(output) = &mut self.record {
                 let trace =
                     fs::read(&path).map_err(|e| format!("missing time trace for {name}: {e}"))?;

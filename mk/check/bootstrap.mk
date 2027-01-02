@@ -1,6 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Stage comparison, compiler integration and host probes.
 
+TEST_STAGES := build/rustv0 build/rustv1 build/rustv2
+TEST_DRIVER := build/rustv1 run tests/programs/runtime/runner_support.rv
+
+.PHONY: check-test-suite check-test-driver check-test-coverage check-test-benchmarks check-test-clock
+check-test-suite: check-test-driver check-test-coverage check-test-benchmarks check-test-clock
+check-test-driver: compiler build/rustv2 build/contracts/test-lab
+	$(TEST_DRIVER) tests/programs/runtime/test_driver.rv tools/test_lab/project.rv -- \
+		build/contracts/test-lab $(TEST_STAGES)
+
+check-test-coverage: compiler build/rustv2
+	$(TEST_DRIVER) tests/programs/runtime/coverage_driver.rv -- $(TEST_STAGES)
+
+check-test-benchmarks: compiler build/rustv2
+	$(TEST_DRIVER) tests/programs/runtime/benchmark_driver.rv -- $(TEST_STAGES)
+
+check-test-clock: compiler build/rustv2
+	$(TEST_DRIVER) tests/programs/runtime/clock_driver.rv -- . $(TEST_STAGES)
+
 .PHONY: check-scalar-roots
 check-scalar-roots: build/rustv2 build/rustv-import
 	build/rustv2 emit-sync --slices tests/programs/math/root_function.rv -o build/root_library.rs
@@ -89,7 +107,7 @@ check-bootstrap-fixtures: $(addprefix build/tests/,$(addsuffix .rs,$(BOOTSTRAP_F
 	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --cfg rv_scanner --test build/tests/formats/digest_driver.rs -o build/test-digest-driver
 	build/test-digest-driver
 
-check-bootstrap: check-bootstrap-fixtures
+check-bootstrap: check-bootstrap-fixtures check-test-driver check-test-coverage check-test-benchmarks
 
 .PHONY: check-app-starters
 check-app-starters: compiler build/rustv2
@@ -747,10 +765,6 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	python3 tests/compiler/workspaces.py
 	python3 tests/compiler/locks.py
 	python3 tests/compiler/format.py
-	python3 tests/compiler/test_runner.py
-	python3 tests/stages/test_cases.py
-	python3 tests/stages/test_coverage.py
-	python3 tests/stages/benchmark.py
 	python3 tests/stages/inspection.py
 	python3 tests/stages/project_docs.py
 	python3 tests/stages/api_diff.py

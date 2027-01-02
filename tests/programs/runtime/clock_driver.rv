@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check real filesystem effects separately from scheduler replay. Each
+// stage receives its own files, child processes and clock.
+use std fs;
+use std test;
+use std text;
+
+// A malformed trace must be rejected before it can change the scheduler.
+fn invalid_traces(path driver, path root, text source, text saved) -> result<unit> {
+    let broken = fs.join(root, "broken.trace");
+    let header = "rustv-time-v1\n";
+    for (data, reason) in [
+        ("", "expected a rustv-time-v1 trace"),
+        ("other\n", "expected a rustv-time-v1 trace"),
+        (header + "0 event first\n", "missing time trace case"),
+        (header + "case \n", "empty or duplicate case"),
+        (header + "case a\ncase b\ncase a", "empty or duplicate case"),
+        (header + "case a\n" + text.repeat("x", 1048576), "trace exceeds 1 MiB")
+    ] {
+        fs.replace_text(broken, data)?;
+        invoke(driver, root, ["test", "--replay-time", "broken.trace", source], reason)?;
+    }
+    fs.replace_text(broken, text_replace(text.trim_end(saved), "\n", "\r\n"))?;
+    let replay = ["test", "--replay-time", "broken.trace"];
+    test.contains(invoke(driver, root, [..replay, "--repeat", "+1", source], "")?, "4 passed");
+    invoke(driver, root, [..replay, "--repeat", "10001", source], "choose 1 to 10000")?;
+    invoke(driver, root, [..replay, "--record-time", "schedule.txt", source], "choose either")?;
+    ok(())
+}
+
+// A recorded step overrides the request in a later revision of the source.
+fn edited_schedule(path driver, path root, text source, text saved) -> result<unit> {
+    let trace = fs.join(root, "schedule.txt");
+    let original = fs.read_text_bounded(path(source), 1048576)?;
+    test.contains(original, "deliver(29999,");
+    fs.replace_text(fs.join(root, "changed.rv"), text_replace(original, "deliver(29999,", "deliver(90000,"))?;
+    let replay = ["test", "--replay-time", "schedule.txt", "--filter", "before"];
+    for step in ["29999", "+0029999"] {
+        fs.replace_text(trace, text_replace(saved, "advance 29999", "advance " + step))?;
+        test.contains(invoke(driver, root, [..replay, "changed.rv"], "")?, "1 passed");
+    }
+    fs.replace_text(trace, text_replace(saved, "advance 29999", "advance 18446744073709551616"))?;
+    invoke(driver, root, [..replay, "changed.rv"], "time replay diverged")?;
+    fs.replace_text(trace, text_replace(saved, "event delivering", "event late"))?;
+    invoke(driver, root, [..replay, source], "time replay diverged")?;
+    ok(())
+}
+
+// Ordinary failures leave replayable events. Success must consume every
+// event, including events after the final operation in a changed program.
+fn failed_schedule(path driver, path root) -> result<unit> {
+    let changed = fs.join(root, "changed.rv");
+    let failing = "use std test;\nfn test_failed() -> result<unit> {\n" +
+        "    test.event(\"entered\")?;\n    err(\"intentional failure\")\n}\n";
+    fs.replace_text(changed, failing)?;
+    fs.replace_text(fs.join(root, "ordinary.rv"), "use std test; fn test_no_clock() -> result<unit> { test.advance(0) }")?;
+    invoke(driver, root, ["test", "ordinary.rv"], "use rustv test --virtual-time")?;
+    let failure = fs.join(root, "failure.trace");
+    let replay = ["test", "changed.rv", "--replay-time", "failure.trace"];
+    invoke(driver, root, ["test", "changed.rv", "--record-time", "failure.trace"], "intentional failure")?;
+    invoke(driver, root, replay, "intentional failure")?;
+    let events = fs.read_text_bounded(failure, 4096)?;
+    test.contains(events, "event entered");
+    invoke(driver, root, ["test", "changed.rv"], "use rustv test --virtual-time")?;
+    invoke(driver, root, ["test", "changed.rv", "--repeat", "2"], "--repeat needs --replay-time")?;
+    fs.replace_text(changed, text_replace(failing, "err(\"intentional failure\")", "ok(())"))?;
+    test.contains(invoke(driver, root, replay, "")?, "1 passed");
+    fs.replace_text(failure, events + "0 event skipped\n")?;
+    invoke(driver, root, replay, "time replay ended early after 1 event")?;
+    invoke(driver, root, ["test", "changed.rv", "--virtual-time", "--bench"], "virtual time requires running tests")?;
+    ok(())
+}
+
+// Keep the real-time, paused-clock and trace tests independently observable.
+fn clock_cases(path driver, path checkout, int count) -> result<unit> {
+    let folder = fs.temporary()?;
+    let root = folder.path;
+    let inputs = fs.join(checkout, "tests/programs/concurrency");
+    let report = fs.join(root, "report.txt");
+    fs.replace_text(report, "previous")?;
+    let deadlines = path_text(fs.join(inputs, "task_deadlines.rv"))?;
+    test.contains(invoke(driver, root, ["test", deadlines], "")?, "3 passed");
+    test.equal(fs.read_text_bounded(report, 128)?, "published");
+    test.equal(list_len(fs.entries(root)?), 1);
+    let paused = path_text(fs.join(inputs, "paused_clock.rv"))?;
+    test.contains(invoke(driver, root, ["test", "--virtual-time", paused], "")?, "3 passed");
+    let source = path_text(fs.join(inputs, "task_clock.rv"))?;
+    let trace = fs.join(root, "schedule.txt");
+    let record = ["test", "--record-time", "schedule.txt", source];
+    test.contains(invoke(driver, root, record, "")?, "4 passed");
+    let saved = fs.read_text_bounded(trace, 16777216)?;
+    test.expect(text.starts_with(saved, "rustv-time-v1\n"), "trace header");
+    test.equal(occurrences(saved, "case test_"), 4);
+    test.equal(occurrences(saved, "select cancelled"), 2);
+    test.equal(occurrences(saved, "select left"), 1);
+    test.contains(saved, "30000 event delivering");
+    test.contains(saved, "advance 29999");
+    let output = invoke(driver, root, ["test", "--replay-time", "schedule.txt", "--repeat",
+        int_text(count), "--timeout-ms", "30000", "--report", "replayed.json", source], "")?;
+    test.equal(occurrences(output, f" {count} times"), 4);
+    test.contains(output, "4 passed");
+    let replayed = fs.read_text_bounded(fs.join(root, "replayed.json"), 65536)?;
+    test.equal(occurrences(replayed, "\"outcome\":\"passed\""), 4);
+    invoke(driver, root, record, "cannot create")?;
+    test.equal(fs.read_text_bounded(trace, 16777216)?, saved);
+    invalid_traces(driver, root, source, saved)?;
+    edited_schedule(driver, root, source, saved)?;
+    failed_schedule(driver, root)?;
+    if count == 100 {
+        let guide = fs.read_text_bounded(fs.join(checkout, "docs/api/task.md"), 1048576)?;
+        reference(driver, root, guide, "Wait for readings or configuration", "Twice the reading is 68\n")?;
+    }
+    ok(())
+}
+
+// Accept the checkout explicitly so a relocated SDK can run this driver
+// from a temporary working directory with no other project installed.
+fn main() -> result<unit> {
+    let argv = args();
+    if list_len(argv) < 2 { return err("Pass the source root and at least one compiler."); }
+    let root = fs.canonical(argv[0])?;
+    let drivers = compilers(argv[1..])?;
+    for i, driver in drivers {
+        let count = if i + 1 == list_len(drivers) { 100 } else { 2 };
+        clock_cases(driver, root, count)?;
+        print(f"{count} clock replays per case passed with " + fs.display(argv[i + 1]));
+    }
+    ok(())
+}

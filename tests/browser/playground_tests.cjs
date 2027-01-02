@@ -23,6 +23,34 @@ const fixed = tests(sign.replace("text.upper(word)", 'text.upper(word) + "!"'), 
 assert.equal(fixed.status, 0, fixed.error);
 assert.match(fixed.stdout, /2 passed, 0 failed/);
 
+// Exercise exactly the same source as the three native stages. Several
+// helpers have a parameter named check alongside the public test.check.
+const shared = tests(fs.readFileSync(path.join(root, "tests/programs/runtime/test_suite.rv"), "utf8"));
+assert.equal(shared.status, 0, shared.error || shared.stdout);
+assert.equal(shared.tests.length, 5);
+const extended = tests(`use std test as verify;
+fn test_wrong() { verify.fails(ok(7), "quantity"); }
+fn test_missing() { verify.present(none::<int>()); }
+fn test_table() -> result<unit> {
+    verify.table([("row", 42)], |x| err(f"bad {x}"))
+}
+fn test_snapshot() -> result<unit> {
+    verify.snapshot("greeting.txt", "hello")?;
+    verify.snapshot_bytes("greeting.txt", b"hello")?;
+    verify.fails(verify.snapshot("greeting.txt", "hello!"), "mismatch at byte 5");
+    verify.fails(verify.snapshot_bytes("../bad", b""), "relative path");
+    ok(())
+}`, {assets});
+assert.equal(extended.status, 1, extended.error || extended.stdout);
+assert.deepEqual(extended.tests.map(t => [t.name, t.error]), [
+    ["test_missing", "expected some, received none"], ["test_snapshot", ""],
+    ["test_table", "Error: case 0 (row): bad 42"],
+    ["test_wrong", "expected error containing quantity, received success"]
+]);
+assert.deepEqual(extended.tests.map(t => t.line), [3, 7, 4, 2]);
+assert.match(tests('use std test; fn test_native() { test.command(path("tool"), ["arg"]); }').stdout,
+             /unavailable in the playground/);
+
 const mixed = `use std test;
 use std io;
 fn main() { test.expect(false, "do not run main"); }

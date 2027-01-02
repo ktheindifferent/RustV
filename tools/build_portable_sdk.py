@@ -491,7 +491,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("snappy", [ROOT / "core/compression/snappy.rv"], "emit-sync", "--slices")
     translate("native_core", [ROOT / "core/native/native_core.rv"], "emit-sync", "--export-runtime")
     translate("test_checks", [ROOT / "core/test/test_assertions.rv", ROOT / "core/test/test_fixtures.rv",
-                              ROOT / "core/test/test_schedule.rv"], "emit-sync",
+                              ROOT / "core/test/test_schedule.rv", ROOT / "core/test/test_command.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
     translate("document", [ROOT / "core/document/document.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")

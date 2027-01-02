@@ -1,9 +1,140 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Keep trial seeds independent. Replaying one trial never needs the others.
 use std random;
+use std bytes as buf;
+use std encoding;
+use std math;
+use std test as verify;
+use std task;
 
 struct Counterexample<T>(int seed, int index, int trial, T original, T value,
                          text reason, int attempts);
+
+// Check a nonempty fragment without dumping the whole response into a log.
+fn contains(text actual, text fragment) {
+    verify.expect(fragment != "", "expected a nonempty text fragment");
+    if !text_contains(actual, fragment) { verify.expect(false, "missing text: " + fragment); }
+}
+
+// Check that a forbidden fragment is absent, including from empty responses.
+fn excludes(text actual, text fragment) {
+    verify.expect(fragment != "", "expected a nonempty text fragment");
+    if text_contains(actual, fragment) { verify.expect(false, "unexpected text: " + fragment); }
+}
+
+// A reversed interval usually indicates a mistake in the test itself.
+fn between<T: ord>(T actual, T minimum, T maximum) {
+    verify.expect(minimum <= maximum, "expected an ordered interval");
+    verify.expect(minimum <= actual && actual <= maximum, "value outside inclusive interval");
+}
+
+// Check presence without requiring an equality implementation for the payload.
+fn present<T>(option<T> actual) {
+    verify.expect(is_some(actual), "expected some, received none");
+}
+
+// Check absence without constructing a sentinel payload.
+fn absent<T>(option<T> actual) {
+    verify.expect(is_none(actual), "expected none, received some");
+}
+
+// Preserve the operation's reason when checking for success.
+fn succeeds<T>(result<T> actual) {
+    if let err(reason) = actual { verify.expect(false, "expected success, received error: " + reason); }
+}
+
+// Reject success and unrelated errors. An empty substring would match every error.
+fn fails<T>(result<T> actual, text fragment) {
+    verify.expect(fragment != "", "expected a nonempty error fragment");
+    if let err(reason) = actual {
+        if !text_contains(reason, fragment) {
+            verify.expect(false, "expected error containing " + fragment + ", received " + reason);
+        }
+    } else {
+        verify.expect(false, "expected error containing " + fragment + ", received success");
+    }
+}
+
+// Use an absolute floor near zero and a symmetric relative bound elsewhere.
+// Normalize before subtracting only if subtraction would overflow.
+fn near(f32 actual, f32 expected, f32 absolute, f32 relative) {
+    verify.expect(math.finite(absolute) && absolute >= 0.0 && math.finite(relative) && relative >= 0.0,
+                  "expected finite nonnegative tolerances");
+    verify.expect(math.finite(actual) && math.finite(expected), "expected finite values");
+    let delta = math.abs(actual - expected);
+    if delta <= absolute { return; }
+    let scale = math.max(math.abs(actual), math.abs(expected));
+    let ratio = if math.finite(delta) { delta / scale } else { math.abs(actual / scale - expected / scale) };
+    if ratio > relative {
+        verify.expect(false, f"expected {expected} within {absolute} absolute or {relative} relative, received {actual}");
+    }
+}
+
+// Keep the same tolerance rules without narrowing double-precision values.
+fn near64(f64 actual, f64 expected, f64 absolute, f64 relative) {
+    verify.expect(math.finite64(absolute) && absolute >= 0.0f64 && math.finite64(relative) && relative >= 0.0f64,
+                  "expected finite nonnegative tolerances");
+    verify.expect(math.finite64(actual) && math.finite64(expected), "expected finite values");
+    let delta = math.abs64(actual - expected);
+    if delta <= absolute { return; }
+    let scale = math.max64(math.abs64(actual), math.abs64(expected));
+    let ratio = if math.finite64(delta) { delta / scale } else { math.abs64(actual / scale - expected / scale) };
+    if ratio > relative {
+        verify.expect(false, f"expected {expected} within {absolute} absolute or {relative} relative, received {actual}");
+    }
+}
+
+// Compare a recorded sequence without requiring the payloads to be printable.
+// Two empty lists explicitly verify that the operation made no calls.
+fn calls<T: eq>(list<T> actual, list<T> expected) -> result<unit> {
+    let received = list_len(actual);
+    let count = list_len(expected);
+    for i, item in actual {
+        if i == count { return err(f"unexpected extra call {i}"); }
+        if item != expected[i] { return err(f"unexpected input at call {i}"); }
+    }
+    if received != count { return err(f"expected {count} calls, received {received}"); }
+    ok(())
+}
+
+// Run cleanup even when the body returns an error. Keep both failure reasons.
+fn with_fixture<T>(mut fn() -> result<T> setup, mut fn(T) -> result<unit> body,
+                   mut fn(T) -> result<unit> cleanup) -> result<unit> {
+    let resource = setup()?;
+    let outcome = body(resource);
+    if let err(why) = cleanup(resource) {
+        if let err(reason) = outcome { return err(reason + "\ncleanup: " + why); }
+        return err("cleanup: " + why);
+    }
+    outcome
+}
+
+// Check the initial state and every transition, including intermediate states.
+fn steps<S, A>(mut S state, list<A> actions, fn(S, A) -> result<S> step,
+               fn(S) -> result<unit> invariant) -> result<S> {
+    if list_len(actions) == 0 { return err("expected at least one action"); }
+    if let err(reason) = invariant(state) { return err("initial state: " + reason); }
+    for i, action in actions {
+        match step(state, action) {
+            ok(next) { state = next; }
+            err(reason) { return err(f"step {i}: {reason}"); }
+        }
+        if let err(reason) = invariant(state) { return err(f"after step {i}: {reason}"); }
+    }
+    ok(state)
+}
+
+// Visit every integer in a closed interval, including the largest int.
+fn exhaustive(int first, int last, mut fn(int) -> result<unit> check) -> result<unit> {
+    if first > last { return err("expected a nonempty integer interval"); }
+    let mut value = first;
+    loop {
+        if let err(reason) = check(value) { return err(f"input {value}: {reason}"); }
+        if value == last { break; }
+        value += 1;
+    }
+    ok(())
+}
 
 // Check each value in order. The first returned error includes the zero-based case index.
 fn each<T>(list<T> rows, fn(T) -> result<unit> check) -> result<unit> {
@@ -96,5 +227,167 @@ fn integers(int seed, int count, int limit, fn(int) -> bool holds) -> result<uni
     if let some(found) = failure {
         return err(f"seed {seed}, case {found.index} (trial {found.trial}): {found.reason} (original {found.original})");
     }
+    ok(())
+}
+
+// Exercise the common integer representation boundaries before seeded trials.
+fn boundaries() -> list<int> {
+    let edges = [0, 1, 2, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256,
+                 65535, 65536, 0xffffffff, 0x100000000, 1 << 63, 0xffffffffffffffff - 1, 0xffffffffffffffff];
+    edges
+}
+
+// Build a repeatable binary input. Each byte depends only on its index.
+fn sample_bytes(int seed, int size) -> bytes {
+    let mut data = buf.zeroed(size);
+    for i in 0..size { data[i] = random.int_at(seed, i) & 255; }
+    data
+}
+
+// Mix ordinary text with control characters, combining marks and multi-byte scalars.
+fn sample_text(int value) -> text {
+    let pieces = ["a", "Z", "0", " ", "\\", "\"", "/", "\n", "\r", "\t", "\0", "%",
+                  "é", "e\u{301}", "雪", "🌱", "\u{feff}", "\u{10ffff}", "👩‍💻", "\u{7f}"];
+    let mut out = "";
+    for i in 0..value % 24 { out += pieces[random.int_at(value, i) % list_len(pieces)]; }
+    out
+}
+
+// Check a limit and its representable neighbors in ascending order.
+// Only the numeric value is passed to the callback. A large limit does
+// not require allocating a buffer or iterating up to that limit.
+fn fuzz_limit(int limit, mut fn(int) -> result<unit> check) -> result<unit> {
+    let mut values = list<int>();
+    if limit > 0 { push(values, limit - 1); }
+    push(values, limit);
+    if limit < 0xffffffffffffffff { push(values, limit + 1); }
+    for candidate in values {
+        if let err(reason) = check(candidate) {
+            return err(f"limit {limit} at {candidate} failed ({reason})");
+        }
+    }
+    ok(())
+}
+
+// Keep mutations small enough to run inside a single replayable trial.
+// The edit offset refers to the original byte string, including the
+// position just after the last byte for insertions.
+eq struct ByteMutation(text kind, int at, bytes data);
+
+// Produce repeatable, labelled edits with offsets into the unchanged input.
+fn byte_mutations(bytes original, int n) -> result<list<ByteMutation>> {
+    let size = buf.len(original);
+    if size > 4096 { return err("mutation seed exceeds 4096 bytes"); }
+    let here = random.int_at(n, 0) % (size + 1);
+    let marks = [b"\0", b"\n", b"\r\n", b"\"", b"\\", b"//", b"..=", b"=", b"+", b"0", b",", b"\t", b" ", b"]", b"}"];
+    let invalid = [hex"ff", hex"80", hex"c080", hex"eda080", hex"f4908080"];
+    let mut edits = list<ByteMutation>();
+    let prefix = original[..here];
+    let suffix = original[here..];
+    let mark = marks[random.int_at(n, 1) % list_len(marks)];
+    let bad = invalid[random.int_at(n, 2) % list_len(invalid)];
+    push(edits, ByteMutation("insert", here, buf.join([prefix, mark, suffix], b"")));
+    push(edits, ByteMutation("malformed UTF-8", here, buf.join([prefix, bad, suffix], b"")));
+    let extra = sample_bytes(random.int_at(n, 3), 1 + random.int_at(n, 4) % 16);
+    push(edits, ByteMutation("append", size, buf.concat(original, extra)));
+    if size == 0 { return ok(edits); }
+    let at = random.int_at(n, 5) % size;
+    let limit = if size - at < 16 { size - at } else { 16 };
+    let end = at + 1 + random.int_at(n, 6) % limit;
+    push(edits, ByteMutation("truncate", at, original[..at]));
+    push(edits, ByteMutation("delete", at, buf.concat(original[..at], original[end..])));
+    let duplicate = buf.join([original[..at], original[at..end], original[at..]], b"");
+    push(edits, ByteMutation("duplicate", at, duplicate));
+    let mut flipped = original;
+    flipped[at] = original[at] ^ (1 << (random.int_at(n, 7) % 8));
+    push(edits, ByteMutation("flip bit", at, flipped));
+    let mut inverted = original;
+    for i in at..end { inverted[i] = original[i] ^ 255; }
+    push(edits, ByteMutation("invert", at, inverted));
+    ok(edits)
+}
+
+// Stop at the first rejected mutation and name the exact edit.
+fn fuzz_bytes(bytes original, int input, mut fn(bytes) -> result<unit> check) -> result<unit> {
+    for edit in byte_mutations(original, input)? {
+        if let err(reason) = check(edit.data) {
+            return err(f"{edit.kind} at byte {edit.at} failed ({reason})");
+        }
+    }
+    ok(())
+}
+
+// Report only the position and lengths. Snapshot contents may be large or private.
+fn _compare_snapshot(text name, bytes expected, bytes actual) -> result<unit> {
+    if expected == actual { return ok(()); }
+    let size = buf.len(expected);
+    let received = buf.len(actual);
+    let mut offset = 0;
+    while offset < size && offset < received && byte_at(expected, offset) == byte_at(actual, offset) {
+        offset += 1;
+    }
+    err(f"tests/fixtures/{name}: mismatch at byte {offset} (expected {size} bytes, received {received})")
+}
+
+// Check a UTF-8 snapshot exactly, including line endings and any final newline.
+fn snapshot(text name, text actual) -> result<unit> {
+    let expected = verify.fixture(name)?;
+    _compare_snapshot(name, encoding.bytes(expected), encoding.bytes(actual))
+}
+
+// Check an arbitrary binary snapshot without creating or replacing the reference.
+fn snapshot_bytes(text name, bytes actual) -> result<unit> {
+    _compare_snapshot(name, verify.fixture_bytes(name)?, actual)
+}
+
+// @native-only
+// Commands use argument vectors, a per-child working directory and environment overrides.
+struct Command(path program, list<text> arguments, option<path> directory,
+               map<text, text> environment, text stdin, int timeout_ms, int max_output);
+
+eq struct Output(int code, text stdout, text stderr);
+
+// Default to closed input and bound each output stream separately.
+fn command(path program, list<text> arguments) -> Command {
+    Command(program, arguments, none(), map<text, text>(), "", 30000, 1048576)
+}
+
+// Copies share one cursor. Each successful call advances its revision
+// exactly once. A mismatch is sticky even if the caller handles the error.
+struct Mock<I, O>(private list<(I, O)> script, private task.Slot<text> cursor);
+
+// Create an ordered script of expected inputs and corresponding replies.
+fn mock<I, O>(list<(I, O)> script) -> Mock<I, O> {
+    let cursor: task.Slot<text> = task.slot();
+    Mock(script, cursor)
+}
+
+// Atomically consume the next reply or remember the first unexpected call.
+fn reply<I: eq, O>(Mock<I, O> mock, I input) -> result<O> {
+    loop {
+        let current = task.slot_read(mock.cursor);
+        let prior = option_unwrap_or(current.value, "");
+        if prior != "" { return err(prior); }
+        let index = current.revision;
+        let mut issue = f"unexpected extra call {index}";
+        if index < list_len(mock.script) {
+            let (expected, response) = mock.script[index];
+            if input == expected {
+                if task.slot_publish(mock.cursor, index, "") { return ok(response); }
+                continue;
+            }
+            issue = f"unexpected input at call {index}";
+        }
+        if task.slot_publish(mock.cursor, index, issue) { return err(issue); }
+    }
+}
+
+// Check both ignored mismatches and calls missing from the end of the script.
+fn verify_mock<I, O>(Mock<I, O> mock) -> result<unit> {
+    let current = task.slot_read(mock.cursor);
+    let prior = option_unwrap_or(current.value, "");
+    if prior != "" { return err(prior); }
+    let count = list_len(mock.script);
+    if current.revision != count { return err(f"expected {count} calls, received {current.revision}"); }
     ok(())
 }

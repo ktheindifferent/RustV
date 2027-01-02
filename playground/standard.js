@@ -110,7 +110,7 @@ function standard(vm) {
         }
     }
     def("test.expect", "bool text", (condition, message, at) => {
-        if (!condition) throw new Diagnostic(at, message);
+        if (!condition) throw new Diagnostic(vm.assertionSite ?? at, message);
         return null;
     });
     def("test.equal", "* *", (actual, expected, at) => {
@@ -136,12 +136,13 @@ function standard(vm) {
     def("test.close64", "f64 f64 f64", (a, b, d, at) => close(a.value, b.value, d.value, at, false));
     // Test cases run from the project root. Only read attached fixtures,
     // including when the caller lives in a nested source file.
+    const fixtures = vm.program?.assets;
     function fixture(name, asText, at) {
         if (/[\\:\0]/.test(name) || name.split("/").some(part => !part || part === "." || part === "..")) {
             return err("expected a relative path inside tests/fixtures");
         }
         const path = "tests/fixtures/" + name;
-        const data = vm.program.assets.get(path);
+        const data = fixtures.get(path);
         if (!data) return err(path + ": fixture is not attached");
         vm.tick(at, Math.ceil(data.length / 64));
         vm.allocate(at, data.length);

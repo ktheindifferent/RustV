@@ -571,6 +571,21 @@ fn bench_double() -> bool {
 
 Run `rustv test --bench --iterations 1000` for an optimized build. RustV measures the repeated calls inside the process and reports the mean time in nanoseconds. The default is 100 iterations. Keep setup and printing out of the case when comparing timings. Optimizers can simplify constant expressions like the one above.
 
+### Limit a test and save results
+
+```sh
+rustv test --timeout-ms 30000 --report results.json
+rustv test --workspace --filter parse --report parser-results.json
+```
+
+Use `--timeout-ms` to give each case a wall-clock limit from 1 through 86,400,000 milliseconds. It applies to each process, including each time replay. It excludes compilation and still runs when the scheduler clock is paused. A timeout stops the case process, fails the suite and lets the next case run. Without this flag there is no test deadline. Use [bounded commands](api/test.md#run-an-application) for subprocesses. These controls do not sandbox code or clean up process trees.
+
+Use `--report` with a new filename in an existing directory. Choose separate paths for coverage, time traces and results. The driver writes one UTF-8 JSON object for a complete, nonempty run. Discovery and compilation failures leave no partial file. Assertion failures and timeouts produce case results and a nonzero exit. A timeout can prevent complete coverage, in which case RustV withholds the LCOV report. Check the command exit status too, since a coverage threshold can fail even when every test passes. Neither switch applies to listing or benchmarking.
+
+The `format` field is `rustv-test-1`. The `passed` and `failed` counts cover the selected cases. The `cases` array preserves run order. Each row records the `package` (empty for standalone files), `name`, definition `location`, wall time `elapsed_ms`, `outcome` (`passed`, `failed` or `timeout`) and a human-readable `status`. Timeouts count as failures. With `--repeat` the row covers all attempts for that case. The parent records process results independently of stdout and stderr. Review source paths before sharing the file.
+
+To open a searchable offline report, [run the project in Test Lab](contract-tests.md#run-a-project-without-python).
+
 ### Compare benchmarks
 
 ```sh

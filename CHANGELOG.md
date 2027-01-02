@@ -15,6 +15,8 @@
 
 ### Added
 
+- [`std test`](docs/api/test.md) checks results, options, text, intervals, floating-point tolerances and read-only snapshots. Exercise boundary inputs, replay byte edits and check every state in an action sequence in native tests or the playground. Native suites can also script dependencies and [test commands](docs/api/test.md#run-an-application) with bounded output and timeouts.
+- [`rustv test --timeout-ms N --report FILE`](docs/toolchain.md#limit-a-test-and-save-results) can limit each case and save JSON outcomes across projects and workspaces. [Test Lab](docs/contract-tests.md#run-a-project-without-python) runs projects and RustV language and compiler contracts directly with `--project` and `--contracts`. Both produce a searchable offline report without Python.
 - [Review and update Windows directory thumbnails](stdlib/windows/directory/README.md#review-a-directory-thumbnail) by GUID. The separate binary read keeps images out of contact pages. Updates compare the reviewed snapshot and verify the stored bytes.
 
 - [Exercise native Android screens](stdlib/android/app/README.md#check-screens-on-android) with RustV test scripts on a selected device. The host validates commands before installation. An isolated test APK records effects and the driver requests removal after the run.
@@ -310,6 +312,7 @@
 
 ### Changed
 
+- `make check-test-suite` runs RustV checks for discovery, assertion locations, properties, workspace reports, line and branch coverage, benchmark history and clock replay across all three compiler stages. These checks replace five Python drivers in `make check-bootstrap` and `make check-standard`.
 - [Bilinear RGB enlargement](docs/api/raster.md) reuses neighboring linear-light samples across each output row. The `bilinear-srgb-fast` mode retains its byte rounding at every scale.
 - [F32 image filters](docs/api/tensor.md#apply-f32-filters-to-image-rows) append output in small blocks. Channel means use local accumulators and channel splines can reuse widened slopes. The operations retain the previous F32 rounding order and storage limits.
 - The [streaming checksums](docs/api/hash.md) used by PNG, ZIP and gzip process four bytes at a time for CRC-32 and borrow each block once for Adler-32. Their contract check retains fixed zlib vectors and exercises generated update splits.

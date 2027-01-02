@@ -6,6 +6,10 @@ use std encoding;
 use std env;
 use std bytes;
 use std text as utf8;
+use std fs;
+use std io;
+use std process;
+use std time;
 
 fn test_property_runner_bounds() -> result<unit> {
     test.expect(is_err(test.each::<int>([], |v| ok(()))), "no rows");
@@ -106,6 +110,17 @@ fn test_fixture_contents() -> result<unit> {
         test.equal(test.fixture(name)?,expected);
         test.equal(test.fixture_bytes(name)?,encoding.bytes(expected));
         let binary = test.fixture_bytes("samples/binary")?;
+        test.snapshot(name,expected)?;
+        test.snapshot_bytes("samples/binary",binary)?;
+        let length = utf8.byte_len(expected);
+        test.fails(test.snapshot(name,expected+"!"),f"mismatch at byte {length} ");
+        let mut changed = binary;
+        changed[n%256] = (n%256)^1;
+        test.fails(test.snapshot_bytes("samples/binary",changed),f"mismatch at byte {n%256} ");
+        test.fails(test.snapshot("samples/binary",""),"UTF-8");
+        test.fails(test.snapshot_bytes("../outside",b""),"relative path");
+        test.snapshot(name,expected)?;
+        test.snapshot_bytes("samples/binary",binary)?;
         test.equal(bytes.len(binary),256);
         test.equal(byte_at(binary,n%256),n%256);
         test.equal(test.fixture("samples/binary"),
@@ -185,6 +200,210 @@ fn test_runner_replay_limits() -> result<unit> {
                 test.equal((reduced.attempts,reduced.value,reduced.reason),(4096,value,int_text(value)));
             }
         }
+        ok(())
+    })
+}
+
+// Include payloads that are not equality comparable and both floating
+// precisions at the exact floor, relative boundary and overflow limit.
+fn test_value_checks() -> result<unit> {
+    trials(|n| {
+        let label = int_text(n) + " 🌱";
+        test.contains(label, int_text(n));
+        test.excludes(label, "🪴");
+        test.between(n, n, MAX_INT);
+        test.between(n, 0, n);
+        test.present(some(|| n));
+        test.absent(none::<fn() -> int>());
+        test.succeeds(ok(|| n));
+        test.fails(err::<unit>("rejected " + label), label);
+        let a = math.from_int(1 + n % 1000000);
+        let b = math.real(1 + n % 1000000);
+        test.near(a, 2.0*a, 0.0, 0.5);
+        test.near(0.0, a, a, 0.0);
+        test.near64(2.0f64*b, b, 0.0f64, 0.5f64);
+        test.near64(b, 0.0f64, b, 0.0f64);
+        let large = math.from_bits(0x7f7fffff);
+        let wide = math.from_bits64(0x7fefffffffffffff);
+        test.near(-large, large, 0.0, 2.0);
+        test.near64(wide, -wide, 0.0f64, 2.0f64);
+        ok(())
+    })
+}
+
+// No intermediate failure may disappear behind a successful final state.
+// A cleanup failure must not discard a more specific body failure.
+fn test_fixture_steps() -> result<unit> {
+    trials(|n| {
+        let bad = n ^ 1;
+        let check = |v: int| if v == n { ok(()) } else { err("unsafe") };
+        let step = |v: int, action: int| if action > 1 { err("unknown") } else { ok(v ^ action) };
+        test.equal(test.steps(n, [0, 0], step, check), ok(n));
+        test.equal(test.steps(n, [0, 1, 1], step, check), err("after step 1: unsafe"));
+        test.equal(test.steps(n, [2], step, check), err("step 0: unknown"));
+        test.equal(test.steps(bad, [1], step, check), err("initial state: unsafe"));
+        test.fails(test.steps(n, list<int>(), step, check), "one action");
+        test.with_fixture(|| ok(n), check, check)?;
+        test.equal(test.with_fixture(|| err::<int>("setup"), check, check), err("setup"));
+        test.equal(test.with_fixture(|| ok(bad), check, |v| ok(())), err("unsafe"));
+        test.equal(test.with_fixture(|| ok(n), check, |v| err("close")), err("cleanup: close"));
+        test.equal(test.with_fixture(|| ok(bad), check, |v| err("close")), err("unsafe\ncleanup: close"));
+        ok(())
+    })
+}
+
+// Compare ordered visits against an independent interval construction.
+fn test_generated_domains() -> result<unit> {
+    trials(|n| {
+        let edges = test.boundaries();
+        test.equal(list_len(edges), 22);
+        test.equal((edges[0], edges[19], edges[21]), (0, 1 << 63, MAX_INT));
+        let start = if n > 0 { n-1 } else { n };
+        let stop = if n < MAX_INT { n+1 } else { n };
+        let mut range = list<int>();
+        test.exhaustive(start, stop, |v| { push(range, v); ok(()) })?;
+        let mut visits = list<int>();
+        test.fuzz_limit(n, |v| { push(visits, v); ok(()) })?;
+        test.equal(visits, range);
+        test.equal(list_len(range), stop-start+1);
+        test.equal(range[n-start], n);
+        test.equal(test.exhaustive(start, stop, |v| err("bad")), err(f"input {start}: bad"));
+        test.fails(test.exhaustive(1, 0, |v| ok(())), "nonempty");
+        test.equal(test.fuzz_limit(n, |v| err("stop")), err(f"limit {n} at {start} failed (stop)"));
+        ok(())
+    })
+}
+
+// Check replay, editor offsets, invalid UTF-8 and the order in which
+// generated mutations reach the application callback.
+fn test_sample_inputs() -> result<unit> {
+    trials(|n| {
+        let value = test.sample_text(n);
+        test.equal(value, test.sample_text(n));
+        test.equal(value == "", n % 24 == 0);
+        let size = n % 33;
+        let data = test.sample_bytes(n, size);
+        test.equal(bytes.len(data), size);
+        for i in 0..size { test.equal(byte_at(data, i), random.int_at(n, i) & 255); }
+        let edits = test.byte_mutations(data, n)?;
+        test.equal(edits, test.byte_mutations(data, n)?);
+        test.equal(list_len(edits), if size == 0 { 3 } else { 8 });
+        test.equal(edits[0].at, random.int_at(n, 0) % (size+1));
+        // A continuation byte may repair an already malformed input. Use
+        // valid text to check that the edit introduces malformed UTF-8.
+        let from_text = test.byte_mutations(encoding.bytes(value), n)?;
+        test.equal(bytes.valid_utf8(from_text[1].data), false);
+        test.equal(edits[2].data[..size], data);
+        let mut seen = list<bytes>();
+        test.fuzz_bytes(data, n, |v| { push(seen, v); ok(()) })?;
+        test.equal(seen, [for edit in edits { edit.data }]);
+        test.fails(test.fuzz_bytes(data, n, |v| err("stop")), f"insert at byte {edits[0].at} failed (stop)");
+        test.fails(test.byte_mutations(bytes.zeroed(4097), n), "4096");
+        ok(())
+    })
+}
+
+// The same selected case serves as a portable child. Fill both output
+// pipes before consuming stdin to catch sequential implementations.
+fn test_command_capture() -> result<unit> {
+    let words = args();
+    if list_len(words) > 0 {
+        let mode = path_text(words[0])?;
+        if mode == "wait" { time.sleep(30000); return ok(()); }
+        if mode == "bad" { return io.write_bytes(hex"ff"); }
+        if mode == "fail" { return err("child rejected input"); }
+        if mode == "quiet" { return ok(()); }
+        if mode == "short" { return io.write_text("λ"); }
+        if mode == "err" { stderr("long error"); return ok(()); }
+        if mode == "echo" {
+            let data = utf8.repeat("x", 131072);
+            io.write_text(data)?;
+            stderr(data);
+            io.write_bytes(io.read_stdin(262144)?)?;
+            return ok(());
+        }
+        if env.get("RUSTV_SAMPLE") != some(mode) || !fs.exists(path("marker"))? {
+            return err("missing environment or working directory");
+        }
+        return io.write_text(mode);
+    }
+    let program = process.executable()?;
+    let folder = fs.temporary()?;
+    fs.replace_text(fs.join(folder.path, "marker"), "here")?;
+    let before = env.get("RUSTV_SAMPLE");
+    let literal = "two $words * | 🌱";
+    let mut job = test.command(program, [literal]);
+    test.equal((job.timeout_ms, job.max_output, job.stdin), (30000, 1048576, ""));
+    job.directory = some(folder.path);
+    let mut vars = map<text, text>();
+    put(vars, "RUSTV_SAMPLE", literal);
+    job.environment = vars;
+    test.equal(test.run(job)?, test.Output(0, literal, ""));
+    test.equal(env.get("RUSTV_SAMPLE"), before);
+    let mut pipe = test.command(program, ["echo"]);
+    pipe.stdin = utf8.repeat("λ", 65536);
+    pipe.max_output = 262144;
+    let captured = test.run(pipe)?;
+    let data = utf8.repeat("x", 131072);
+    test.equal(captured.stdout, data + pipe.stdin);
+    test.equal(utf8.trim(captured.stderr), data);
+    let failed = test.run(test.command(program, ["fail"]))?;
+    test.not_equal(failed.code, 0);
+    test.contains(failed.stderr, "child rejected input");
+    let mut clipped = test.command(program, ["short"]);
+    clipped.max_output = 2;
+    test.equal(test.run(clipped)?.stdout, "λ");
+    clipped.max_output = 1;
+    test.fails(test.run(clipped), "stdout exceeds 1");
+    clipped.arguments = ["err"];
+    test.fails(test.run(clipped), "stderr exceeds 1");
+    clipped.max_output = 0;
+    clipped.arguments = ["quiet"];
+    test.equal(test.run(clipped)?, test.Output(0, "", ""));
+    test.fails(test.run(test.command(program, ["bad"])), "UTF-8");
+    let mut waiting = test.command(program, ["wait"]);
+    waiting.timeout_ms = 50;
+    test.fails(test.run(waiting), "timed out after 50 ms");
+    trials(|n| {
+        let mut invalid = test.command(program, [int_text(n)]);
+        invalid.timeout_ms = if n % 2 == 0 { 0 } else { 86400001 };
+        test.fails(test.run(invalid), "command timeout");
+        invalid.timeout_ms = 1;
+        invalid.max_output = 16777217 + n % 256;
+        test.fails(test.run(invalid), "16 MiB");
+        invalid.max_output = 1;
+        let mut bad = map<text, text>();
+        put(bad, "invalid=" + int_text(n), "unused");
+        invalid.environment = bad;
+        test.fails(test.run(invalid), "invalid command environment");
+        ok(())
+    })
+}
+
+// Copies share a cursor. An ignored unexpected request invalidates the
+// script for all copies, even if a subsequent request would have matched.
+fn test_ordered_calls() -> result<unit> {
+    trials(|n| {
+        let other = n ^ 1;
+        test.calls([n, other], [n, other])?;
+        test.calls(list<int>(), list<int>())?;
+        test.equal(test.calls([n, other], [n, n]), err("unexpected input at call 1"));
+        test.equal(test.calls([n], [n, n]), err("expected 2 calls, received 1"));
+        test.equal(test.calls([n], list<int>()), err("unexpected extra call 0"));
+        let empty = test.mock(list<(int, text)>());
+        test.verify_mock(empty)?;
+        test.fails(test.reply(empty, n), "extra call 0");
+        test.fails(test.verify_mock(empty), "extra call 0");
+        let answers = test.mock([(n, "first"), (other, "second")]);
+        let copy = answers;
+        test.equal(test.reply(copy, n)?, "first");
+        test.equal(test.verify_mock(answers), err("expected 2 calls, received 1"));
+        test.equal(test.reply(answers, other)?, "second");
+        test.verify_mock(copy)?;
+        let rejected = test.mock([(other, n)]);
+        test.equal(test.reply(rejected, n), err("unexpected input at call 0"));
+        test.equal(test.reply(rejected, other), err("unexpected input at call 0"));
+        test.equal(test.verify_mock(rejected), err("unexpected input at call 0"));
         ok(())
     })
 }

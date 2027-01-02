@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run unchanged in the native runner and the playground's test worker.
+use std test;
+use std bytes;
+use std random;
+use std math;
+use std webapp;
+
+struct Receipt(int total);
+
+fn test_responses() {
+    let value = Receipt(17);
+    test.present(some(value));
+    test.absent(none::<Receipt>());
+    test.succeeds(ok(value));
+    test.fails(err::<Receipt>("bad quantity"), "quantity");
+    test.contains("Ready 🌱", "🌱");
+    test.excludes("Ready 🌱", "hidden");
+    test.between(17, 17, 18);
+    test.between("bar", "abc", "bar");
+    test.near(100.0, 99.0, 0.0, 0.01);
+    test.near64(0.0f64, 0.125f64, 0.125f64, 0.0f64);
+    let large = math.from_bits64(0x7fefffffffffffff);
+    test.near64(large, -large, 0.0f64, 2.0f64);
+}
+
+// Dispatch without a server. Record every outgoing call to a small fake.
+fn notify(text request, mut fn(text) -> result<int> send) -> result<int> {
+    let routes = webapp.router([webapp.Route("notify", "POST", "/notify/:name")])?;
+    let hit = webapp.dispatch(routes, "POST", request)?;
+    send(webapp.parameter(hit, "name")?)
+}
+
+fn test_route() -> result<unit> {
+    let mut recipients = list<text>();
+    let delivered = notify("/notify/River%20Song", |name| {
+        push(recipients, name);
+        ok(202)
+    })?;
+    test.equal(delivered, 202);
+    test.calls(recipients, ["River Song"])?;
+    test.fails(test.calls(recipients, list<text>()), "extra call 0");
+    test.fails(test.calls(recipients, ["Lake"]), "input at call 0");
+    test.fails(test.calls(recipients, ["River Song", "Lake"]), "received 1");
+    ok(())
+}
+
+fn test_transitions() -> result<unit> {
+    let move_by: fn(int, int) -> result<int> = |pos, amount| ok(pos + amount);
+    let safe: fn(int) -> result<unit> = |pos| if pos <= 8 { ok(()) } else { err("outside") };
+    test.equal(test.steps(0, [2, 3, 3], move_by, safe)?, 8);
+    test.equal(test.steps(4, [5, 1], move_by, safe), err("after step 0: outside"));
+    test.equal(test.steps(9, [1], move_by, safe), err("initial state: outside"));
+    test.fails(test.steps(0, list<int>(), move_by, safe), "at least one action");
+    test.equal(test.steps(0, [1], |s, a| err("illegal"), safe), err("step 0: illegal"));
+    test.with_fixture(|| ok(9), |value| if value == 9 { ok(()) } else { err("wrong fixture") },
+        |value| if value == 9 { ok(()) } else { err("wrong cleanup") })?;
+    let mut closed = 0;
+    test.equal(test.with_fixture(|| ok(3), |x| err("body"), |x| { closed += 1; err(f"discard {x}") }),
+               err("body\ncleanup: discard 3"));
+    test.equal(closed, 1);
+    test.equal(test.with_fixture(|| err::<int>("setup"), |x| err("body"), |x| err("cleanup")), err("setup"));
+    ok(())
+}
+
+fn test_domains() -> result<unit> {
+    let max = 0xffffffffffffffff;
+    let mut seen = list<int>();
+    test.exhaustive(max - 2, max, |n| {
+        push(seen, n);
+        ok(())
+    })?;
+    test.equal(seen, [max - 2, max - 1, max]);
+    test.equal(test.exhaustive(8, 8, |n| err("stop")), err("input 8: stop"));
+    test.fails(test.exhaustive(1, 0, |n| ok(())), "nonempty");
+    test.fuzz_limit(0, |n| if n <= 1 { ok(()) } else { err("wrapped") })?;
+    test.fuzz_limit(max, |n| if n >= max - 1 { ok(()) } else { err("wrapped") })?;
+    test.each(test.boundaries(), |n| if (n ^ n) == 0 { ok(()) } else { err("xor") })?;
+    test.table([("round", 3), ("square", 4)], |n| if n > 2 { ok(()) } else { err("sides") })
+}
+
+fn test_generators() -> result<unit> {
+    let n = 42;
+    test.equal(test.sample_text(n), test.sample_text(n));
+    let data = test.sample_bytes(n, 9);
+    test.equal(bytes.len(data), 9);
+    test.equal(byte_at(data, 4), random.int_at(n, 4) & 255);
+    let edits = test.byte_mutations(data, n)?;
+    test.equal(edits, test.byte_mutations(data, n)?);
+    test.equal(list_len(edits), 8);
+    test.equal(list_len(test.byte_mutations(b"", n)?), 3);
+    test.equal(test.fuzz_bytes(data, n, |v| err("stop")), err(f"insert at byte {edits[0].at} failed (stop)"));
+    test.property(7, 4, |trial| {
+        let sample = test.sample_bytes(trial, 5);
+        if byte_at(sample, 4) != (random.int_at(trial, 4) & 255) { return err("unstable draw"); }
+        ok(())
+    })?;
+    let some(found) = test.check(1, 1, |trial| 8, test.shrink_int,
+        |x| if x < 3 { ok(()) } else { err("outside") })? else { return err("no reduction"); };
+    test.equal(found.value, 3);
+    test.integers(42, 8, 7, |x| x < 7)
+}

@@ -523,6 +523,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "resample": [(ROOT / "core/resample/resample.rv").read_text()],
                  "result": [(ROOT / "core/result/result.rv").read_text()],
                  "seq": [(ROOT / "core/seq/seq.rv").read_text()],
+                 "test": [(ROOT / "core/test/test.rv").read_text().partition("// @native-only")[0]],
                  "tween": [(ROOT / "core/tween/tween.rv").read_text()]}
     # The settings firmware belongs to the SDK. Resolve it before tokenizing
     # this module so a project attachment cannot replace the library.

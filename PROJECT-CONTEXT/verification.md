@@ -12,6 +12,8 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Randomized frontend checks | `python3 tests/compiler/compiler_fuzz.py --native --seed 0 --cases 5500` checks acceptance, messages and UTF-8 spans on all three stages. Repeat with `--declarations` for headers, `--floats` for emitted numeric constants, `--arguments` for explicit type counts and `--records` for JSON and CSV declarations. Each record has an expected diagnostic or must emit identical code on every stage. The native check batches up to 16 records per file. Stage 0 uses native decimal conversions. Later stages use `compiler/floats.rv`. The literal corpus batches up to 64 independent functions per native check. The optional native check sends each distinct accepted program to the last driver's `check --lib` without executing it. This catches mistakes shared by every frontend, such as calling a trait method on a boolean at declaration seed 3451. Replay a failure with the same flags, its `--seed` and `--cases 1`. Add minimal regressions to focused tests. |
 | Compiler heap and instruction counts | [Profile translation](../docs/toolchain.md#profile-translation) with `tools/profile_frontend.py`. Keep the four input hashes and optimization levels identical. Use the total number of DHAT blocks across all four workloads for the allocation goal and median instructions on generic headers for the generic goal. [Compare repeated runs](development.md#reproduce-the-measurements) with `tools/compare_frontend.py`. Run `python3 tests/compiler/frontend_profile.py` and `python3 tests/compiler/frontend_benchmark.py` for peak accounting, hash mismatches and editor distributions. |
 | Seed and regenerated compiler | `make check-bootstrap` and `make check-language` |
+| Built-in testing | `make check-test-suite` runs [the RustV drivers](../tests/programs/runtime/README.md) against stages 0, 1 and 2. Focus with `make check-test-driver` for discovery and [Test Lab project mode](../tools/test_lab/project.rv), `make check-test-coverage`, `make check-test-benchmarks` or `make check-test-clock`. After `make docs`, run `node tests/browser/playground_tests.cjs` for the shared suite and attached snapshots. |
+| Native contract runs | `build/contracts/test-lab --contracts language build/language-tests` or `build/contracts/test-lab --contracts compiler.test_cases build/case-tests`. [The RustV selector](../tools/test_lab/contract_run.rv) stages source copies with relative names. Keep the compiler and translator inputs and the two packed record helpers aligned with `tools/contracts.py`. Both native modes bypass the inventory and write case outcomes. Use measured reports for release verification. |
 | [RustV contract tests](../docs/contract-tests.md) | `python3 tools/contracts.py --list` for the live inventory, `python3 tools/contracts.py compiler language --stage 2` for direct frontend and core-language cases, `python3 tests/contract_runner.py` for failure and replay behavior. Keep the offline guide in `tools/build_docs.py` and link to individual test sources so the manual can include them. |
 | Function values | `python3 tests/stages/library_functions.py` checks native programs, synchronous hosts, explicit callbacks in `no_std` exports and diagnostics. `tests/sdk/language_programs.py --web` includes the same program. |
 | Library signatures | `python3 tests/stages/library_catalog.py` checks function values across native modules and translates the synchronous engine references. `tests/stages/catalog_types.py` supplies concrete lengths, stream implementations and the shared `csv struct SampleRow` for generated examples. Use that record for `T:csv` and `T:csv+send` in both named calls and function references. Run `tests/stages/standard_labels.py`, `tests/stages/standard_records.py` and `tests/stages/library_types.py` with Python to exercise reordered calls, fields and type parameters. Add `--engine build/lantern-local/lantern-engine` to compile the engine checks with the pinned library. |
@@ -433,7 +435,7 @@ saves one synthetic project setting and reads the MCP status through
 `tests/stages/project/replies.rv`. Keep storage in the test directory.
 The relocated runner must also pass ordinary tests, run a library without
 a main, replay its channel selections and reject altered checkpoints. Use
-`python3 tests/stages/task_deadlines.py build/standalone-sdk/rustv` for 100
+`build/standalone-sdk/rustv run tests/programs/runtime/runner_support.rv tests/programs/runtime/clock_driver.rv -- . build/standalone-sdk/rustv` for 100
 replays per case, cancellation and the ready queue under virtual time.
 `python3 tools/contracts.py stdlib.replay_dispatch --stage 2 --cases 512`
 compiles the same timer, budget and replay sources without `shared-runtime`.
@@ -2164,7 +2166,7 @@ those hits. In measured builds, `sampled` ranges must be a subset of the
 preceding `covered` row for the same test and source. Keep `hits`,
 `trial_hits` and `trial_executed` optional in `tools/test_lab/model.rv`
 for unmeasured cases and older reports. Rebuild the three drivers and run
-`python3 tests/stages/test_coverage.py` and `python3 tests/contract_runner.py`
+`make check-test-coverage` and `python3 tests/contract_runner.py`
 when changing either output format.
 
 With `RUSTV_CONTRACT_PROBES=1`, the driver also summarizes trial
@@ -2603,7 +2605,7 @@ Keep the independent byte classifier in the test and compare the public
 API with the same engine linked directly. Replay `0` for the full byte
 table. Test the shared function dialog by searching for `core/regex/regex_rewrite.rv/_rewrite` in the exported report.
 Rebuild stage 0 after changing the emitter. Check ordinary LCOV with
-`python3 tests/stages/test_coverage.py` and live, saved and older results with
+`make check-test-coverage` and live, saved and older results with
 `python3 tests/test_lab.py --browser`.
 
 When changing the files embedded by `bootstrap/synchronous.rs`, update
@@ -5694,7 +5696,7 @@ Check the arity before subtracting one. Incrementing an unchecked index
 overflowed on the largest integer, unlike the seed's checked slice access.
 Reproduce with `python3 tools/contracts.py compiler.inference --replay 18446744073709551615`.
 
-`bootstrap/parser.rs`, `bootstrap/patterns.rs` and `bootstrap/cleanup.rs` allocate distinct arm probes for conditional blocks, selected match bodies and both propagation exits. The hit array in `bootstrap/test_hits.rs` counts each path at most once per case. `bootstrap/test_coverage.rs` groups decisions by source token, so multiple decisions on one line retain separate LCOV block numbers. Merge only resolved counters across workspace members. Preserve earlier reports if collection is incomplete. Run `python3 tests/stages/test_coverage.py` and `python3 tests/compiler/workspaces.py` for exact fractions, missed branches, line counts, package filters and output protection.
+`bootstrap/parser.rs`, `bootstrap/patterns.rs` and `bootstrap/cleanup.rs` allocate distinct arm probes for conditional blocks, selected match bodies and both propagation exits. The hit array in `bootstrap/test_hits.rs` counts each path at most once per case. `bootstrap/test_coverage.rs` groups decisions by source token, so multiple decisions on one line retain separate LCOV block numbers. Merge only resolved counters across workspace members. Preserve earlier reports if collection is incomplete. Run `make check-test-coverage` and `python3 tests/compiler/workspaces.py` for exact fractions, missed branches, line counts, package filters and output protection.
 
 
 ### Native application bundles
