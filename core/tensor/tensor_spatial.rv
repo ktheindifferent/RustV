@@ -372,7 +372,7 @@ type _Block3x3 = array<f32,8>;
 eq struct Image3x3(private int height, private int width, private int channels,
     private list<f32> samples, private bool valid);
 eq struct Kernel3x3(private int inputs, private int outputs,
-    private list<_Block3x3> blocks);
+    private list<_Block3x3> blocks, private int terms);
 
 // Prepare one HWC image for shape-preserving F32 cross-correlation.
 fn image3x3_f32(list<f32> samples, int height, int width, int channels) -> result<Image3x3> {
@@ -436,31 +436,83 @@ fn kernel3x3_f32(list<f32> weights, int inputs, int outputs, text layout) -> res
             push(blocks,row);
         }
     }
-    ok(Kernel3x3(inputs,outputs,blocks))
+    ok(Kernel3x3(inputs,outputs,blocks,0))
+}
+
+// A positive partition starts a new dot product at each bank and after
+// each group of terms within that bank. Zero restores the continuous sum.
+fn partition3x3_f32(Kernel3x3 bank, int terms) -> result<Kernel3x3> {
+    if terms>16_777_216 { return err("oversized filter partition"); }
+    ok(Kernel3x3(bank.inputs,bank.outputs,bank.blocks,terms))
+}
+
+// Give matrix clients the same cut points as the row kernel. The list
+// contains exclusive ends on the shared, flattened matrix dimension.
+fn kernel3x3_partitions_f32(list<Kernel3x3> filters) -> result<list<int>> {
+    if list_len(filters)==0 { return err("expected at least one filter bank"); }
+    let terms = filters[0].terms;
+    let outputs = filters[0].outputs;
+    let mut rows = 0;
+    let mut cuts = list<int>();
+    for bank in filters {
+        let next = rows+9*bank.inputs;
+        if bank.terms!=terms || bank.outputs!=outputs || next>16_777_216/outputs {
+            return err("incompatible or oversized matrix of filters");
+        }
+        if terms>0 {
+            while next-rows>terms {
+                rows += terms;
+                push(cuts,rows);
+            }
+            push(cuts,next);
+        }
+        rows = next;
+    }
+    if terms==0 { push(cuts,rows); }
+    ok(cuts)
 }
 
 // A one-column output has no neighboring lanes to compute. The
 // prepared row pitch is the output width plus five guard columns.
 fn _conv_column_f32(list<Image3x3> images, list<Kernel3x3> filters, list<f32> bias,
                     int first, int end) -> result<list<f32>> {
+    let terms = filters[0].terms;
     let mut pixels = list<f32>();
     for y in first..end {
         for block in 0..((list_len(bias)+7)/8) {
             let mut acc = array[0.0;8];
+            let mut total = array[0.0;8];
             for i in 0..list_len(images) {
                 let stride = filters[i].inputs;
                 let data = images[i].samples;
                 let weights = filters[i].blocks;
-                for dy in 0..3 {
-                    let row = (y+dy)*6*stride;
-                    let kernel = (block*9+dy*3)*stride;
-                    for j in 0..(3*stride) {
-                        let coeff = weights[kernel+j];
-                        let sample = data[row+j];
-                        for lane in 0..8 { acc[lane] += sample*coeff[lane]; }
+                let base = block*9*stride;
+                // A padded single column has zeros on both sides.
+                // Skip those products but still count their tap positions.
+                let skip = if images[i].valid { 0 } else { stride };
+                let mut from = 0;
+                while from<9*stride {
+                    let to = if terms==0 || terms>=9*stride-from { 9*stride } else { from+terms };
+                    for dy in 0..3 {
+                        let start = 3*dy*stride;
+                        let lo = if start+skip>from { start+skip } else { from };
+                        let hi = if start+3*stride-skip<to { start+3*stride-skip } else { to };
+                        if lo>=hi { continue; }
+                        let row = (y*6+dy*3)*stride;
+                        for j in lo..hi {
+                            let coeff = weights[base+j];
+                            let sample = data[row+j];
+                            for lane in 0..8 { acc[lane] += sample*coeff[lane]; }
+                        }
                     }
+                    if terms!=0 {
+                        for lane in 0..8 { total[lane] += acc[lane]; }
+                        acc = array[0.0;8];
+                    }
+                    from = to;
                 }
             }
+            if terms!=0 { acc = total; }
             for lane in 0..8 {
                 let channel = block*8+lane;
                 if channel>=list_len(bias) { break; }
@@ -487,12 +539,14 @@ fn conv3x3_rows_f32(list<Image3x3> images, list<Kernel3x3> filters, list<f32> bi
     }
     for i in 0..pairs {
         if images[i].width!=width || images[i].height!=height ||
-            images[i].channels!=filters[i].inputs || filters[i].outputs!=outputs {
-            return err("3x3 image, filter or bias dimensions do not match");
+            images[i].channels!=filters[i].inputs || filters[i].outputs!=outputs ||
+            filters[i].terms!=filters[0].terms {
+            return err("3x3 images, filters, partitions or bias do not match");
         }
     }
     for v in bias { if !math.finite(v) { return err("nonfinite convolution bias"); } }
     if width==1 { return _conv_column_f32(images,filters,bias,first,end); }
+    let terms = filters[0].terms;
     let groups = (outputs+7)/8;
     let mut pixels = list<f32>();
     let mut parts = [array[0.0;8];4*groups];
@@ -514,30 +568,105 @@ fn conv3x3_rows_f32(list<Image3x3> images, list<Kernel3x3> filters, list<f32> bi
                     let data = images[i].samples;
                     let weights = filters[i].blocks;
                     let base = block*9*stride;
-                    for dy in 0..3 {
-                        let row = ((y+dy)*(width+5)+x)*stride;
-                        let kernel = base+dy*3*stride;
-                        for j in 0..(3*stride) {
-                            let coeff = weights[kernel+j];
-                            let at = row+j;
-                            let v0 = data[at];
-                            let v1 = data[at+stride];
-                            let v2 = data[at+2*stride];
-                            let v3 = data[at+3*stride];
-                            for lane in 0..8 {
-                                let w = coeff[lane];
-                                a[lane] += v0*w;
-                                b[lane] += v1*w;
-                                c[lane] += v2*w;
-                                d[lane] += v3*w;
+                    let mut from = 0;
+                    while from<9*stride {
+                        let to = if terms==0 || terms>=9*stride-from { 9*stride } else { from+terms };
+                        for dy in 0..3 {
+                            let start = 3*dy*stride;
+                            let lo = if start>from { start } else { from };
+                            let hi = if start+3*stride<to { start+3*stride } else { to };
+                            if lo>=hi { continue; }
+                            // The tap index already includes dy*3*stride.
+                            let row = (y*(width+5)+x+dy*(width+2))*stride;
+                            let mut j = lo;
+                            // Take three successive taps in the same F32
+                            // order. A full kernel row ends on a triple.
+                            while j+2<hi {
+                                let w0 = weights[base+j];
+                                let x0 = row+j;
+                                let a0 = data[x0];
+                                let b0 = data[x0+stride];
+                                let c0 = data[x0+2*stride];
+                                let d0 = data[x0+3*stride];
+                                let w1 = weights[base+j+1];
+                                let x1 = row+j+1;
+                                let a1 = data[x1];
+                                let b1 = data[x1+stride];
+                                let c1 = data[x1+2*stride];
+                                let d1 = data[x1+3*stride];
+                                let w2 = weights[base+j+2];
+                                let x2 = row+j+2;
+                                let a2 = data[x2];
+                                let b2 = data[x2+stride];
+                                let c2 = data[x2+2*stride];
+                                let d2 = data[x2+3*stride];
+                                for lane in 0..8 {
+                                    a[lane] += a0*w0[lane];
+                                    b[lane] += b0*w0[lane];
+                                    c[lane] += c0*w0[lane];
+                                    d[lane] += d0*w0[lane];
+                                    a[lane] += a1*w1[lane];
+                                    b[lane] += b1*w1[lane];
+                                    c[lane] += c1*w1[lane];
+                                    d[lane] += d1*w1[lane];
+                                    a[lane] += a2*w2[lane];
+                                    b[lane] += b2*w2[lane];
+                                    c[lane] += c2*w2[lane];
+                                    d[lane] += d2*w2[lane];
+                                }
+                                j += 3;
+                            }
+                            // Only a partition inside a row needs a tail.
+                            while j<hi {
+                                let coeff = weights[base+j];
+                                let at = row+j;
+                                let v0 = data[at];
+                                let v1 = data[at+stride];
+                                let v2 = data[at+2*stride];
+                                let v3 = data[at+3*stride];
+                                for lane in 0..8 {
+                                    let w = coeff[lane];
+                                    a[lane] += v0*w;
+                                    b[lane] += v1*w;
+                                    c[lane] += v2*w;
+                                    d[lane] += v3*w;
+                                }
+                                j += 1;
                             }
                         }
+                        if terms!=0 {
+                            // Keep the running totals in the output blocks.
+                            // Each partial dot starts with fresh registers.
+                            if i!=0 || from!=0 {
+                                let prev_a = parts[block];
+                                let prev_b = parts[groups+block];
+                                let prev_c = parts[2*groups+block];
+                                let prev_d = parts[3*groups+block];
+                                for lane in 0..8 {
+                                    a[lane] += prev_a[lane];
+                                    b[lane] += prev_b[lane];
+                                    c[lane] += prev_c[lane];
+                                    d[lane] += prev_d[lane];
+                                }
+                            }
+                            parts[block] = a;
+                            parts[groups+block] = b;
+                            parts[2*groups+block] = c;
+                            parts[3*groups+block] = d;
+                            a = array[0.0;8];
+                            b = array[0.0;8];
+                            c = array[0.0;8];
+                            d = array[0.0;8];
+                        }
+                        from = to;
                     }
                 }
-                parts[block] = a;
-                parts[groups+block] = b;
-                parts[2*groups+block] = c;
-                parts[3*groups+block] = d;
+                if terms==0 {
+                    parts[block] = a;
+                    parts[groups+block] = b;
+                    parts[2*groups+block] = c;
+                    parts[3*groups+block] = d;
+                }
             }
             let count = if width-x<4 { width-x } else { 4 };
             for dx in 0..count {
@@ -590,7 +719,7 @@ fn _reverse3x3(Kernel3x3 filters) -> result<Kernel3x3> {
             }
         }
     }
-    ok(Kernel3x3(inputs,outputs,blocks))
+    ok(Kernel3x3(inputs,outputs,blocks,0))
 }
 
 // Differentiate one image and bank. For a sum of banks pass the same
@@ -720,6 +849,46 @@ fn _spline_weights(f64 x) -> (f64,f64,f64) {
     (x2*(x/6f64-0.25f64), x*(1f64-x2/3f64), x2*(x/6f64+0.25f64))
 }
 
+// Keep the polynomial evaluation in F32 for models trained with these
+// operations. Products and sums are rounded before the next operation.
+fn channel_spline_direct_f32(mut list<f32> samples, list<f32> slopes, f32 scale) -> result<list<f32>> {
+    let count = list_len(slopes);
+    if !_spline_dims(list_len(samples),count) || !math.finite(scale) {
+        return err("expected a finite scale and three slopes per channel");
+    }
+    for k in slopes { if !math.finite(k) { return err("nonfinite slope"); } }
+    let n = count/3;
+    let size = list_len(samples);
+    let mut start = 0;
+    while start<size {
+        let next = start+64*n;
+        let end = if next<size { next } else { size };
+        for c in 0..n {
+            let left = slopes[c];
+            let middle = slopes[n+c];
+            let right = slopes[2*n+c];
+            let mut i = start+c;
+            while i<end {
+                let x = samples[i]*scale;
+                let value = if x<=-1.0 {
+                    (-2.0/3.0)*(middle-1.5*left*x-0.875*left-0.125*right)
+                } else if x>=1.0 {
+                    (2.0/3.0)*(middle+1.5*right*x-0.125*left-0.875*right)
+                } else {
+                    let square = x*x;
+                    let cube = square*x;
+                    (-1.0/3.0)*(middle*cube-3.0*middle*x-0.5*(left+right)*cube+0.75*(left-right)*square)
+                };
+                if !math.finite(value) { return err("nonfinite spline value"); }
+                samples[i] = 0.0+value;
+                i += n;
+            }
+        }
+        start = end;
+    }
+    ok(samples)
+}
+
 // Apply a learned channel-wise cubic with affine tails outside [-1,1].
 // The three rows give the slope at -1, 0 and 1 in that order.
 fn channel_spline_f32(mut list<f32> samples, list<f32> slopes, f32 scale) -> result<list<f32>> {
@@ -847,19 +1016,50 @@ fn unfold3x3_rows_f32(list<Image3x3> images, int first, int end) -> result<Tenso
             return err("incompatible or oversized image windows");
         }
     }
+    if rows==1 {
+        // With one output pixel, the windows have no shared samples.
+        let mut cells = list<f64>();
+        for image in images {
+            for y in first..(end+2) {
+                let at = y*(width+5)*image.channels;
+                for k in at..(at+3*image.channels) { push(cells,math.widen(image.samples[k])); }
+            }
+        }
+        return ok(Tensor([1,columns],cells));
+    }
+    // Reuse two rows between adjacent windows. Widen each finite
+    // sample once, skipping the three spare columns of the row.
     let mut patches = list<f64>();
-    for y in first..end {
-        for x in 0..width {
-            for i in 0..list_len(images) {
-                let channels = images[i].channels;
-                for dy in 0..3 {
-                    let pos = ((y+dy)*(width+5)+x)*channels;
-                    for k in 0..(3*channels) { push(patches,math.widen(images[i].samples[pos+k])); }
+    let mut top = list<f64>();
+    let mut middle = list<f64>();
+    for y in first..(end+2) {
+        let mut bottom = list<f64>();
+        for image in images {
+            let samples = image.samples;
+            let start = y*(width+5)*image.channels;
+            let stop = start+(width+2)*image.channels;
+            for i in start..stop { push(bottom,math.widen(samples[i])); }
+        }
+        if y>=first+2 {
+            for x in 0..width {
+                let mut offset = 0;
+                for i in 0..list_len(images) {
+                    let channels = images[i].channels;
+                    let at = offset+x*channels;
+                    let stop = at+3*channels;
+                    list_extend(patches,top[at..stop]);
+                    list_extend(patches,middle[at..stop]);
+                    list_extend(patches,bottom[at..stop]);
+                    offset += (width+2)*channels;
                 }
             }
         }
+        top = middle;
+        middle = bottom;
     }
-    create([rows,columns],patches)
+    // All rows were checked when the images were prepared. Widening
+    // preserves finite values and the shape check bounds the result.
+    ok(Tensor([rows,columns],patches))
 }
 
 // Round a tensor to F32, then add a bias along the last axis.

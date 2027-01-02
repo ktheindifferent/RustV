@@ -1011,6 +1011,84 @@ fn test_tensor_probability_limits() -> result<unit> {
     })
 }
 
+// The same taps have different F32 results when the final 1.0 rounds
+// into the large negative term before cancellation.
+fn test_tensor_f32_partitions() -> result<unit> {
+    let image = t.valid_image3x3_f32([1.0;9],3,3,1)?;
+    let plain = t.kernel3x3_f32([33554432.0,0.0,-33554432.0,1.0,0.0,0.0,0.0,0.0,0.0],1,1,"HWIO")?;
+    let pairs = t.partition3x3_f32(plain,2)?;
+    test.equal(t.conv3x3_rows_f32([image],[plain],[3.0],0,1)?,[4.0]);
+    test.equal(t.conv3x3_rows_f32([image],[pairs],[3.0],0,1)?,[3.0]);
+    test.equal(t.partition3x3_f32(pairs,0)?,plain);
+    test.equal(t.kernel3x3_partitions_f32([plain,plain])?,[18]);
+    test.equal(t.kernel3x3_partitions_f32([pairs,pairs])?,[2,4,6,8,9,11,13,15,17,18]);
+    test.expect(is_err(t.partition3x3_f32(plain,~0)),"oversized block");
+    test.expect(is_err(t.kernel3x3_partitions_f32([])),"empty banks");
+    test.expect(is_err(t.kernel3x3_partitions_f32([pairs,plain])),"mixed partitions");
+    test.expect(is_err(t.conv3x3_rows_f32([image,image],[pairs,plain],[0.0],0,1)),"mixed filters");
+    trials(|n| {
+        let w = 1+draw(n,0)%6;
+        let channels = if n%8==0 { 32 } else { 1+draw(n,1)%4 };
+        let outputs = 1+draw(n,2)%10;
+        let step = if channels==32 { 256 } else { 1+draw(n,3)%40 };
+        let data = [for k in 0..(4*(w+2)*channels) { math.from_int(draw(n,4+k)%99)/47.0-1.0 }];
+        let weights = [for k in 0..(9*channels*outputs) { math.from_int(draw(n,1500+k)%89)/31.0-1.5 }];
+        let src = t.valid_image3x3_f32(data,4,w+2,channels)?;
+        let kernel = t.partition3x3_f32(t.kernel3x3_f32(weights,channels,outputs,"HWIO")?,step)?;
+        let filters = [kernel,kernel];
+        let cuts = t.kernel3x3_partitions_f32(filters)?;
+        let bias = [0.125;outputs];
+        let got = t.conv3x3_rows_f32([src,src],filters,bias,1,2)?;
+        for x in 0..w {
+            for c in 0..outputs {
+                let mut sum = 0.0;
+                let mut first = 0;
+                for end in cuts {
+                    let mut part = 0.0;
+                    for k in first..end {
+                        let tap = k%(9*channels);
+                        let dy = tap/(3*channels);
+                        let index = ((1+dy)*(w+2)+x)*channels+tap%(3*channels);
+                        part += data[index]*weights[tap*outputs+c];
+                    }
+                    sum += part;
+                    first = end;
+                }
+                test.equal(first,18*channels);
+                test.equal(math.bits(got[x*outputs+c]),math.bits(sum+bias[c]));
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_tensor_f32_direct_spline() -> result<unit> {
+    let points = [-6.0,-4.0,-3.75,-0.125,0.0,0.99,2.0,3.75,4.0,4.25,9.125];
+    let slopes = [0.7,1.2,-0.3];
+    let expected = [0xbfbbbbbc,0xbf8eeef0,0xbf88f801,0xbd1a8ef0,0,0x3e8da2c0,
+                    0x3efddddf,0x3f217002,0x3f1ddddf,0x3f191113,0x3e6dddde];
+    let result = t.channel_spline_direct_f32(points,slopes,0.25)?;
+    test.equal([for x in result { math.bits(x) }],expected);
+    test.expect(is_err(t.channel_spline_direct_f32(points,[],1.0)),"no slopes");
+    test.expect(is_err(t.channel_spline_direct_f32(points,[1.0;6],1.0)),"partial group");
+    test.expect(is_err(t.channel_spline_direct_f32(points,slopes,math.from_bits(0x7fc00001))),"invalid scale");
+    test.expect(is_err(t.channel_spline_direct_f32([1.0],[math.from_bits(0x7fc00001),1.0,1.0],1.0)),"invalid slope");
+    test.expect(is_err(t.channel_spline_direct_f32([math.from_bits(0x7fc00001)],slopes,1.0)),"invalid sample");
+    test.expect(is_err(t.channel_spline_direct_f32([0.5],[3.0e38;3],1.0)),"intermediate overflow");
+    trials(|n| {
+        let count = 1+draw(n,0)%7;
+        let size = count*(62+draw(n,1)%6);
+        let samples = [for k in 0..size { points[draw(n,k+2)%list_len(points)] }];
+        let curve = [for k in 0..(3*count) { math.from_int(draw(n,k+480)%67)/23.0-1.2 }];
+        let values = t.channel_spline_direct_f32(samples,curve,0.25)?;
+        let wide = t.channel_spline_f32(samples,curve,0.25)?;
+        for k in 0..size {
+            test.expect(math.abs(values[k]-wide[k])<0.000002,"spline on either side of stripe");
+        }
+        ok(())
+    })
+}
+
 // Use the general F64 convolution as a reference. Small integer taps
 // make differences in any axis or in border handling exactly observable.
 fn test_tensor_f32_rows() -> result<unit> {
@@ -1325,6 +1403,25 @@ fn test_tensor_f32_matrix() -> result<unit> {
         let kernel = t.kernel3x3_matrix_f32([bank])?;
         test.equal(t.add_bias_f32(t.matmul(patches,kernel)?,offset)?,
                    t.conv3x3_rows_f32([frame],[bank],offset,first,end)?);
+        // Mix a padded input with a complete-window input. Inspect
+        // each tap of a second, five-channel image independently.
+        let source = [for i in 0..((height+2)*(width+2)*5) { math.from_int(i)+0.125 }];
+        let valid = t.valid_image3x3_f32(source,height+2,width+2,5)?;
+        let paired = t.unfold3x3_rows_f32([frame,valid],first,end)?;
+        let columns = 9*(inputs+5);
+        test.equal(t.shape(paired),[(end-first)*width,columns]);
+        let whole = t.data(paired);
+        let left = t.data(patches);
+        for row in 0..((end-first)*width) {
+            let pos = row*columns;
+            let start = row*9*inputs;
+            test.equal(whole[pos..pos+9*inputs],left[start..start+9*inputs]);
+            for dy in 0..3 {
+                let base = ((first+row/width+dy)*(width+2)+row%width)*5;
+                let at = pos+9*inputs+dy*15;
+                for j in 0..15 { test.equal(whole[at+j],math.widen(source[base+j])); }
+            }
+        }
         ok(())
     })
 }
