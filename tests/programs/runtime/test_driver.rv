@@ -491,6 +491,19 @@ fn native_contracts(path lab, path driver) -> result<unit> {
         "2 passed, 0 failed");
     test.contains(invoke(lab, root, ["--contracts", "lantern.movement", "walk", "--driver", name], "")?,
         "1 passed, 0 failed");
+    // A direct repository run should give the same input hint as an
+    // application test, including when an assertion interrupts the check.
+    fs.replace_text(fs.join(root, "tests/contracts/support.rv"),
+        fs.read_text_bounded(path("tests/contracts/support.rv"), 65536)?)?;
+    fs.replace_text(fs.join(root, "tests/contracts/lantern/failing.rv"),
+        "use std test;\nfn test_limit() -> result<unit> {\n" +
+        "    trials(|n| { test.not_equal(n, 255); ok(()) })\n}\n")?;
+    for (target, option, value) in [("generated", "--cases", "1"), ("again", "--replay", "255")] {
+        let failure = invoke(lab, root, ["--contracts", "lantern.failing", target, "--driver", name,
+            option, value], "Project tests failed")?;
+        test.contains(failure, "failing.rv:3:");
+        test.contains(failure, "replay with --replay 255");
+    }
     let results = path_text(fs.join(root, "packed"))?;
     let packed = invoke(lab, fs.canonical(path("."))?,
         ["--contracts", "language.packed", results, "--driver", name, "--timeout-ms", "120000",

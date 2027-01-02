@@ -1272,7 +1272,10 @@ in sync with the independent input oracle in `tools/contracts.py`.
 `test.trial_inputs` interprets the existing `RUSTV_SEED`, `RUSTV_CASES`,
 `RUSTV_REPLAY`, `RUSTV_FROM_DRAW` and `RUSTV_FROM_INPUT` settings. The
 contract harness keeps trial markers in `tests/contracts/support.rv`
-for measured reports. It delegates to the SDK generators and
+for measured reports. Its `trials` helper calls `test.trials` directly
+unless `RUSTV_TRIAL_TRACE=1`. This gives untraced assertions an input
+hint without printing every successful draw. Explicit batches still
+use `trial_group`. The harness delegates to the SDK generators and
 `tools/contract_kernels.py` reads the same fixed probes from the core source.
 
 For `test.trials` the SDK adapter wraps each poll of the callback in a

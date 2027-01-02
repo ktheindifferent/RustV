@@ -80,7 +80,9 @@ The [Lantern suites](../tests/contracts/lantern/README.md) use an SDK with the L
 
 For a library run choose one of `stdlib.test`, `stdlib.clock_virtual`, `stdlib.bytes`, `stdlib.encoding`, `stdlib.forms`, `stdlib.webapp`, `stdlib.physics` or `stdlib.tween`. Test Lab prepares private text and binary fixtures for `stdlib.test`, including a symbolic link on POSIX systems using `ln`. It enables virtual time for `stdlib.clock_virtual`. Other library suites can need platform adapters, host services or specialized fixtures. Use the repository runner for those checks.
 
-Both modes accept the [trial options](toolchain.md#replay-a-generated-input) `--seed`, `--cases` and `--replay`. They collect case results without starting the live server, loading the repository catalog or running Python. Building RustV from source, measuring SDK execution and validating the release inventory still use repository tooling including Python. Use the measured runner when you need trial hits or release evidence.
+Both modes accept the [trial options](toolchain.md#replay-a-generated-input) `--seed`, `--cases` and `--replay`. In a contract using `trials`, a failed assertion or returned error identifies the input. Add the reported `--replay` argument and choose a new report directory to run that input again.
+
+These commands collect case results without starting the live server, loading the repository catalog or running Python. Building RustV from source, measuring SDK execution and validating the release inventory still use repository tooling including Python. Use the measured runner when you need trial hits or release evidence.
 
 ## Use Test Lab
 
