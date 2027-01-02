@@ -32,6 +32,7 @@ fn test_mov_read() -> result<unit> {
     test.equal((end.start,end.end),(99,170));
     trials(|seed| {
         test.expect(is_err(mov.parse(file[..seed%749],true)),"truncated movie");
+        test.expect(is_err(mov.atom(file[28..36],28,36+seed%40)),"truncated media payload");
         let offset = seed%28;
         test.expect(is_err(mov.index(file[76..],37+offset,76,false)),"bad lower bound");
         test.expect(is_err(mov.index(file[76..],36,75-offset,false)),"bad upper bound");
@@ -169,7 +170,10 @@ fn test_mov_limits() -> result<unit> {
         let mut changed = index;
         let pos = [0,8,116][seed%3];
         changed[pos] = 128+seed%128;
+        test.expect(is_err(mov.atom(changed[pos..pos+8],pos,bytes.len(index))),"oversized header");
         test.expect(is_err(mov.index(changed,start,start+10,true)),"oversized atom");
+        let partial = mov.Chunk("audio",4*(seed%4096)+1+seed%3);
+        test.expect(is_err(mov.envelope("mov",video,pcm,[frame,partial])),"partial PCM sample");
         ok(())
     })
 }
