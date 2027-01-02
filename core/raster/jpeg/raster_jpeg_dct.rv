@@ -6,32 +6,39 @@ use native;
 
 // Convert a zigzag position to a row-major coefficient index.
 fn _j_zig(int index) -> int {
-    let order = array[
-        0, 1, 8, 16, 9, 2, 3, 10,
-        17, 24, 32, 25, 18, 11, 4, 5,
-        12, 19, 26, 33, 40, 48, 41, 34,
-        27, 20, 13, 6, 7, 14, 21, 28,
-        35, 42, 49, 56, 57, 50, 43, 36,
-        29, 22, 15, 23, 30, 37, 44, 51,
-        58, 59, 52, 45, 38, 31, 39, 46,
-        53, 60, 61, 54, 47, 55, 62, 63
-    ];
-    order[index]
+    // Each entry fits in a byte. The scan visits all 64 positions.
+    let order = hex"000108100902030a11182019120b04050c131a21283029221b140d06070e151c232a313839322b241d160f171e252c333a3b342d261f272e353c3d362f373e3f";
+    native.u8(order, index)
 }
 
-// Fetch a fixed-point basis coefficient for the cosine transform.
-fn _j_basis(int index) -> i64 {
-    let basis = array[
-        5793i64, 8035i64, 7568i64, 6811i64, 5793i64, 4551i64, 3135i64, 1598i64,
-        5793i64, 6811i64, 3135i64, -1598i64, -5793i64, -8035i64, -7568i64, -4551i64,
-        5793i64, 4551i64, -3135i64, -8035i64, -5793i64, 1598i64, 7568i64, 6811i64,
-        5793i64, 1598i64, -7568i64, -4551i64, 5793i64, 6811i64, -3135i64, -8035i64,
-        5793i64, -1598i64, -7568i64, 4551i64, 5793i64, -6811i64, -3135i64, 8035i64,
-        5793i64, -4551i64, -3135i64, 8035i64, -5793i64, -1598i64, 7568i64, -6811i64,
-        5793i64, -6811i64, 3135i64, 1598i64, -5793i64, 8035i64, -7568i64, 4551i64,
-        5793i64, -8035i64, 7568i64, -6811i64, 5793i64, -4551i64, 3135i64, -1598i64
-    ];
-    basis[index]
+// Pair opposite samples. The even frequencies have identical weights
+// in each pair. The odd weights have opposite signs and form a symmetric
+// four-by-four matrix, so both directions use the same odd transform.
+fn _j_odd(i64 x, i64 y, i64 z, i64 w) -> array<i64, 4> {
+    // Through the first inverse pass each value is bounded by
+    // 32768 * 65535 * 8 * 8192 < 2^47. A sign extension from 48 bits
+    // preserves the complete value and bounds the products below.
+    let a = (x << 16) >> 16;
+    let b = (y << 16) >> 16;
+    let c = (z << 16) >> 16;
+    let d = (w << 16) >> 16;
+    array[
+        8035i64 * a + 6811i64 * b + 4551i64 * c + 1598i64 * d,
+        6811i64 * a - 1598i64 * b - 8035i64 * c - 4551i64 * d,
+        4551i64 * a - 8035i64 * b + 1598i64 * c + 6811i64 * d,
+        1598i64 * a - 4551i64 * b + 6811i64 * c - 8035i64 * d
+    ]
+}
+
+// Invert one row without an intermediate shift or any rounding.
+fn _j_inverse_row(array<i64, 8> c) -> array<i64, 8> {
+    let a = 5793i64 * (c[0] + c[4]);
+    let b = 5793i64 * (c[0] - c[4]);
+    let d = 7568i64 * c[2] + 3135i64 * c[6];
+    let e = 3135i64 * c[2] - 7568i64 * c[6];
+    let odd = _j_odd(c[1], c[3], c[5], c[7]);
+    array[a + d + odd[0], b + e + odd[1], b - e + odd[2], a - d + odd[3],
+        a - d - odd[3], b - e - odd[2], b + e - odd[1], a + d - odd[0]]
 }
 
 // Clamp a signed sample to the byte range.
@@ -44,35 +51,57 @@ fn _j_idct(native.View block, native.View state, int q, native.Buffer out, int s
     let mut coeff = array[0i64; 64];
     let mut temp = array[0i64; 64];
     let mut constant = true;
-    for i in 0..64 {
+    // Most quantized blocks have a long zero suffix. Only skip
+    // complete groups of four coefficients inside the supplied block.
+    let mut end = 64;
+    if native.length(block) >= 128 {
+        while end > 4 && native.u64(block, 2 * end - 8) == 0 {
+            end -= 4;
+        }
+    }
+    for i in 0..end {
         let value = native.i16(block, i * 2);
-        if value == 0i64 { continue; }
-        if i > 0 { constant = false; }
+        if value == 0i64 {
+            continue;
+        }
+        if i > 0 {
+            constant = false;
+        }
         coeff[_j_zig(i)] = value * bit_cast::<i64>(native.u16(state, q + i * 2));
     }
     if constant {
         native.fill_u8(out, start, 64, _j_byte(128i64 + ((coeff[0] + 4i64) >> 3)));
         return;
     }
+    // Store the first pass transposed for contiguous columns.
     for v in 0..8 {
         let at = v * 8;
+        let mut values = array[0i64; 8];
         let mut empty = true;
-        for u in 1..8 {
-            if coeff[at + u] != 0i64 { empty = false; break; }
-        }
-        for x in 0..8 {
-            let mut sum = coeff[at] * _j_basis(0);
-            if !empty {
-                for u in 1..8 { sum += _j_basis(x * 8 + u) * coeff[at + u]; }
+        for u in 0..8 {
+            values[u] = coeff[at + u];
+            if u > 0 && values[u] != 0i64 {
+                empty = false;
             }
-            temp[at + x] = sum;
+        }
+        let row = if empty {
+            array[5793i64 * values[0]; 8]
+        } else {
+            _j_inverse_row(values)
+        };
+        for x in 0..8 {
+            temp[8 * x + v] = row[x];
         }
     }
-    for y in 0..8 {
-        for x in 0..8 {
-            let mut sum = 134217728i64;
-            for v in 0..8 { sum += _j_basis(y * 8 + v) * temp[v * 8 + x]; }
-            native.put_u8(out, start + y * 8 + x, _j_byte(128i64 + (sum >> 28)));
+    for x in 0..8 {
+        let mut values = array[0i64; 8];
+        for v in 0..8 {
+            values[v] = temp[8 * x + v];
+        }
+        let column = _j_inverse_row(values);
+        for y in 0..8 {
+            let value = (column[y] + 134217728i64) >> 28;
+            native.put_u8(out, start + 8 * y + x, _j_byte(128i64 + value));
         }
     }
 }
