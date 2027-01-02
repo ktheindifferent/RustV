@@ -168,6 +168,7 @@ SDK_GUIDES := $(PROJECT_NOTICES) core/color/LICENSE.color.txt core/math/LICENSE.
     examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
 SDK_GUIDES += $(wildcard examples/lantern/*.rvat)
 SDK_GUIDES += examples/testing/RustV.toml examples/testing/README.md examples/testing/lib.rv examples/testing/score_test.rv
+SDK_GUIDES += tools/test_lab_cli.rv tools/test_lab/contract_run.rv tools/test_lab/project.rv tools/test_lab/project.html
 SDK_GUIDES += docs/assets/mark.svg tools/ide/rustv-studio.svg docs/assets/logos/README.md $(wildcard docs/assets/logos/*.svg)
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv \

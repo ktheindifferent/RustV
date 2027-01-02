@@ -37,22 +37,30 @@ and rerun the check.
 
 ## Run a project without Python
 
-With a matching RustV SDK already on `PATH`, you can build and run Test Lab without Python. Start at the repository root. The first command creates a directory for your tools and reports.
+From the root of a portable or Linux SDK built from **0.1.0-dev**, try the included [game score example](../examples/testing/README.md). This uses the SDK’s own copy of Test Lab. No source checkout, web server or Python installation is needed.
+
+```sh
+./rustv run tools/test_lab -- --project scores --driver ./rustv examples/testing
+```
+
+On Windows use `.\rustv.exe` in both places. Open `scores/index.html` to review the five tests. To run a different application, replace `examples/testing` with the path to its project and choose a new report directory.
+
+For repeated runs, build Test Lab once. Start at the SDK or repository root with the matching `rustv` on `PATH`. The resulting executable includes its report template. You can copy it to another project and use `--driver rustv .` there.
 
 ```sh
 mkdir -p build
-rustv build tools/test_lab/*.rv -o build/test-lab
-build/test-lab --project build/project-tests --driver rustv tests/programs/runtime/test_suite.rv
+rustv build tools/test_lab -o build/test-lab
+build/test-lab --project build/project-tests --driver rustv examples/testing
 ```
 
-When building the SDK from source, `make build/contracts/test-lab` also builds the local compiler. Use that compiler by default or select another stage to run the same tests.
+The SDK includes the direct commands. The source repository also has the live dashboard and release checks. From a checkout, `make build/contracts/test-lab` builds the local compiler and Test Lab. Use that compiler by default or select another stage.
 
 ```sh
 build/contracts/test-lab --project build/local-tests tests/programs/runtime/test_suite.rv
 build/contracts/test-lab --project build/byte-tests --driver build/rustv2 tests/contracts/support.rv tests/contracts/language/mutations.rv
 ```
 
-For your own project, replace the sources with a project directory. The form is `test-lab --project NEW_DIRECTORY [--driver PROGRAM] [TEST OPTIONS...]`. The default driver is `build/rustv1`. A copied Test Lab binary can run from another directory with `--driver rustv` on the SDK path. Supply ordinary test arguments such as `--workspace`, `--filter`, `--virtual-time` and `--timeout-ms 30000`. Test Lab supplies `--report` itself.
+The form is `test-lab --project NEW_DIRECTORY [--driver PROGRAM] [TEST OPTIONS...]`. The default driver is `build/rustv1`. Supply ordinary test arguments such as `--workspace`, `--filter`, `--virtual-time` and `--timeout-ms 30000`. Test Lab supplies `--report` itself.
 
 Open `index.html` in the new directory to search names, packages and files or show only failures and timeouts. The adjacent `results.json` is the [runner report](toolchain.md#limit-a-test-and-save-results). Point a CI test reporter at `junit.xml` in the same directory. The XML gives each case its package, file, line and duration in seconds. A failed test is a failure, a timeout is an error and a driver failure after every case passes adds a separate `rustv test` error, for example when coverage falls below a threshold.
 

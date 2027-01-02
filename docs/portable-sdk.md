@@ -37,6 +37,13 @@ archive by hand, open a terminal in its directory and use `./rustv1` or
 and run the included greeting. Open `site/index.html` to edit a lesson
 offline, or [make a Lantern game](#module-coverage).
 
+Kits built from **0.1.0-dev** include a [tested score route](../examples/testing/README.md)
+and [Test Lab’s offline runner](contract-tests.md#run-a-project-without-python).
+From the kit directory run `./rustv test examples/testing`. To save searchable
+HTML, JSON and JUnit XML together, run
+`./rustv run tools/test_lab -- --project scores --driver ./rustv examples/testing`.
+On Windows replace each `./rustv` with `.\rustv.exe`.
+
 For text programs, [`rustv web --console --playground`](cli.md#export-a-console-program)
 uses the included manual to produce an offline HTML console. To compile
 a program, install the console component.

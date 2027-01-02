@@ -15,6 +15,7 @@ import tempfile
 import zipfile
 from release_sources import backend_inventory
 from check_staged_sdk import check_package
+from sdk_packages import testing_sources
 import lantern_package
 import rustv_sdl
 
@@ -54,8 +55,7 @@ for folder in (root / "docs/tutorials", root / "examples", root / "examples/ardu
 for example in (root / "examples/ai").glob("*"):
     if example.suffix in (".rv", ".safetensors", ".json"):
         files[str(example.relative_to(root))] = example
-for name in ("RustV.toml", "README.md", "lib.rv", "score_test.rv"):
-    files["examples/testing/" + name] = root / "examples/testing" / name
+files.update(testing_sources())
 for schema in (root / "examples/os").glob("*.rvp"):
     files[str(schema.relative_to(root))] = schema
 for example in (root / "examples/embedded").glob("*"):

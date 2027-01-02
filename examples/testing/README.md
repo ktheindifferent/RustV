@@ -38,7 +38,12 @@ successful match missing its declared `name` parameter. Review those
 assumptions when changing the route. A passing threshold alone cannot
 tell you whether the test checked the right score.
 
-Use `--report scores.json` to save case results in a new file. With
-a built Test Lab, run `test-lab --project scores --driver rustv examples/testing`
-to also get a searchable page and a JUnit report. Choose a fresh
-directory for each run.
+Use `--report scores.json` to save case results in a new file. To get
+a searchable page and JUnit XML as well, run this from the checkout or
+SDK root with `rustv` on your path.
+
+```sh
+rustv run tools/test_lab -- --project scores --driver rustv examples/testing
+```
+
+Open `scores/index.html`. Choose a fresh directory for each run.

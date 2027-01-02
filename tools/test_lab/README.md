@@ -9,10 +9,15 @@ build once with a matching SDK from the checkout root.
 
 ```sh
 mkdir -p build
-rustv build tools/test_lab/*.rv -o build/test-lab
+rustv build tools/test_lab -o build/test-lab
 build/test-lab --list-contracts
 build/test-lab --project build/project-tests --driver rustv tests/programs/runtime/test_suite.rv
 ```
+
+Portable and Linux SDKs ship the [command entry point](../test_lab_cli.rv)
+as `tools/test_lab/main.rv` with `project.rv`, `contract_run.rv` and
+`project.html`. The same build command works there. Run `--project` on
+your own code or use the contract commands from a RustV checkout.
 
 - [`project.rv`](project.rv) runs [ordinary RustV suites](../../docs/contract-tests.md#run-a-project-without-python) before the catalog loads. It validates the driver report and publishes the JSON, JUnit XML and a searchable [offline page](project.html).
 - [`contract_run.rv`](contract_run.rv) lists and selects [compiler, language, Lantern and library contracts](../../docs/contract-tests.md#run-rustv-contracts-without-python) for the same offline report. It stages relative source names, prepares fixtures and gives generated programs the selected driver. Run `--list-contracts stdlib` to see the supported library suites in this checkout.
