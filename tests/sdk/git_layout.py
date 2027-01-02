@@ -116,6 +116,17 @@ def main():
         node += declaration(private.with_name("commit_graph.h"), "typedef struct git_commit_graph_entry {", "} git_commit_graph_entry;")
         node += "typedef git_commit_list CommitLink;\ntypedef git_commit_graph_entry GraphEntry;\n"
         source += (ROOT / "stdlib/git_driver/commit_list.rv").read_text(encoding="utf-8")
+        graph = private.with_name("commit_graph.h")
+        node += "#include <stdbool.h>\n#include <git2/sys/commit_graph.h>\n"
+        node += "typedef struct git_str git_str;\n#define GIT_HASH_SHA1_SIZE GIT_OID_SHA1_SIZE\n"
+        node += declaration(util / "str.h", "struct git_str {", "\n};")
+        mapping = declaration(util / "map.h", "typedef struct { /* memory mapped buffer", "} git_map;")
+        node += mapping.replace("#ifdef GIT_WIN32", "#ifdef _WIN32").replace("HANDLE fmh", "void *fmh")
+        node += declaration(graph, "typedef struct git_commit_graph_file {", "} git_commit_graph_file;")
+        node += declaration(graph, "struct git_commit_graph {", "\n};")
+        node += ("typedef git_map GraphMap;\ntypedef git_commit_graph_file GraphFile;\n"
+                 "typedef git_commit_graph CommitGraph;\ntypedef git_commit_graph_writer_options GraphOptions;\n")
+        source += (ROOT / "stdlib/git_driver/commit_graph.rv").read_text(encoding="utf-8")
 
 
 

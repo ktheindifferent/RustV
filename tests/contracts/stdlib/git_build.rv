@@ -5,7 +5,7 @@ use std bytes as buf;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c","annotated_commit.c","commit_list.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c","annotated_commit.c","commit_list.c","commit_graph.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -234,6 +234,27 @@ fn test_git_build_options() -> result<unit> {
                      "git_commit_list_free=rustv_git_commit_list_free",
                      "git_commit_list_pop=rustv_git_commit_list_pop",
                      "git_commit_list_parse=rustv_git_commit_list_parse",
+                     "git_commit_graph_file_parse=rustv_git_commit_graph_file_parse",
+                     "git_commit_graph_file_close=rustv_git_commit_graph_file_close",
+                     "git_commit_graph_file_free=rustv_git_commit_graph_file_free",
+                     "git_commit_graph_file_open=rustv_git_commit_graph_file_open",
+                     "git_commit_graph_free=rustv_git_commit_graph_free",
+                     "git_commit_graph_get_file=rustv_git_commit_graph_get_file",
+                     "git_commit_graph_new=rustv_git_commit_graph_new",
+                     "git_commit_graph_validate=rustv_git_commit_graph_validate",
+                     "git_commit_graph_open=rustv_git_commit_graph_open",
+                     "git_commit_graph_file_needs_refresh=rustv_git_commit_graph_file_needs_refresh",
+                     "git_commit_graph_refresh=rustv_git_commit_graph_refresh",
+                     "git_commit_graph_entry_find=rustv_git_commit_graph_entry_find",
+                     "git_commit_graph_entry_parent=rustv_git_commit_graph_entry_parent",
+                     "git_commit_graph_writer_options_init=rustv_git_commit_graph_writer_options_init",
+                     "git_commit_graph_writer_new=rustv_git_commit_graph_writer_new",
+                     "git_commit_graph_writer_free=rustv_git_commit_graph_writer_free",
+                     "git_commit_graph_writer_add_index_file=rustv_git_commit_graph_writer_add_index_file",
+                     "git_commit_graph_writer_add_revwalk=rustv_git_commit_graph_writer_add_revwalk",
+                     "git_commit_graph__writer_dump=rustv_git_commit_graph__writer_dump",
+                     "git_commit_graph_writer_dump=rustv_git_commit_graph_writer_dump",
+                     "git_commit_graph_writer_commit=rustv_git_commit_graph_writer_commit",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -2202,6 +2223,181 @@ fn test_git_build_commit_quick() -> result<unit> {
         test.equal(stamp,-576i64);
         test.equal(count,n%10);
         test.equal(seen,count);
+        ok(())
+    })
+}
+
+// Feed exact network-order words to the reader. A graph can include
+// corrected generation dates without changing its ordinary row layout.
+fn test_git_build_graph_layout() -> result<unit> {
+    let mut header=[0x43475048,1,1,4,0x4f494446,68,0x4f49444c,1092,
+                    0x43444154,1132,0x47444132,1204];
+    let data=[0,4,5,6,8,12,20,24,32,36,44,48];
+    for extra in [0x47444132,0x47444f32,0x42494458,0x42444154,0x45444745] {
+        header[10]=extra;
+        let layout=_git_graph_layout(1232,|offset,width| {
+            for i in 0..12 { if data[i]==offset { return header[i]; } }
+            if offset==1088 { 2 } else { 0 }
+        },|prev,current| current==1092 || prev+20==current);
+        let slots=if extra==0x45444745 { 2 } else { 0 };
+        test.equal(layout,ok(_GitGraphLayout(68,2,1092,1132,if slots==0 { 0 } else { 1204 },slots)));
+    }
+    for bad in 0..18 {
+        let failure=_git_graph_layout(if bad==0 { 27 } else if bad==1 { 40 } else { 1232 },|offset,width| {
+            if bad==2 && offset==0 { return 0; }
+            if bad==3 && offset==4 { return 2; }
+            if bad==4 && offset==5 { return 2; }
+            if bad==5 && offset==6 { return 0; }
+            if bad==6 && offset==12 { return 67; }
+            if bad==7 && offset==48 { return 1212; }
+            if bad==8 && offset==8 { return 0; }
+            if bad==9 && offset==8 { return 0x42494458; }
+            if bad==10 && offset==24 { return 68; }
+            if bad==11 && offset==24 { return 1091; }
+            if bad==12 && offset==68 { return 3; }
+            if bad==13 && offset==36 { return 1131; }
+            if bad==14 && offset==48 { return 1200; }
+            if bad==15 && offset==20 { return 0x47444f32; }
+            if bad==16 && offset==32 { return 0x47444f32; }
+            for i in 0..12 { if data[i]==offset { return header[i]; } }
+            if offset==1088 { 2 } else { 0 }
+        },|prev,current| bad!=17);
+        test.expect(is_err(failure),"invalid graph chunk");
+    }
+    trials(|n| {
+        let count=1+n%47;
+        let slots=1+(n>>8)%11;
+        let start=1092+count*20;
+        let tail=start+count*36;
+        let size=tail+slots*4+20;
+        let parts=[0x43475048,1,1,4,0x4f494446,68,0x4f49444c,1092,
+                   0x43444154,start,0x45444745,tail];
+        for length in [size,size-1] {
+            let actual=_git_graph_layout(length,|offset,width| {
+                for i in 0..12 { if data[i]==offset { return parts[i]; } }
+                if offset==1088 { count } else { 0 }
+            },|prior,current| current==1092 || prior+20==current);
+            if length==size {
+                test.equal(actual,ok(_GitGraphLayout(68,count,1092,start,tail,slots)));
+            } else { test.expect(is_err(actual),"partial extra parent"); }
+        }
+        ok(())
+    })
+}
+
+// Visit a branch over a shared ancestor, a merge and an octopus merge.
+// A folded duplicate must not shift any parent or offset.
+fn test_git_build_graph_writer() -> result<unit> {
+    let root=b"bbbbbbbbbbbbbbbbbbbb";
+    let left=b"cccccccccccccccccccc";
+    let right=b"aaaaaaaaaaaaaaaaaaaa";
+    let both=b"dddddddddddddddddddd";
+    let head=b"eeeeeeeeeeeeeeeeeeee";
+    let tree=b"ffffffffffffffffffff";
+    let start=_GitGraphCommit(root,tree,1,[]);
+    let a=_GitGraphCommit(left,tree,5,[root]);
+    let b=_GitGraphCommit(right,tree,7,[root]);
+    let join=_GitGraphCommit(both,tree,8,[left,right]);
+    let mut writes=0;
+    test.equal(_git_graph_write([join,a,start],|part| { writes+=1; }),err(right));
+    test.equal(_git_graph_write([_GitGraphCommit(b"",tree,3,[])],|part| { writes+=1; }),err(b""));
+    test.equal(_git_graph_write([_GitGraphCommit(root,b"",3,[])],|part| { writes+=1; }),err(b""));
+    test.equal(_git_graph_write([_GitGraphCommit(root,tree,4,[root])],|part| { writes+=1; }),err(b""));
+    test.equal(writes,0);
+    test.equal(_git_graph_levels([[3],[0]]),none::<list<int>>());
+    test.equal(_git_graph_levels([[1],[2],[0]]),none::<list<int>>());
+    test.equal(_git_graph_levels([[1,2],[2],[],[2,0,1]]),some([3,2,1,4]));
+    trials(|n| {
+        // An older parent can be both a direct parent and an ancestor
+        // of the next parent. It needs a level before either can finish.
+        let mut links=[list<int>(),[0]];
+        let mut expected=[1,2];
+        let length=3+n%56;
+        for i in 2..length {
+            if (n>>8)%2==0 { push(links,[i-2,i-1]); }
+            else { push(links,[i-1,i-2]); }
+            push(expected,i+1);
+        }
+        test.equal(_git_graph_levels(links),some(expected));
+        let wide=n%2!=0;
+        let stamp=n&0x3ffffffff;
+        let mut batch=[join,start,b,a,start,b];
+        if wide { push(batch,_GitGraphCommit(head,tree,stamp,[both,root,left,right])); }
+        let mut parts=list<_GitGraphPart>();
+        let written=_git_graph_write(batch,|part| { push(parts,part); });
+        test.expect(is_ok(written),"commit graph");
+        let count=if wide { 5 } else { 4 };
+        let names=if wide { 12 } else { 10 };
+        let base=if wide { 68 } else { 56 };
+        test.equal(parts[0],_GitGraphPart::Word(0x43475048));
+        test.equal(parts[1],_GitGraphPart::Word(if wide { 0x01010400 } else { 0x01010300 }));
+        test.equal(parts[3],_GitGraphPart::Offset(base));
+        test.equal(parts[5],_GitGraphPart::Offset(base+1024));
+        test.equal(parts[7],_GitGraphPart::Offset(base+1024+20*count));
+        test.equal(parts[names-1],_GitGraphPart::Offset(base+1024+56*count+if wide { 12 } else { 0 }));
+        for i in 0..256 {
+            let total=if i<97 { 0 } else if i>=96+count { count } else { i-96 };
+            test.equal(parts[names+i],_GitGraphPart::Word(total));
+        }
+        let offset=names+256;
+        let ids=[right,root,left,both,head];
+        let first=[1,0x70000000,1,2,3];
+        let second=[0x70000000,0x70000000,0x70000000,0,0x80000000];
+        let high=[8,4,8,12,16|((stamp>>32)&3)];
+        let date=[7,1,5,8,stamp&0xffffffff];
+        for i in 0..count {
+            test.equal(parts[offset+i],_GitGraphPart::Name(ids[i]));
+            let at=offset+count+5*i;
+            test.equal(parts[at],_GitGraphPart::Name(tree));
+            test.equal(parts[at+1],_GitGraphPart::Word(first[i]));
+            test.equal(parts[at+2],_GitGraphPart::Word(second[i]));
+            test.equal(parts[at+3],_GitGraphPart::Word(high[i]));
+            test.equal(parts[at+4],_GitGraphPart::Word(date[i]));
+        }
+        let tail=offset+6*count;
+        if wide {
+            test.equal(parts[tail..],[_GitGraphPart::Word(1),_GitGraphPart::Word(2),_GitGraphPart::Word(0x80000000)]);
+        } else { test.equal(list_len(parts),tail); }
+        ok(())
+    })
+}
+
+// Check the fanout limit, odd prefix ambiguities and all parent slots.
+fn test_git_build_graph_lookup() -> result<unit> {
+    test.equal(_git_graph_position(0,0,0,40,|i,d| 0i32),err(-3i32));
+    test.equal(_git_graph_position(2,2,1,40,|i,d| 0i32),err(-3i32));
+    test.equal(_git_graph_position(2,0,3,40,|i,d| 0i32),err(-3i32));
+    test.equal(_git_graph_position(2,0,2,41,|i,d| 0i32),err(-3i32));
+    test.equal(_git_graph_position(2,0,2,5,|i,d| if d==5 { 0i32 } else { 1i32 }),err(-5i32));
+    test.equal(_git_graph_position(2,0,2,40,|i,d| 1i32),err(-3i32));
+    test.equal(_git_graph_position(2,0,2,40,|i,d| -1i32),err(-3i32));
+    test.expect(is_err(_git_graph_row(2,2,0,|at| 0,|i| 0)),"past last row");
+    test.expect(is_err(_git_graph_row(0,1,2,|at| if at==24 { 0x80000001 } else { 0 },|i| 0)),
+                "missing last parent marker");
+    trials(|n| {
+        let index=n%1000;
+        let found=_git_graph_position(1000,0,1000,n%41,|i,d| {
+            if i<index { -1i32 } else if i==index { 0i32 } else { 1i32 }
+        });
+        test.equal(found,ok(index));
+        let count=n%9;
+        let first=if count==0 { 0x70000000 } else { 9 };
+        let second=if count<2 { 0x70000000 } else if count==2 { 8 } else { 0x80000003 };
+        let generation=(n>>11)&0x3fffffff;
+        let time=n&0x3ffffffff;
+        let words=[first,second,(generation<<2)|(time>>32),time&0xffffffff];
+        let row=_git_graph_row(index,1000,12,|at| words[(at-36*index-20)/4],|i| {
+            (11-i)|if i==count+1 { 0x80000000 } else { 0 }
+        })?;
+        test.equal(row,_GitGraphRow(first,second,count,if count>2 { 3 } else { 0 },generation,time));
+        for i in 0..count {
+            test.equal(_git_graph_parent(row,i,12,|slot| (11-slot)|0x80000000),some(9-i));
+        }
+        test.equal(_git_graph_parent(row,count,12,|slot| 0),none::<int>());
+        if count>2 {
+            test.equal(_git_graph_parent(row,1,3,|slot| 0),none::<int>());
+            test.equal(_git_graph_parent(row,2,4,|slot| 0),none::<int>());
+        }
         ok(())
     })
 }

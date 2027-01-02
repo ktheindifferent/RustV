@@ -11,7 +11,7 @@ pub struct CommitLink { *mut WalkNode item, *mut CommitLink next }
 
 #[repr(C)]
 #[derive(Default)]
-struct GraphEntry {
+pub struct GraphEntry {
     usize generation, i64 commit_time, usize parent_count,
     [usize;2] parent_indices, usize extra_parents_index,
     Oid tree_oid, Oid sha1,
@@ -32,10 +32,6 @@ unsafe extern "C" {
     static rustv_git_walk_offsets: [usize;2];
     // The object database lends its graph for the duration of a walk.
     fn git_odb__get_commit_graph_file(*mut *mut c_void out,*mut c_void db) -> c_int;
-    // Look up a full object name in the graph.
-    fn git_commit_graph_entry_find(*mut GraphEntry out,*const c_void graph,*const Oid id,usize size) -> c_int;
-    // Read an ordinary parent or an entry from the extra-edge table.
-    fn git_commit_graph_entry_parent(*mut GraphEntry out,*const c_void graph,*const GraphEntry row,usize n) -> c_int;
     // Retain the raw object until its parent names have been copied.
     fn git_odb_read(*mut *mut Cached out,*mut c_void db,*const Oid id) -> c_int;
     // Require the actual object type even when a name is known.
@@ -183,7 +179,7 @@ pub unsafe extern "C" fn rustv_git_commit_list_parse(*mut c_void walk,*mut WalkN
             if !index { return quick(db,&(*node).oid,&mut ids); }
             git_odb__get_commit_graph_file(&mut graph,db);
             if graph.is_null() { return (-3,0,0,0); }
-            let found=git_commit_graph_entry_find(&mut row,graph,&(*node).oid,20);
+            let found=rustv_git_commit_graph_entry_find(&mut row,graph,&(*node).oid,20);
             (found,row.generation as u64,row.commit_time,row.parent_count as u64)
         });
         if status<0 { return status; }
@@ -193,7 +189,7 @@ pub unsafe extern "C" fn rustv_git_commit_list_parse(*mut c_void walk,*mut WalkN
         for i in 0..count as usize {
             let mut parent=GraphEntry::default();
             let name=if cached {
-                let code=git_commit_graph_entry_parent(&mut parent,graph,&row,i);
+                let code=rustv_git_commit_graph_entry_parent(&mut parent,graph,&row,i);
                 if code<0 { return code; }
                 &parent.sha1
             } else { &ids[i] };

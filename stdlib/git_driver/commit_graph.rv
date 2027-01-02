@@ -1,0 +1,604 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The graph handle owns a mapping. The object database lends the
+// mapping to a revision walk. Returned rows contain no borrowed bytes.
+use super::{object,storage,strings};
+use super::super::buffers::Output;
+use std::ffi::CString;
+use std::sync::Arc;
+
+#[cfg(windows)]
+type MapHandle=[usize;1];
+#[cfg(not(windows))]
+type MapHandle=[usize;0];
+#[cfg(any(windows,target_vendor="apple"))]
+type GraphMode=u16;
+#[cfg(not(any(windows,target_vendor="apple")))]
+type GraphMode=u32;
+
+#[repr(C)]
+struct GraphMap { *const u8 data, usize len, MapHandle handle }
+
+#[repr(C)]
+pub struct GraphFile {
+    GraphMap graph_map, c_int oid_type, *const u8 oid_fanout, u32 num_commits,
+    *const u8 oid_lookup, *const u8 commit_data, *const u8 extra_edge_list,
+    usize num_extra_edge_list, Oid checksum,
+}
+
+#[repr(C)]
+pub struct CommitGraph { Output filename, *mut GraphFile file, c_int oid_type, bool checked }
+
+#[repr(C)]
+pub struct GraphOptions { u32 version, c_int split_strategy, f32 size_multiple, usize max_commits }
+
+const _: () = {
+    assert!(offset_of!(GraphMap,data)==0);
+    assert!(offset_of!(GraphMap,len)==8);
+    assert!(size_of::<GraphFile>()==80+size_of::<GraphMap>());
+    assert!(offset_of!(GraphFile,graph_map)==0);
+    assert!(offset_of!(GraphFile,oid_type)==size_of::<GraphMap>());
+    assert!(offset_of!(GraphFile,oid_fanout)==8+size_of::<GraphMap>());
+    assert!(offset_of!(GraphFile,num_commits)==16+size_of::<GraphMap>());
+    assert!(offset_of!(GraphFile,oid_lookup)==24+size_of::<GraphMap>());
+    assert!(offset_of!(GraphFile,commit_data)==32+size_of::<GraphMap>());
+    assert!(offset_of!(GraphFile,extra_edge_list)==40+size_of::<GraphMap>());
+    assert!(offset_of!(GraphFile,num_extra_edge_list)==48+size_of::<GraphMap>());
+    assert!(offset_of!(GraphFile,checksum)==56+size_of::<GraphMap>());
+    assert!(size_of::<CommitGraph>()==40);
+    assert!(offset_of!(CommitGraph,filename)==0);
+    assert!(offset_of!(CommitGraph,file)==24);
+    assert!(offset_of!(CommitGraph,oid_type)==32);
+    assert!(offset_of!(CommitGraph,checked)==36);
+    assert!(size_of::<GraphOptions>()==24);
+    assert!(offset_of!(GraphOptions,version)==0);
+    assert!(offset_of!(GraphOptions,split_strategy)==4);
+    assert!(offset_of!(GraphOptions,size_multiple)==8);
+    assert!(offset_of!(GraphOptions,max_commits)==16);
+};
+
+unsafe extern "C" {
+    // Map through the same filesystem layer used by pack indexes.
+    fn git_futils_mmap_ro_file(*mut GraphMap out,*const u8 path) -> c_int;
+    // Release both the mapping and the platform file handle.
+    fn git_futils_mmap_free(*mut GraphMap mapping);
+    // The bundled client uses the SHA-1 object format for commit graphs.
+    fn git_hash_buf(*mut u8 out,*const c_void data,usize size,c_int algorithm) -> c_int;
+    // Retain the object database's diagnostics for a failed name lookup.
+    fn git_odb__error_notfound(*const c_char message,*const Oid id,usize digits) -> c_int;
+    // More than one graph row has the requested prefix.
+    fn git_odb__error_ambiguous(*const c_char message) -> c_int;
+}
+
+// All diagnostics here are generated from constants and numbers.
+fn graph_error(c_int class,String message,c_int status) -> c_int {
+    if let Ok(text)=CString::new(message) {
+        unsafe { git_error_set_str(class,text.as_ptr()); }
+    }
+    status
+}
+
+// Report malformed graph chunks separately from absent parent rows.
+fn invalid_graph(&str reason) -> c_int {
+    graph_error(9,format!("invalid commit-graph file - {reason}"),-1)
+}
+
+// Read a big-endian word from a table checked against the mapped length.
+unsafe fn graph_word(*const u8 data,u64 offset) -> u64 {
+    unsafe { u32::from_be(data.add(offset as usize).cast::<u32>().read_unaligned()) as u64 }
+}
+
+// Store only validated table addresses. The public parser can also
+// borrow a byte array without taking ownership of a file mapping.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_file_parse(
+    *mut GraphFile out,*const u8 data,usize size) -> c_int {
+    if out.is_null() || (data.is_null() && size!=0) || size>isize::MAX as usize { return -1; }
+    unsafe {
+        let layout=rv::rv__git_graph_layout(size as u64,|at,width| {
+            let p=data.add(at as usize);
+            match width {
+                1 => *p as u64,
+                4 => graph_word(p,0),
+                _ => u64::from_be(p.cast::<u64>().read_unaligned()),
+            }
+        },|previous,current| {
+            let next=data.add(current as usize).cast::<Oid>().read_unaligned();
+            if previous==0 { next!=[0;20] }
+            else { data.add(previous as usize).cast::<Oid>().read_unaligned()<next }
+        });
+        let dir=match layout { Ok(v)=>v,Err(reason)=>return invalid_graph(&reason) };
+        (*out).oid_fanout=data.add(dir.p_fanout as usize);
+        (*out).num_commits=dir.p_count as u32;
+        (*out).oid_lookup=data.add(dir.p_names as usize);
+        (*out).commit_data=data.add(dir.p_records as usize);
+        (*out).extra_edge_list=if dir.p_extras==0 { std::ptr::null() }
+            else { data.add(dir.p_edges as usize) };
+        (*out).num_extra_edge_list=dir.p_extras as usize;
+        (*out).checksum=data.add(size-20).cast::<Oid>().read_unaligned();
+    }
+    0
+}
+
+// Closing the borrowed parser view has no effect on the caller's bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_file_close(*mut GraphFile file) -> c_int {
+    if file.is_null() { return -1; }
+    unsafe {
+        if !(*file).graph_map.data.is_null() {
+            git_futils_mmap_free(&mut (*file).graph_map);
+            (*file).graph_map=std::mem::zeroed();
+        }
+        (*file).num_commits=0;
+        (*file).num_extra_edge_list=0;
+    }
+    0
+}
+
+// File structures use the client's active allocator.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_file_free(*mut GraphFile file) {
+    if file.is_null() { return; }
+    unsafe {
+        rustv_git_commit_graph_file_close(file);
+        (git__allocator.free)(file.cast());
+    }
+}
+
+// Keep the output untouched until the mapping and directory are valid.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_file_open(
+    *mut *mut GraphFile out,*const u8 path,c_int format) -> c_int {
+    if out.is_null() || path.is_null() || format!=1 { return -1; }
+    unsafe {
+        let file=allocation::rustv_git__calloc(1,size_of::<GraphFile>()).cast::<GraphFile>();
+        if file.is_null() { return -1; }
+        (*file).oid_type=format;
+        let status=git_futils_mmap_ro_file(&mut (*file).graph_map,path);
+        if status<0 { (git__allocator.free)(file.cast()); return status; }
+        let status=rustv_git_commit_graph_file_parse(file,(*file).graph_map.data,(*file).graph_map.len);
+        if status<0 { rustv_git_commit_graph_file_free(file); return status; }
+        *out=file;
+    }
+    0
+}
+
+// Release the path even if a lazy graph was never opened.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_free(*mut CommitGraph graph) {
+    if graph.is_null() { return; }
+    unsafe {
+        strings::rustv_git_str_dispose(&mut (*graph).filename);
+        rustv_git_commit_graph_file_free((*graph).file);
+        (git__allocator.free)(graph.cast());
+    }
+}
+
+// A missing graph is cached until the object database refreshes.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_get_file(
+    *mut *mut GraphFile out,*mut CommitGraph graph) -> c_int {
+    if graph.is_null() || out.is_null() { return -1; }
+    unsafe {
+        if !(*graph).checked {
+            (*graph).checked=true;
+            let status=rustv_git_commit_graph_file_open(&mut (*graph).file,
+                (*graph).filename.data,(*graph).oid_type);
+            if status<0 { return status; }
+        }
+        if (*graph).file.is_null() { return -3; }
+        *out=(*graph).file;
+    }
+    0
+}
+
+// The object directory is independent of the worktree's Git directory.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_new(
+    *mut *mut CommitGraph out,*const u8 directory,bool open_file,c_int format) -> c_int {
+    if out.is_null() || directory.is_null() || format!=1 { return -1; }
+    unsafe {
+        let graph=allocation::rustv_git__calloc(1,size_of::<CommitGraph>()).cast::<CommitGraph>();
+        if graph.is_null() { return -1; }
+        (*graph).oid_type=format;
+        strings::rustv_git_str_init(&mut (*graph).filename,0);
+        let mut status=strings::rustv_git_str_join(&mut (*graph).filename,47,directory,
+            b"info/commit-graph\0".as_ptr());
+        if status==0 && open_file {
+            let mut mapped=null_mut();
+            status=rustv_git_commit_graph_get_file(&mut mapped,graph);
+        }
+        if status<0 { rustv_git_commit_graph_free(graph); return status; }
+        *out=graph;
+    }
+    0
+}
+
+// A checksum covers the header, table of contents and all chunks.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_validate(*mut CommitGraph graph) -> c_int {
+    if graph.is_null() { return -1; }
+    unsafe {
+        let Some(file)=(*graph).file.as_ref() else { return -3; };
+        let map=&file.graph_map;
+        if map.len<20 { return invalid_graph("map length too small"); }
+        let mut checksum=[0u8;20];
+        if git_hash_buf(checksum.as_mut_ptr(),map.data.cast(),map.len-20,1)<0 {
+            return invalid_graph("could not calculate signature");
+        }
+        if checksum!=file.checksum { return invalid_graph("index signature mismatch"); }
+    }
+    0
+}
+
+// Unlike a lazy object database lookup, explicit opens verify the file.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_open(
+    *mut *mut CommitGraph out,*const u8 directory) -> c_int {
+    unsafe {
+        let status=rustv_git_commit_graph_new(out,directory,true,1);
+        if status<0 { return status; }
+        rustv_git_commit_graph_validate(*out)
+    }
+}
+
+// Compare just the length and trailer of a fresh mapping. Git installs
+// complete replacements, so the mapping in use may be an older file.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_file_needs_refresh(
+    *const GraphFile file,*const u8 path) -> bool {
+    if file.is_null() || path.is_null() { return true; }
+    unsafe {
+        let mut newer:GraphMap=std::mem::zeroed();
+        if git_futils_mmap_ro_file(&mut newer,path)<0 { return true; }
+        let changed=newer.len!=(*file).graph_map.len || newer.len<20 ||
+            newer.data.add(newer.len-20).cast::<Oid>().read_unaligned()!=(*file).checksum;
+        git_futils_mmap_free(&mut newer);
+        changed
+    }
+}
+
+// Reuse an unchanged mapping. Delay reopening a replacement until the
+// next lookup and retry previously absent files after a refresh.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_refresh(*mut CommitGraph graph) {
+    if graph.is_null() { return; }
+    unsafe {
+        let file=(*graph).file;
+        if !file.is_null() {
+            if !rustv_git_commit_graph_file_needs_refresh(file,(*graph).filename.data) { return; }
+            rustv_git_commit_graph_file_free(file);
+            (*graph).file=null_mut();
+        }
+        (*graph).checked=false;
+    }
+}
+
+// Convert one checked table row to the client's fixed entry layout.
+unsafe fn graph_row(*mut GraphEntry out,*const GraphFile file,u64 index) -> c_int {
+    unsafe {
+        let row=rv::rv__git_graph_row(index,(*file).num_commits as u64,
+            (*file).num_extra_edge_list as u64,|pos| graph_word((*file).commit_data,pos),
+            |slot| graph_word((*file).extra_edge_list,slot*4));
+        let item=match row { Ok(r)=>r,Err(issue)=>return graph_error(3,issue,-3) };
+        let pos=index as usize;
+        out.write(GraphEntry {
+            generation:item.p_generation as usize,
+            commit_time:item.p_stamp as i64,
+            parent_count:item.p_parents as usize,
+            parent_indices:[item.p_first as usize,item.p_second as usize],
+            extra_parents_index:item.p_extra as usize,
+            tree_oid:(*file).commit_data.add(36*pos).cast::<Oid>().read_unaligned(),
+            sha1:(*file).oid_lookup.add(20*pos).cast::<Oid>().read_unaligned(),
+        });
+    }
+    0
+}
+
+// The fanout keys are the first object byte, while the requested
+// prefix length is a count of hexadecimal digits.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_entry_find(
+    *mut GraphEntry out,*const c_void graph,*const Oid id,usize digits) -> c_int {
+    let file=graph.cast::<GraphFile>();
+    if out.is_null() || file.is_null() || id.is_null() { return -1; }
+    unsafe {
+        if (*file).num_commits==0 || digits>40 { return -3; }
+        let slot=(*id)[0] as u64;
+        let table=(*file).oid_fanout;
+        let low=if slot==0 { 0 } else { graph_word(table,(slot-1)*4) };
+        let high=graph_word(table,slot*4);
+        let found=rv::rv__git_graph_position((*file).num_commits as u64,low,high,digits as u64,|i,n| {
+            let name=(*file).oid_lookup.add(20*i as usize).cast::<Oid>();
+            if n==40 { oid::rustv_git_oid_cmp(name,id) }
+            else { oid::rustv_git_oid_ncmp(name,id,n as usize) }
+        });
+        match found {
+            Ok(index)=>graph_row(out,file,index),
+            Err(-5)=>git_odb__error_ambiguous(
+                b"found multiple offsets for commit-graph index entry\0".as_ptr().cast()),
+            Err(_)=>git_odb__error_notfound(
+                b"failed to find offset for commit-graph index entry\0".as_ptr().cast(),id,digits),
+        }
+    }
+}
+
+// The input entry belongs to the caller. Copy the parent coordinates
+// before writing any output so the same slot can be used for both.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_entry_parent(
+    *mut GraphEntry out,*const c_void graph,*const GraphEntry row,usize n) -> c_int {
+    let file=graph.cast::<GraphFile>();
+    if out.is_null() || file.is_null() || row.is_null() { return -1; }
+    unsafe {
+        let fields=rv::rv__GitGraphRow {
+            p_first:(*row).parent_indices[0] as u64,
+            p_second:(*row).parent_indices[1] as u64,
+            p_parents:(*row).parent_count as u64,
+            p_extra:(*row).extra_parents_index as u64,
+            p_generation:0,p_stamp:0,
+        };
+        let index=rv::rv__git_graph_parent(fields,n as u64,(*file).num_extra_edge_list as u64,
+            |slot| graph_word((*file).extra_edge_list,slot*4));
+        match index {
+            Some(pos)=>graph_row(out,file,pos),
+            None=>graph_error(3,format!("parent index {n} does not exist"),-3),
+        }
+    }
+}
+
+// An opaque writer retains just the input names, timestamps and parent
+// lists. No borrowed object or pack pointer survives an add operation.
+pub struct GraphWriter {
+    Output directory,
+    Vec<rv::rv__GitGraphCommit> rows,
+}
+
+struct GraphPack {
+    *mut GraphWriter writer,
+    *mut git_repository repo,
+    *mut c_void db,
+}
+
+unsafe extern "C" {
+    // Retain the object database while classifying pack entries.
+    fn git_repository_odb(*mut *mut c_void out,*mut git_repository repo) -> c_int;
+    // Release the reference after pack traversal.
+    fn git_odb_free(*mut c_void db);
+    // Only commits carry a tree and parent list.
+    fn git_odb_read_header(*mut usize size,*mut c_int kind,*mut c_void db,*const Oid id) -> c_int;
+    // Read the commit metadata through the client's typed accessors.
+    fn git_commit_tree_id(*const object::Object commit) -> *const Oid;
+    // Timestamps are signed on the object boundary.
+    fn git_commit_time(*const object::Object commit) -> i64;
+    // Preserve the original order of all parents.
+    fn git_commit_parentcount(*const object::Object commit) -> u32;
+    // The returned name is valid while the commit is retained.
+    fn git_commit_parent_id(*const object::Object commit,u32 n) -> *const Oid;
+    // The walk owns its repository handle.
+    fn git_revwalk_repository(*mut c_void walk) -> *mut git_repository;
+    // Advance the caller's walk until its end marker.
+    fn git_revwalk_next(*mut Oid id,*mut c_void walk) -> c_int;
+    // Retain the pack during the synchronous visitor.
+    fn git_mwindow_get_pack(*mut *mut c_void pack,*const u8 path,c_int format) -> c_int;
+    // Release the pack even after a failed lookup.
+    fn git_mwindow_put_pack(*mut c_void pack) -> c_int;
+    // Visit the names selected by this index.
+    fn git_pack_foreach_entry(*mut c_void pack,GraphVisit visit,*mut c_void payload) -> c_int;
+    // Follow the repository's durability policy when publishing.
+    static git_repository__fsync_gitdir: bool;
+    // Allocate the transaction buffer using the target's layout.
+    static rustv_git_filebuf_size: usize;
+    // File transactions use a sibling lock and the platform mode type.
+    fn git_filebuf_open(*mut c_void file,*const u8 path,c_int flags,GraphMode mode) -> c_int;
+    // Append all tables and the checksum before publishing.
+    fn git_filebuf_write(*mut c_void file,*const c_void data,usize length) -> c_int;
+    // Install a complete replacement.
+    fn git_filebuf_commit(*mut c_void file) -> c_int;
+    // Discard the transaction after a failed write.
+    fn git_filebuf_cleanup(*mut c_void file);
+}
+
+type GraphVisit=unsafe extern "C" fn(*const Oid,*mut c_void) -> c_int;
+
+// The non-experimental writer uses one file and version one options.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_writer_options_init(
+    *mut GraphOptions opts,u32 version) -> c_int {
+    if opts.is_null() { return -1; }
+    if version!=1 {
+        return graph_error(3,format!("invalid version {} on git_commit_graph_writer_options",version as i32),-1);
+    }
+    unsafe {
+        opts.write(std::mem::zeroed());
+        (*opts).version=version;
+    }
+    0
+}
+
+// Keep the supplied objects/info path, including its native spelling.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_writer_new(
+    *mut *mut GraphWriter out,*const u8 path,*const GraphOptions _opts) -> c_int {
+    if path.is_null() || out.is_null() { return -1; }
+    unsafe {
+        let writer=allocation::rustv_git__calloc(1,size_of::<GraphWriter>()).cast::<GraphWriter>();
+        if writer.is_null() { return -1; }
+        writer.write(GraphWriter { directory:std::mem::zeroed(),rows:Vec::new() });
+        strings::rustv_git_str_init(&mut (*writer).directory,0);
+        if strings::rustv_git_str_sets(&mut (*writer).directory,path)<0 {
+            rustv_git_commit_graph_writer_free(writer);
+            return -1;
+        }
+        *out=writer;
+    }
+    0
+}
+
+// Drop the owned RustV rows before returning the opaque handle.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_writer_free(*mut GraphWriter writer) {
+    if writer.is_null() { return; }
+    unsafe {
+        strings::rustv_git_str_dispose(&mut (*writer).directory);
+        std::ptr::drop_in_place(writer);
+        (git__allocator.free)(writer.cast());
+    }
+}
+
+// Copy just the metadata that the RustV encoder consumes.
+unsafe fn graph_add(*mut GraphWriter writer,*mut git_repository repo,*const Oid id) -> c_int {
+    unsafe {
+        let mut commit=null_mut();
+        let status=object::rustv_git_commit_lookup(&mut commit,repo,id);
+        if status<0 { return status; }
+        let tree=git_commit_tree_id(commit);
+        let total=git_commit_parentcount(commit);
+        let mut parents=Vec::with_capacity(total as usize);
+        for i in 0..total {
+            let parent=git_commit_parent_id(commit,i);
+            parents.push(Arc::from((*parent).as_slice()));
+        }
+        (*writer).rows.push(rv::rv__GitGraphCommit {
+            p_name:Arc::from((*id).as_slice()),
+            p_tree:Arc::from((*tree).as_slice()),
+            p_stamp:git_commit_time(commit) as u64,
+            p_parents:RvList::new(parents),
+        });
+        object::rustv_git_commit_free(commit);
+    }
+    0
+}
+
+// A pack index also includes trees, blobs and tags.
+unsafe extern "C" fn graph_pack_entry(*const Oid id,*mut c_void payload) -> c_int {
+    unsafe {
+        let state=&*payload.cast::<GraphPack>();
+        let mut kind=0;
+        let mut size=0;
+        let status=git_odb_read_header(&mut size,&mut kind,state.db,id);
+        if status<0 || kind!=1 { return status; }
+        graph_add(state.writer,state.repo,id)
+    }
+}
+
+// Hold the database and pack only until this visitor has returned.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_writer_add_index_file(
+    *mut GraphWriter writer,*mut git_repository repo,*const u8 path) -> c_int {
+    if writer.is_null() || path.is_null() || repo.is_null() { return -1; }
+    unsafe {
+        let mut state=GraphPack { writer,repo,db:null_mut() };
+        let status=git_repository_odb(&mut state.db,repo);
+        if status<0 { return status; }
+        let mut pack=null_mut();
+        let mut status=git_mwindow_get_pack(&mut pack,path,1);
+        if status==0 {
+            status=git_pack_foreach_entry(pack,graph_pack_entry,addr_of_mut!(state).cast());
+        }
+        if !pack.is_null() { git_mwindow_put_pack(pack); }
+        git_odb_free(state.db);
+        status
+    }
+}
+
+// End-of-walk is a successful scan. Keep other iterator errors.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_writer_add_revwalk(
+    *mut GraphWriter writer,*mut c_void walk) -> c_int {
+    if writer.is_null() || walk.is_null() { return -1; }
+    unsafe {
+        let repo=git_revwalk_repository(walk);
+        let mut id=[0u8;20];
+        loop {
+            let status=git_revwalk_next(&mut id,walk);
+            if status==-31 { return 0; }
+            if status!=0 { return status; }
+            let status=graph_add(writer,repo,&id);
+            if status<0 { return status; }
+        }
+    }
+}
+
+// The RustV writer chooses all positions and field values. Pack those
+// fields as network bytes and append the client's standard checksum.
+unsafe fn graph_bytes(*mut GraphWriter writer) -> Result<Vec<u8>,c_int> {
+    if writer.is_null() { return Err(-1); }
+    unsafe {
+        let mut data=Vec::new();
+        let entries=RvList::new((*writer).rows.clone());
+        let result=rv::rv__git_graph_write(entries,|part| {
+            use rv::rv__GitGraphPart::*;
+            match part {
+                v_Name(key)=>data.extend_from_slice(&key),
+                v_Word(value)=>data.extend_from_slice(&(value as u32).to_be_bytes()),
+                v_Offset(value)=>data.extend_from_slice(&value.to_be_bytes()),
+            }
+        });
+        if let Err(missing)=result {
+            if missing.len()!=20 { return Err(invalid_graph("invalid commit or parent list")); }
+            let name=oid::rustv_git_oid_tostr_s(missing.as_ptr().cast());
+            let text=std::ffi::CStr::from_ptr(name.cast()).to_string_lossy();
+            return Err(graph_error(9,format!("parent commit {text} not found in commit graph"),-3));
+        }
+        let mut digest=[0u8;20];
+        let status=git_hash_buf(digest.as_mut_ptr(),data.as_ptr().cast(),data.len(),1);
+        if status<0 { return Err(status); }
+        data.extend_from_slice(&digest);
+        Ok(data)
+    }
+}
+
+// An internal git_str can contain an existing prefix.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph__writer_dump(
+    *mut Output out,*mut GraphWriter writer) -> c_int {
+    if out.is_null() { return -1; }
+    unsafe {
+        match graph_bytes(writer) {
+            Ok(data)=>strings::rustv_git_str_put(out,data.as_ptr(),data.len()),
+            Err(status)=>status,
+        }
+    }
+}
+
+// Replace the public buffer through its own allocation interface.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_writer_dump(
+    *mut Output out,*mut GraphWriter writer) -> c_int {
+    if out.is_null() { return -1; }
+    unsafe {
+        match graph_bytes(writer) {
+            Ok(data)=>storage::rustv_git_buf_set(out,data.as_ptr(),data.len()),
+            Err(status)=>status,
+        }
+    }
+}
+
+// Write a single complete file with the same lock and sync rules as
+// other Git metadata. No partial graph becomes visible to readers.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_graph_writer_commit(*mut GraphWriter writer) -> c_int {
+    if writer.is_null() { return -1; }
+    unsafe {
+        let mut path:Output=std::mem::zeroed();
+        strings::rustv_git_str_init(&mut path,0);
+        let status=strings::rustv_git_str_join(&mut path,47,(*writer).directory.data,b"commit-graph\0".as_ptr());
+        if status<0 { strings::rustv_git_str_dispose(&mut path); return status; }
+        let file=allocation::rustv_git__calloc(1,rustv_git_filebuf_size);
+        if file.is_null() { strings::rustv_git_str_dispose(&mut path); return -1; }
+        let flags=if git_repository__fsync_gitdir { 96 } else { 32 };
+        let mut status=git_filebuf_open(file,path.data,flags,0o644);
+        strings::rustv_git_str_dispose(&mut path);
+        if status==0 {
+            status=match graph_bytes(writer) {
+                Ok(data)=>git_filebuf_write(file,data.as_ptr().cast(),data.len()),
+                Err(error)=>error,
+            };
+            if status<0 { git_filebuf_cleanup(file); }
+            else { status=git_filebuf_commit(file); }
+        }
+        (git__allocator.free)(file);
+        status
+    }
+}

@@ -196,6 +196,20 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_commit_graph.rv` reads and writes single-file SHA-1 graphs.
+Read the low 34 bits as time and the upper 30 as topological generation.
+Skip optional corrected-date and Bloom chunks. A writer over a pack and
+a walk can see the same object twice. Deduplicate and resolve the full
+parent list before serialization. `stdlib/git_driver/commit_graph.rv`
+borrows mapped bytes and publishes through the file transaction API.
+Run `python3 tools/contracts.py stdlib.git_build stdlib.git_exports --stage 2`
+and `python3 tests/library/git_http.py`. Compare the graph in a repository
+with `git commit-graph verify` after writing a multi-parent merge.
+Include merges whose first parent is an ancestor of the second. Queuing
+both parents at once can leave one unfinished when the other needs it.
+Use Git's generation version 1 writer as the reference for this case.
+The graph writer trial covers both parent orders.
+
 `core/git/git_commit_list.rv` keeps equal dates stable and reads parent
 IDs and committer times when a graph entry is missing. The walk arena
 allocates whole nodes including two parent slots. For larger merges round

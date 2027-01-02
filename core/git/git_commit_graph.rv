@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// A commit graph is a table of sorted object names and fixed-width rows.
+// Keep offsets into the mapped file. Walks can borrow one row at a time.
+eq struct _GitGraphLayout(int fanout, int count, int names, int records, int edges, int extras);
+eq struct _GitGraphRow(int first, int second, int parents, int extra, int generation, int stamp);
+
+// Each table ends at the next chunk, even if that chunk is optional.
+// Bloom filters and corrected generation dates are independent of the
+// topological levels and timestamps stored in the ordinary commit rows.
+fn _git_graph_layout(int size, fn(int,int) -> int read, fn(int,int) -> bool ordered)
+        -> result<_GitGraphLayout> {
+    if size<28 { return err("commit-graph is too short"); }
+    if read(0,4)!=0x43475048 || read(4,1)!=1 || read(5,1)!=1 {
+        return err("unsupported commit-graph version");
+    }
+    let count=read(6,1);
+    if count==0 { return err("no chunks in commit-graph"); }
+    let end=size-20;
+    let mut previous=8+(count+1)*12;
+    if end<previous { return err("wrong commit-graph size"); }
+    let mut offsets=[0,0,0,0,0];
+    let mut lengths=[0,0,0,0,0];
+    let mut last=4;
+    for i in 0..count {
+        let at=8+12*i;
+        let start=read(at+4,8);
+        if start<previous { return err("chunks are non-monotonic"); }
+        if start>=end { return err("chunks extend beyond the trailer"); }
+        lengths[last]=start-previous;
+        let key=read(at,4);
+        last=match key {
+            0x4f494446 { 0 }
+            0x4f49444c { 1 }
+            0x43444154 { 2 }
+            0x45444745 { 3 }
+            0x42494458 | 0x42444154 | 0x47444132 | 0x47444f32 { 4 }
+            _ { return err("unrecognized chunk ID"); }
+        };
+        offsets[last]=start;
+        previous=start;
+    }
+    lengths[last]=end-previous;
+    let labels=["OID Fanout","OID Lookup","Commit Data"];
+    let mut commits=0;
+    for i in 0..3 {
+        if offsets[i]==0 { return err("missing "+labels[i]+" chunk"); }
+        if lengths[i]==0 { return err("empty "+labels[i]+" chunk"); }
+        let width=if i==0 { 1024 } else if i==1 { commits*20 } else { commits*36 };
+        if lengths[i]!=width { return err(labels[i]+" chunk has wrong length"); }
+        if i==0 {
+            for slot in 0..256 {
+                let total=read(offsets[0]+4*slot,4);
+                if total<commits { return err("index is non-monotonic"); }
+                commits=total;
+            }
+        } else if i==1 {
+            let mut prior=0;
+            for row in 0..commits {
+                let current=offsets[1]+20*row;
+                if !ordered(prior,current) { return err("OID Lookup index is non-monotonic"); }
+                prior=current;
+            }
+        }
+    }
+    if lengths[3]%4!=0 { return err("malformed Extra Edge List chunk"); }
+    ok(_GitGraphLayout(offsets[0],commits,offsets[1],offsets[2],offsets[3],lengths[3]/4))
+}
+
+// Locate the first candidate in the fanout range. A short name can
+// denote more than one commit, including at an odd hexadecimal digit.
+fn _git_graph_position(int total, mut int low, mut int high, int digits,
+                       fn(int,int) -> i32 compare) -> result<int,i32> {
+    if low>high || high>total || digits>40 { return err(-3i32); }
+    while low<high {
+        let mid=low+(high-low)/2;
+        if compare(mid,40)<0i32 { low=mid+1; }
+        else { high=mid; }
+    }
+    if low==total || compare(low,digits)!=0i32 { return err(-3i32); }
+    if digits!=40 && low+1<total && compare(low+1,digits)==0i32 { return err(-5i32); }
+    ok(low)
+}
+
+// A large merge stores all parents after its first one in the edge
+// list. Its last edge carries a high bit. Times occupy the low 34 bits
+// of the final pair of words. The other 30 bits hold the generation.
+fn _git_graph_row(int pos, int count, int edges, fn(int) -> int word,
+                  fn(int) -> int edge) -> result<_GitGraphRow> {
+    if pos>=count { return err("commit index "+int_text(pos)+" does not exist"); }
+    let base=36*pos+20;
+    let first=word(base);
+    let second=word(base+4);
+    let upper=word(base+8);
+    let date=((upper&3)<<32)|word(base+12);
+    let mut parents=if first==0x70000000 { 0 } else { 1 };
+    let mut extra=0;
+    if (second&0x80000000)!=0 {
+        extra=second&0x7fffffff;
+        let mut slot=extra;
+        loop {
+            if slot>=edges { return err("commit "+int_text(slot)+" does not exist"); }
+            parents+=1;
+            if (edge(slot)&0x80000000)!=0 { break; }
+            slot+=1;
+        }
+    } else if second!=0x70000000 { parents+=1; }
+    ok(_GitGraphRow(first,second,parents,extra,upper>>2,date))
+}
+
+// Borrow the edge table only for an actual overflow entry.
+fn _git_graph_parent(_GitGraphRow row, int n, int edges, fn(int) -> int edge) -> option<int> {
+    if n>=row.parents { return none(); }
+    if n==0 { return some(row.first); }
+    if row.second<0x80000000 { return some(row.second); }
+    if row.extra>=edges || n-1>=edges-row.extra { return none(); }
+    some(edge(row.extra+n-1)&0x7fffffff)
+}
+
+// The graph writer accepts objects from an index or a revision walk.
+// Its input order is arbitrary. A commit can occur in both sources.
+eq struct _GitGraphCommit(bytes name, bytes tree, int stamp, list<bytes> parents);
+eq enum _GitGraphPart { Word(int), Offset(int), Name(bytes) }
+
+// Resolve parents before children without recursion. A suspended frame
+// keeps its next parent so a wide merge never rescans earlier edges.
+// A negative result would be ambiguous with a generation. Use none for
+// a cycle or an index outside the graph.
+fn _git_graph_levels(list<list<int>> links) -> option<list<int>> {
+    let size=list_len(links);
+    let mut levels=list<int>();
+    for i in 0..size { push(levels,0); }
+    let mut stack=list<(int,int,int)>();
+    for root in 0..size {
+        if levels[root]!=0 { continue; }
+        push(stack,(root,0,0));
+        while let some((index,next,best))=list_pop(stack) {
+            let parents=links[index];
+            if next==list_len(parents) {
+                levels[index]=if best<0x3fffffff { best+1 } else { best };
+                continue;
+            }
+            levels[index]=0x40000000;
+            let parent=parents[next];
+            if parent>=size || levels[parent]==0x40000000 { return none(); }
+            if levels[parent]==0 {
+                push(stack,(index,next,best));
+                push(stack,(parent,0,0));
+            } else {
+                let peak=if levels[parent]>best { levels[parent] } else { best };
+                push(stack,(index,next+1,peak));
+            }
+        }
+    }
+    some(levels)
+}
+
+// Map keys and values share ascending byte order. Fix all row numbers
+// before emitting anything so a missing parent never leaves a partial
+// graph. Return that parent's object name to the caller for diagnostics.
+fn _git_graph_write(list<_GitGraphCommit> input, mut fn(_GitGraphPart) -> unit emit)
+        -> result<unit,bytes> {
+    let mut unique=map<bytes,_GitGraphCommit>();
+    for row in input {
+        if buf.len(row.name)!=20 || buf.len(row.tree)!=20 { return err(b""); }
+        put(unique,row.name,row);
+    }
+    let rows=map_values(unique);
+    let count=list_len(rows);
+    if count>0x70000000 { return err(b""); }
+    let mut indices=map<bytes,int>();
+    for i in 0..count { put(indices,rows[i].name,i); }
+    let mut links=list<list<int>>();
+    let mut extra=0;
+    for item in rows {
+        let mut parents=list<int>();
+        for key in item.parents {
+            let some(index)=map_get(indices,key) else { return err(key); };
+            push(parents,index);
+        }
+        if list_len(parents)>2 {
+            extra+=list_len(parents)-1;
+            if extra>0x80000000 { return err(b""); }
+        }
+        push(links,parents);
+    }
+    let some(levels)=_git_graph_levels(links) else { return err(b""); };
+    let chunks=if extra==0 { 3 } else { 4 };
+    let fanout=8+12*(chunks+1);
+    let names=fanout+1024;
+    let records=names+20*count;
+    let edges=records+36*count;
+    emit(_GitGraphPart::Word(0x43475048));
+    emit(_GitGraphPart::Word(0x01010000|(chunks<<8)));
+    emit(_GitGraphPart::Word(0x4f494446));
+    emit(_GitGraphPart::Offset(fanout));
+    emit(_GitGraphPart::Word(0x4f49444c));
+    emit(_GitGraphPart::Offset(names));
+    emit(_GitGraphPart::Word(0x43444154));
+    emit(_GitGraphPart::Offset(records));
+    if extra!=0 {
+        emit(_GitGraphPart::Word(0x45444745));
+        emit(_GitGraphPart::Offset(edges));
+    }
+    emit(_GitGraphPart::Word(0));
+    emit(_GitGraphPart::Offset(edges+extra*4));
+    let mut seen=0;
+    for prefix in 0..256 {
+        while seen<count && rows[seen].name[0]<=prefix { seen+=1; }
+        emit(_GitGraphPart::Word(seen));
+    }
+    for item in rows { emit(_GitGraphPart::Name(item.name)); }
+    let mut offset=0;
+    for i in 0..count {
+        let row=rows[i];
+        let parents=links[i];
+        let width=list_len(parents);
+        let first=if width==0 { 0x70000000 } else { parents[0] };
+        let second=if width<2 { 0x70000000 } else if width==2 { parents[1] }
+                   else { 0x80000000|offset };
+        if width>2 { offset+=width-1; }
+        emit(_GitGraphPart::Name(row.tree));
+        emit(_GitGraphPart::Word(first));
+        emit(_GitGraphPart::Word(second));
+        emit(_GitGraphPart::Word((levels[i]<<2)|((row.stamp>>32)&3)));
+        emit(_GitGraphPart::Word(row.stamp&0xffffffff));
+    }
+    for parents in links {
+        let width=list_len(parents);
+        if width<=2 { continue; }
+        for i in 1..width {
+            let final_bit=if i+1==width { 0x80000000 } else { 0 };
+            emit(_GitGraphPart::Word(parents[i]|final_bit));
+        }
+    }
+    ok(())
+}

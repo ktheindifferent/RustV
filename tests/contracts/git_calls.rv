@@ -1407,6 +1407,113 @@ unsafe fn check_commit_lists(*mut git_repository repo,&Oid old,&Oid new,&Oid pee
     }
 }
 
+// Encode a walk in a disposable directory and read back both ordinary
+// and extra parent positions. Compare the disk transaction to two dumps.
+unsafe fn check_commit_graph(*mut git_repository repo,&Oid tip,&[Oid] parents) {
+    type Handle=*mut c_void;
+    #[repr(C)]
+    #[derive(Default)]
+    struct GraphRow {
+        usize generation,i64 stamp,usize count,[usize;2] indices,
+        usize extra,Oid tree,Oid id,
+    }
+    extern "C" {
+        fn git_repository_path(*const git_repository repo) -> *const c_char;
+        fn git_revwalk_new(*mut Handle walk,*mut git_repository repo) -> c_int;
+        fn git_revwalk_push(Handle walk,*const Oid id) -> c_int;
+        fn git_revwalk_free(Handle walk);
+        fn rustv_git_commit_graph_writer_options_init(Handle opts,u32 version) -> c_int;
+        fn rustv_git_commit_graph_writer_new(*mut Handle out,*const c_char path,Handle opts) -> c_int;
+        fn rustv_git_commit_graph_writer_add_revwalk(Handle writer,Handle walk) -> c_int;
+        fn rustv_git_commit_graph_writer_add_index_file(Handle writer,*mut git_repository repo,*const c_char path) -> c_int;
+        fn rustv_git_commit_graph_writer_commit(Handle writer) -> c_int;
+        fn rustv_git_commit_graph_writer_dump(*mut StringBuf out,Handle writer) -> c_int;
+        fn rustv_git_commit_graph__writer_dump(*mut StringBuf out,Handle writer) -> c_int;
+        fn rustv_git_commit_graph_writer_free(Handle writer);
+        fn rustv_git_commit_graph_new(*mut Handle out,*const c_char path,bool open,c_int format) -> c_int;
+        fn rustv_git_commit_graph_open(*mut Handle out,*const c_char path) -> c_int;
+        fn rustv_git_commit_graph_validate(Handle graph) -> c_int;
+        fn rustv_git_commit_graph_get_file(*mut Handle out,Handle graph) -> c_int;
+        fn rustv_git_commit_graph_refresh(Handle graph);
+        fn rustv_git_commit_graph_free(Handle graph);
+        fn rustv_git_commit_graph_file_parse(Handle file,*const u8 data,usize length) -> c_int;
+        fn rustv_git_commit_graph_file_open(*mut Handle out,*const c_char path,c_int format) -> c_int;
+        fn rustv_git_commit_graph_file_close(Handle file) -> c_int;
+        fn rustv_git_commit_graph_file_free(Handle file);
+        fn rustv_git_commit_graph_file_needs_refresh(Handle file,*const c_char path) -> bool;
+        fn rustv_git_commit_graph_entry_find(*mut GraphRow out,Handle file,*const Oid id,usize digits) -> c_int;
+        fn rustv_git_commit_graph_entry_parent(*mut GraphRow out,Handle file,*const GraphRow row,usize i) -> c_int;
+    }
+    unsafe {
+        let dir=CStr::from_ptr(git_repository_path(repo)).to_str().unwrap();
+        let root=std::path::Path::new(dir).join("rv-graph");
+        let info=root.join("info");
+        let path=info.join("commit-graph");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&info).unwrap();
+        let objects=CString::new(root.to_str().unwrap()).unwrap();
+        let directory=CString::new(info.to_str().unwrap()).unwrap();
+        let name=CString::new(path.to_str().unwrap()).unwrap();
+        let mut opts=[0usize;3];
+        let options=opts.as_mut_ptr().cast::<c_void>();
+        assert_eq!(rustv_git_commit_graph_writer_options_init(options,2),-1);
+        assert_eq!(rustv_git_commit_graph_writer_options_init(options,1),0);
+        let (mut graph,mut file,mut writer,mut walk)=(null_mut(),null_mut(),null_mut(),null_mut());
+        assert_eq!(rustv_git_commit_graph_new(&mut graph,objects.as_ptr(),false,1),0);
+        assert!(rustv_git_commit_graph_get_file(&mut file,graph)<0);
+        assert_eq!(rustv_git_commit_graph_get_file(&mut file,graph),-3);
+        assert_eq!(rustv_git_commit_graph_writer_new(&mut writer,directory.as_ptr(),options),0);
+        let missing=CString::new(info.join("absent.idx").to_str().unwrap()).unwrap();
+        assert!(rustv_git_commit_graph_writer_add_index_file(writer,repo,missing.as_ptr())<0);
+        assert_eq!(git_revwalk_new(&mut walk,repo),0);
+        for _ in 0..2 {
+            assert_eq!(git_revwalk_push(walk,tip),0);
+            assert_eq!(rustv_git_commit_graph_writer_add_revwalk(writer,walk),0);
+        }
+        git_revwalk_free(walk);
+        let mut out:StringBuf=std::mem::zeroed();
+        assert_eq!(rustv_git_commit_graph_writer_dump(&mut out,writer),0);
+        let bytes=std::slice::from_raw_parts(out.data,out.size).to_vec();
+        assert_eq!(&bytes[..8],b"CGPH\x01\x01\x04\x00");
+        rustv_git_buf_dispose(&mut out);
+        let mut private:StringBuf=std::mem::zeroed();
+        assert_eq!(rustv_git_commit_graph__writer_dump(&mut private,writer),0);
+        assert_eq!(std::slice::from_raw_parts(private.data,private.size),bytes.as_slice());
+        rustv_git_buf_dispose(&mut private);
+        assert_eq!(rustv_git_commit_graph_writer_commit(writer),0);
+        rustv_git_commit_graph_writer_free(writer);
+        assert_eq!(std::fs::read(&path).unwrap(),bytes);
+        rustv_git_commit_graph_refresh(graph);
+        assert_eq!(rustv_git_commit_graph_get_file(&mut file,graph),0);
+        assert_eq!(rustv_git_commit_graph_validate(graph),0);
+        assert!(!rustv_git_commit_graph_file_needs_refresh(file,name.as_ptr()));
+        rustv_git_commit_graph_refresh(graph);
+        assert_eq!(rustv_git_commit_graph_get_file(&mut file,graph),0);
+        let mut row=GraphRow::default();
+        assert_eq!(rustv_git_commit_graph_entry_find(&mut row,file,tip,40),0);
+        assert_eq!((row.generation,row.stamp,row.id,row.count),(3,300,*tip,parents.len()));
+        let mut parent=GraphRow::default();
+        for (index,key) in parents.iter().enumerate() {
+            assert_eq!(rustv_git_commit_graph_entry_parent(&mut parent,file,&row,index),0);
+            assert_eq!((parent.generation,parent.count,parent.id),(2,1,*key));
+        }
+        assert_eq!(rustv_git_commit_graph_entry_parent(&mut parent,file,&row,parents.len()),-3);
+        assert_eq!(rustv_git_commit_graph_entry_find(&mut row,file,&[0;20],40),-3);
+        rustv_git_commit_graph_free(graph);
+        assert_eq!(rustv_git_commit_graph_open(&mut graph,objects.as_ptr()),0);
+        rustv_git_commit_graph_free(graph);
+        assert_eq!(rustv_git_commit_graph_file_open(&mut file,name.as_ptr(),1),0);
+        assert_eq!(rustv_git_commit_graph_file_close(file),0);
+        assert_eq!(rustv_git_commit_graph_file_parse(file,bytes.as_ptr(),24),-1);
+        assert_eq!(rustv_git_commit_graph_file_parse(file,bytes.as_ptr(),bytes.len()),0);
+        assert_eq!(rustv_git_commit_graph_entry_find(&mut row,file,tip,40),0);
+        rustv_git_commit_graph_file_free(file);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(info).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+}
+
 unsafe fn check_history(*mut git_repository repo) {
     extern "C" {
         fn git_repository_odb(*mut *mut c_void out,*mut git_repository repo) -> c_int;
@@ -1444,6 +1551,7 @@ unsafe fn check_history(*mut git_repository repo) {
         let parents: list<_>=(0..13).map(|i| commit(&[root],200+i)).collect();
         let many=commit(&parents,300);
         check_commit_lists(repo,&root,&b,&peer,&many);
+        check_commit_graph(repo,&many,&parents);
         git_odb_free(db);
         for (left,right,pair) in [(a,b,(1,1)),(root,merge,(0,3)),(reverse,merge,(1,1)),
                                   (merge,other,(4,1)),(merge,merge,(0,0))] {
