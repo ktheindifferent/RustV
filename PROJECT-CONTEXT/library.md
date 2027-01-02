@@ -1572,7 +1572,11 @@ Use `native.map_words` and `native.combine_words` in `texture_channels.rv` to co
 
 An explicit `raster.decode_as(packet,"mjpeg")` can read baseline AVI frames
 without DHT. Install the encoder's Annex K definitions from
-`raster_jpeg_tables.rv` once at the first scan only if no table appeared.
+`raster_photo.rv` once at the first scan only if no table appeared.
+Pass an empty table view to the shared decoder from `native_photo.rv`.
+Freestanding kernels only decode complete JPEG images, so embedding
+the MJPEG fallback there added an unreachable function. Check the
+native path with `python3 tools/contracts.py kernel.photo_scans --stage 2`.
 Keep automatic detection, TIFF, thumbnail and plain JPEG reads strict.
 Run `python3 tools/contracts.py stdlib.raster_jpeg --stage 2 --cases 256`
 to compare abbreviated packets, complete packets and partial table errors.
