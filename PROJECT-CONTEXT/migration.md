@@ -2225,7 +2225,11 @@ only distinct files. Check with `tests/compiler/{projects,locks}.py` and
 
 `compiler/workspace_plan.rv` consumes the package operand before
 interpreting `--locked` and `--workspace`. Pass indices back to
-`bootstrap/workspace/group.rs` to keep OS paths intact. Check every
+`bootstrap/workspace/group.rs` to keep OS paths intact. An explicit path
+stops after its own manifest. Implicit discovery includes the directory
+containing the first `.git` file or folder. `workspace_directory` checks
+each component before canonicalization. `workspace_projects` keeps a
+single pending package until its name is accepted. Check every
 canonical member path and register every name before verifying locks
 for the selected projects. A filter must never hide a duplicate name.
 Run `python3 tests/compiler/workspaces.py` with all three stages.

@@ -89,3 +89,55 @@ fn case_workspace(int count, bool listing, option<text> filter, fn(int) -> text 
     if let err(issue) = status { return (complete,err(issue)); }
     (matched>0,case_matches(matched,filter,quote))
 }
+
+// Search from the selected directory outwards. An explicit path
+// names only itself. An implicit search includes the repository root,
+// even when the boundary is the .git file of a linked worktree.
+fn workspace_root(int levels, bool explicit, mut fn(int) -> result<bool> manifest,
+                  fn(int) -> bool boundary, fn() -> text start) -> result<int> {
+    for i in 0..levels {
+        if manifest(i)? { return ok(i); }
+        if explicit || boundary(i) { break; }
+    }
+    err("no [workspace] with members in RustV.toml for "+start())
+}
+
+// A path component must be an actual directory before the next one
+// is examined. The last step reports facts about the canonical path.
+enum WorkspaceDirectory {
+    Segment, Invalid, Missing(text), Resolved(bool,bool,bool)
+}
+
+fn workspace_directory(text name, mut fn() -> result<WorkspaceDirectory> next) -> result<unit> {
+    loop {
+        match next()? {
+            WorkspaceDirectory::Segment { continue; }
+            WorkspaceDirectory::Invalid { return err("invalid member "+name); }
+            WorkspaceDirectory::Missing(path) {
+                return err("expected a workspace member directory at "+path);
+            }
+            WorkspaceDirectory::Resolved(child,reserved,manifest) {
+                if !child || reserved || !manifest {
+                    return err("workspace member "+name+" needs its own RustV.toml inside the workspace");
+                }
+                return ok(());
+            }
+        }
+    }
+}
+
+// Load every package, even when selecting one. A missing name means
+// the host already saw the same canonical path. Keep the selected
+// projects in manifest order and check all names before any lock.
+fn workspace_projects(int count, option<text> selected, fn(int) -> text relative,
+                      mut fn(int) -> result<option<text>> load, mut fn(int) -> unit keep,
+                      fn(text) -> text quote) -> result<unit> {
+    let mut names=map<text,int>();
+    for i in 0..count {
+        let some(name)=load(i)? else { return err("duplicate workspace member "+relative(i)); };
+        let (updated,chosen)=workspace_member(names,i,name,selected,relative)?;
+        names=updated;
+        if chosen { keep(i); }
+    }
+    workspace_selection(names,selected,quote)
+}

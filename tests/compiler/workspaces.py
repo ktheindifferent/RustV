@@ -60,6 +60,11 @@ with TemporaryDirectory(prefix="RustV workspace ") as tmp:
     for driver in DRIVERS:
         run("check", "--fast", "--workspace", driver=driver, cwd=app / "src", no_backend=True)
         run("check", "--fast", "--workspace", manifest, driver=driver, cwd=base)
+        run("check", "--workspace", "--fast", app, driver=driver, error="no [workspace]")
+        run("check", "--workspace", "--fast", app / "RustV.toml", driver=driver, error="no [workspace]")
+        manifest.write_text('[workspace]\nmembers = ["app", "app"]\n')
+        run("tree", "--workspace", "--package", "missing", driver=driver, error="duplicate workspace member app")
+        manifest.write_text(definition)
         run("check", "--fast", error="is a workspace", driver=driver)
         listing = run("sources", "--workspace", driver=driver).stdout
         assert listing.index("math\n") < listing.index("editor\n") < listing.index("model\n")
@@ -174,10 +179,19 @@ with TemporaryDirectory(prefix="RustV workspace ") as tmp:
     assert run("tree", "--workspace", "--json", cwd=moved).stdout == run("tree", "--workspace", "--json").stdout
 
     child = engine / "tests"
-    (child / ".git").write_text("gitdir: fake")
-    run("check", "--fast", "--workspace", cwd=child, error="no [workspace]")
-    run("check", "--fast", "--workspace", root, cwd=child)
-    (child / ".git").unlink()
+    for boundary in ("file", "directory"):
+        marker = child / ".git"
+        if boundary == "file":
+            marker.write_text("gitdir: fake")
+        else:
+            marker.mkdir()
+        for driver in DRIVERS:
+            run("check", "--fast", "--workspace", cwd=child, driver=driver, error="no [workspace]")
+            run("check", "--fast", "--workspace", root, cwd=child, driver=driver)
+        if boundary == "file":
+            marker.unlink()
+        else:
+            marker.rmdir()
     (engine / "RustV.toml").write_text(engine_config.replace('name = "model"', 'name = "math"'))
     run("tree", "--workspace", error="duplicate package name")
     (engine / "RustV.toml").write_text(engine_config + 'editor = "../../app"\n')

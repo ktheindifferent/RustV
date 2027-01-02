@@ -47,8 +47,8 @@ fn selection(args: &[OsString]) -> Result<(Option<String>, bool, Option<OsString
     Ok((package, locked, args.pop()))
 }
 
-fn discover(path: Option<&OsString>) -> Result<(PathBuf, Vec<PathBuf>)> {
-    let start = match path {
+fn start_directory(path: Option<&OsString>) -> Result<PathBuf> {
+    match path {
         Some(value) => {
             let mut dir = Path::new(value);
             if dir.file_name().is_some_and(|name| name == MANIFEST) && !dir.is_dir() {
@@ -57,12 +57,17 @@ fn discover(path: Option<&OsString>) -> Result<(PathBuf, Vec<PathBuf>)> {
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or(Path::new("."));
             }
-            canonical(dir)?
+            canonical(dir)
         }
         // Normalize the root just like the members. On Windows canonical
         // paths may have a verbatim prefix missing from current_dir().
-        None => canonical(Path::new("."))?,
-    };
+        None => canonical(Path::new(".")),
+    }
+}
+
+#[cfg(not(rv_scanner))]
+fn discover(path: Option<&OsString>) -> Result<(PathBuf, Vec<PathBuf>)> {
+    let start = start_directory(path)?;
     for root in start.ancestors() {
         let manifest = root.join(MANIFEST);
         if manifest.try_exists().map_err(|e| e.to_string())? {
@@ -83,6 +88,7 @@ fn discover(path: Option<&OsString>) -> Result<(PathBuf, Vec<PathBuf>)> {
     ))
 }
 
+#[cfg(not(rv_scanner))]
 fn member(root: &Path, relative: &Path) -> Result<PathBuf> {
     let mut path = root.to_owned();
     for part in relative.components() {
@@ -109,6 +115,115 @@ fn member(root: &Path, relative: &Path) -> Result<PathBuf> {
         ));
     }
     Ok(path)
+}
+
+#[cfg(not(rv_scanner))]
+fn projects(root: &Path, members: &[PathBuf], package: Option<String>) -> Result<Vec<Project>> {
+    let mut paths = BTreeSet::new();
+    let mut names = BTreeMap::new();
+    let mut projects = vec![];
+    for (index, relative) in members.iter().enumerate() {
+        let path = member(root, relative)?;
+        if !paths.insert(path.clone()) {
+            return Err(format!("duplicate workspace member {}", relative.display()));
+        }
+        let project =
+            Project::load(&path).map_err(|e| format!("{}: {e}", relative.display()))?;
+        let keep = {
+            if let Some(first) = names.insert(project.name.clone(), index) {
+                return Err(format!(
+                    "duplicate package name {} in {} and {}",
+                    project.name,
+                    members[first].display(),
+                    relative.display()
+                ));
+            }
+            package.as_ref().is_none_or(|name| *name == project.name)
+        };
+        if keep {
+            projects.push(project);
+        }
+    }
+    if let Some(name) = package.filter(|_| projects.is_empty()) {
+        return Err(format!(
+            "unknown package {name:?}. Members include {}",
+            names.keys().cloned().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    Ok(projects)
+}
+
+#[cfg(rv_scanner)]
+fn discover(path: Option<&OsString>) -> Result<(PathBuf, Vec<PathBuf>)> {
+    let start = start_directory(path)?;
+    let ancestors: Vec<_> = start.ancestors().collect();
+    let mut members = Vec::new();
+    let index = scanner::rv_workspace_root(
+        ancestors.len() as u64, path.is_some(),
+        |i| {
+            let manifest = ancestors[i as usize].join(MANIFEST);
+            if !manifest.try_exists().map_err(|e| e.to_string())? {
+                return Ok(false);
+            }
+            members = read_manifest(&manifest)?.members;
+            Ok(!members.is_empty())
+        },
+        |i| ancestors[i as usize].join(".git").exists(),
+        || start.display().to_string(),
+    )?;
+    Ok((ancestors[index as usize].to_owned(), members))
+}
+
+#[cfg(rv_scanner)]
+fn member(root: &Path, relative: &Path) -> Result<PathBuf> {
+    use scanner::rv_WorkspaceDirectory as Step;
+    use std::path::Component;
+    let mut parts = relative.components();
+    let mut path = root.to_owned();
+    scanner::rv_workspace_directory(relative.display().to_string(), || {
+        Ok(match parts.next() {
+            Some(Component::Normal(part)) => {
+                path.push(part);
+                if path.symlink_metadata().is_ok_and(|info| info.is_dir()) {
+                    Step::v_Segment
+                } else {
+                    Step::v_Missing(path.display().to_string())
+                }
+            }
+            Some(_) => Step::v_Invalid,
+            None => {
+                path = canonical(&path)?;
+                let child = path != root && path.starts_with(root);
+                let reserved = path.ends_with(MANIFEST);
+                Step::v_Resolved(child, reserved, child && !reserved && path.join(MANIFEST).is_file())
+            }
+        })
+    })?;
+    Ok(path)
+}
+
+#[cfg(rv_scanner)]
+fn projects(root: &Path, members: &[PathBuf], package: Option<String>) -> Result<Vec<Project>> {
+    let mut paths = BTreeSet::new();
+    let mut selected = vec![];
+    // Retain only the current project while checking its name. A name
+    // filter need not hold every member's source graph in memory.
+    let pending = std::cell::Cell::new(None);
+    scanner::rv_workspace_projects(
+        members.len() as u64, package, |i| members[i as usize].display().to_string(),
+        |i| {
+            let relative = &members[i as usize];
+            let path = member(root, relative)?;
+            if !paths.insert(path.clone()) { return Ok(None); }
+            let project = Project::load(&path).map_err(|e| format!("{}: {e}", relative.display()))?;
+            let name = project.name.clone();
+            pending.set(Some(project));
+            Ok(Some(name))
+        },
+        |_| selected.push(pending.take().expect("just loaded a workspace member")),
+        |name| format!("{name:?}"),
+    )?;
+    Ok(selected)
 }
 
 impl Project {
@@ -147,53 +262,7 @@ impl Group {
     pub fn load(args: &[OsString]) -> Result<Self> {
         let (package, locked, path) = selection(args)?;
         let (root, members) = discover(path.as_ref())?;
-        let mut paths = BTreeSet::new();
-        #[cfg(not(rv_scanner))]
-        let mut names = BTreeMap::new();
-        #[cfg(rv_scanner)]
-        let mut names = scanner::RvMap::new();
-        let mut projects = vec![];
-        for (index, relative) in members.iter().enumerate() {
-            let path = member(&root, relative)?;
-            if !paths.insert(path.clone()) {
-                return Err(format!("duplicate workspace member {}", relative.display()));
-            }
-            let project =
-                Project::load(&path).map_err(|e| format!("{}: {e}", relative.display()))?;
-            #[cfg(rv_scanner)]
-            let keep = {
-                let (updated, keep) = scanner::rv_workspace_member(
-                    names, index as u64, project.name.clone(), package.clone(),
-                    |i| members[i as usize].display().to_string(),
-                )?;
-                names = updated;
-                keep
-            };
-            #[cfg(not(rv_scanner))]
-            let keep = {
-                if let Some(first) = names.insert(project.name.clone(), index) {
-                    return Err(format!(
-                        "duplicate package name {} in {} and {}",
-                        project.name,
-                        members[first].display(),
-                        relative.display()
-                    ));
-                }
-                package.as_ref().is_none_or(|name| *name == project.name)
-            };
-            if keep {
-                projects.push(project);
-            }
-        }
-        #[cfg(rv_scanner)]
-        scanner::rv_workspace_selection(names, package, |name| format!("{name:?}"))?;
-        #[cfg(not(rv_scanner))]
-        if let Some(name) = package.filter(|_| projects.is_empty()) {
-            return Err(format!(
-                "unknown package {name:?}. Members include {}",
-                names.keys().cloned().collect::<Vec<_>>().join(", ")
-            ));
-        }
+        let projects = projects(&root, &members, package)?;
         // Never execute a single package's tests if a selected lock is stale.
         if locked {
             for project in &projects {

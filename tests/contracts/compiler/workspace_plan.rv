@@ -111,3 +111,76 @@ fn test_case_workspace() -> result<unit> {
         ok(())
     })
 }
+
+fn test_workspace_discovery() -> result<unit> {
+    let absent=err::<int>("no [workspace] with members in RustV.toml for root");
+    test.equal(workspace_root(0,false,|i| ok(true),|i| false,|| "root"),absent);
+    test.equal(workspace_root(3,false,|i| err("manifest"),|i| true,|| "root"),err("manifest"));
+    test.equal(workspace_root(3,true,|i| ok(i==1),|i| false,|| "root"),absent);
+    test.equal(workspace_root(3,true,|i| ok(i==0),|i| true,|| "root"),ok(0));
+    test.equal(workspace_directory("x",|| ok(WorkspaceDirectory::Invalid)),err("invalid member x"));
+    test.equal(workspace_directory("x",|| ok(WorkspaceDirectory::Missing("a/b"))),
+        err("expected a workspace member directory at a/b"));
+    test.equal(workspace_directory("x",|| err("cannot resolve")),err("cannot resolve"));
+    for facts in [(false,false,true),(true,true,true),(true,false,false)] {
+        let (child,reserved,manifest)=facts;
+        test.equal(workspace_directory("x",|| ok(WorkspaceDirectory::Resolved(child,reserved,manifest))),
+            err("workspace member x needs its own RustV.toml inside the workspace"));
+    }
+    trials(|n| {
+        let root=n%18;
+        let boundary=n%13;
+        let mut visited=list<int>();
+        let source=workspace_root(18,false,|i| {
+            push(visited,i);
+            ok(i==root)
+        },|i| i==boundary,|| "root");
+        if root<=boundary {
+            test.equal(source,ok(root));
+            test.equal(list_len(visited),root+1);
+        } else {
+            test.equal(source,absent);
+            test.equal(list_len(visited),boundary+1);
+        }
+        let mut depth=0;
+        workspace_directory("member",|| {
+            depth+=1;
+            if depth<=root { return ok(WorkspaceDirectory::Segment); }
+            ok(WorkspaceDirectory::Resolved(true,false,true))
+        })?;
+        test.equal(depth,root+1);
+        ok(())
+    })
+}
+
+fn test_workspace_projects() -> result<unit> {
+    let name=|i| "path"+int_text(i);
+    let quote=|s| "'"+s+"'";
+    test.equal(workspace_projects(2,some("one"),name,|i| ok(some("two")),|i| {},quote),
+        err("duplicate package name two in path0 and path1"));
+    test.equal(workspace_projects(3,some("one"),name,|i| {
+        if i==1 { return ok(none()); }
+        ok(some("one"))
+    },|i| {},quote),err("duplicate workspace member path1"));
+    test.equal(workspace_projects(2,none(),name,|i| err("source"),|i| {},quote),err("source"));
+    test.equal(workspace_projects(2,some("other"),name,|i| ok(some(name(i))),|i| {},quote),
+        err("unknown package 'other'. Members include path0, path1"));
+    trials(|n| {
+        let count=1+n%17;
+        let index=n%count;
+        let selected=if n%2==0 { some(name(index)) } else { none() };
+        let mut steps=list<int>();
+        let mut kept=list<int>();
+        workspace_projects(count,selected,name,|i| {
+            push(steps,i);
+            ok(some(name(i)))
+        },|i| { push(kept,i); },quote)?;
+        let mut expected=list<int>();
+        for i in 0..count {
+            if n%2!=0 || i==index { push(expected,i); }
+        }
+        test.equal(steps,[for i in 0..count { i }]);
+        test.equal(kept,expected);
+        ok(())
+    })
+}
