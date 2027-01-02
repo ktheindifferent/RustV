@@ -1,7 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// In-process records for platforms other than the test host. Only the
-// platform call sites are replaced. All conversion runs in SDK adapters.
+// In-process platform records independent of the host. Only the platform
+// call sites are replaced. All conversion runs in SDK adapters.
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static FAULT: AtomicU64 = AtomicU64::new(0);
@@ -14,6 +14,14 @@ fn fault() -> int {
 
 mod machine {
     include!("pkg_host_metrics.rs");
+
+    // On a Darwin host the package also resolves its own platform module.
+    // Keep that copy on scripted calls when live declarations are disabled.
+    #[cfg(target_os = "macos")]
+    mod macos {
+        include!("host_metrics_macos.rs");
+        include!("metric_cpu_macos.rs");
+    }
 
     // Keep the scripted page size independent of the host libc selector.
     mod simulated {
@@ -71,6 +79,10 @@ mod machine {
 
 mod roots {
     include!("pkg_volume_metrics.rs");
+
+    // Resolve the package's host selection to the same simulated mount query.
+    #[cfg(target_os = "macos")]
+    use mounts as macos;
 
     mod drives {
         include!("volume_metrics_windows.rs");

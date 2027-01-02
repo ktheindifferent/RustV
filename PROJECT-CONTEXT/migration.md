@@ -1159,11 +1159,29 @@ platform adapters are exercised once in `stdlib.metric_adapters` against
 bounded replies. `tests/contracts/metric_devices.rv` links these as a separate
 library with `rustv_metric_fixture` set. Leave the SDK copies of those adapters
 unprobed to avoid crediting a simulated call to a live provider.
+On macOS the package roots would also select the native Darwin modules.
+Keep those modules out of the fixture build. The test library supplies
+scripted Mach calls and reuses its mount query so neither copy needs
+missing live symbols. Check `python3 tools/contracts.py stdlib.metric_adapters stdlib.sdk_metrics --stage 2`.
 `stdlib.sdk_metrics` samples the real platform. Track remaining platform and
 database dependencies separately. Run `python3 tests/contract_runner.py` and the
 [package checks](../docs/contract-tests.md#measure-bundled-sdk-packages).
 Add a new package to the measured SDK only after its tests and review
 entries are ready.
+
+`tests/contracts/command_fixture.rv` uses a scripted Wayland and X11
+pipe and runs separate macOS and Windows notification functions.
+Select the Linux clipboard session in `tools/contract_adapters.py` after
+extracting both other notification bodies. Otherwise a macOS build tries
+to use the native clipboard through a pipe that only models Linux.
+The timer fixture in `tests/contracts/service_fixture.rv` likewise
+checks XDG records and a separately extracted LaunchAgent path.
+Reproduce with `python3 tools/contracts.py stdlib.command_host stdlib.service_host --stage 2`.
+
+`tests/contracts/watch_device.rv` intercepts listener flag requests as
+well as the inotify calls. The retirement test uses a directory handle
+and never opens a listener. The SDK only exports `event_flags` on
+Linux and Android. Run `python3 tools/contracts.py stdlib.watch_host --stage 2`.
 
 ## Standard library ports
 
