@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+module round;
+use std test;
+
+fn test_limits() -> result<unit> {
+    test.fails(award(101, 0), "invalid saved score");
+    test.table([
+        ("new player", (0, 7, 7)),
+        ("no change", (99, 0, 99)),
+        ("exact finish", (90, 10, 100)),
+        ("past the finish", (99, 2, 100)),
+        ("largest bonus", (1, 0xffffffffffffffff, 100))
+    ], |row| {
+        let (score, bonus, expected) = row;
+        if award(score, bonus)? != expected {
+            return err("wrong score");
+        }
+        ok(())
+    })
+}
+
+// Use a different calculation for the reference. An addition of at
+// most 100 to an initial score of at most 100 cannot overflow.
+fn test_every_score() -> result<unit> {
+    test.trials(|bonus| {
+        let small = if bonus > 100 {
+            100
+        } else {
+            bonus
+        };
+        test.exhaustive(0, 100, |score| {
+            let total = score + small;
+            let want = if total > 100 {
+                100
+            } else {
+                total
+            };
+            let got = award(score, bonus)?;
+            if got != want {
+                return err(f"expected {want}, received {got}");
+            }
+            ok(())
+        })
+    })
+}
+
+fn test_round() -> result<unit> {
+    let last = test.steps(70, [10, 5, 30, 2], award, |score| {
+        if score > 100 {
+            return err("score crossed the finish");
+        }
+        ok(())
+    })?;
+    test.equal(last, 100);
+    ok(())
+}
+
+fn test_submit() -> result<unit> {
+    let scores = test.mock([("River Fox", 94)]);
+    let load = |name: text| test.reply(scores, name);
+    let mut writes = list<(text, int)>();
+    let result = submit("POST", "/players/River%20Fox", 9, load, |name, score| {
+        push(writes, (name, score));
+        ok(())
+    })?;
+    test.equal(result, 100);
+    test.verify_mock(scores)?;
+    test.calls(writes, [("River Fox", 100)])
+}
+
+fn test_rejected_requests() -> result<unit> {
+    let reads = test.mock(list<(text, int)>());
+    let writes = test.mock(list<((text, int), unit)>());
+    let load = |name: text| test.reply(reads, name);
+    let save = |name: text, score: int| test.reply(writes, (name, score));
+    for (method, path) in [("GET", "/players/Fin"), ("POST", "/missing")] {
+        test.fails(submit(method, path, 4, load, save), "expected a score request");
+    }
+    test.fails(submit("POST", "/players/%2F", 4, load, save), "invalid path segment");
+    test.verify_mock(reads)?;
+    test.fails(submit("POST", "/players/Fin", 4, |name| ok(101), save), "invalid saved score");
+    test.fails(submit("POST", "/players/Fin", 4, |name| err("read failed"), save), "read failed");
+    test.verify_mock(writes)?;
+    test.fails(submit("POST", "/players/Fin", 4, |name| ok(2),
+        |name, score| err("write failed")), "write failed");
+    ok(())
+}

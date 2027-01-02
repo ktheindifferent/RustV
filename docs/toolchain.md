@@ -571,6 +571,37 @@ fn bench_double() -> bool {
 
 Run `rustv test --bench --iterations 1000` for an optimized build. RustV measures the repeated calls inside the process and reports the mean time in nanoseconds. The default is 100 iterations. Keep setup and printing out of the case when comparing timings. Optimizers can simplify constant expressions like the one above.
 
+### Replay a generated input
+
+Use [`test.trials`](api/test.md#replay-a-failing-input) to choose a native test’s inputs from the command line. For example, after a failure on input 255, try that value again and check the neighboring value.
+
+```sh
+rustv test --filter round_trip --seed 7 --cases 256
+rustv test --filter round_trip --replay 255
+rustv test --filter round_trip --replay 254
+```
+
+Each run starts with 22 integer boundaries followed by `--cases` generated draws (1 to 100,000, default 64). `--seed` defaults to 42. A replay replaces that whole sequence with one unsigned integer and cannot be combined with `--seed` or `--cases`. Select the same code and fixtures when replaying a failure.
+
+These options affect `test.trials` and `test.trial_inputs`. Calls to `test.property`, `test.check` and `test.integers` keep their explicit arguments. Use [`--replay-time`](#control-time-in-tests) to reproduce a scheduler trace.
+
+An explicit option starts a fresh input plan for each child. Without any of these options the runner preserves the contract harness settings. `RUSTV_REPLAY` selects one input. Otherwise `RUSTV_CASES` sets the count and `RUSTV_SEED` sets the seed. `RUSTV_FROM_DRAW` starts at a draw index without the fixed boundaries, and `RUSTV_FROM_INPUT` selects consecutive inputs instead.
+
+### Limit a test and save results
+
+```sh
+rustv test --timeout-ms 30000 --report results.json
+rustv test --workspace --filter parse --report parser-results.json
+```
+
+Use `--timeout-ms` to give each case a wall-clock limit from 1 through 86,400,000 milliseconds. It applies to each process, including each time replay. It excludes compilation and still runs when the scheduler clock is paused. A timeout stops the case process, fails the suite and lets the next case run. Without this flag there is no test deadline. Use [bounded commands](api/test.md#run-an-application) for subprocesses. These controls do not sandbox code or clean up process trees.
+
+Use `--report` with a new filename in an existing directory. Choose separate paths for coverage, time traces and results. The driver writes one UTF-8 JSON object for a complete, nonempty run. Discovery and compilation failures leave no partial file. Assertion failures and timeouts produce case results and a nonzero exit. A timeout can prevent complete coverage, in which case RustV withholds the LCOV report. Check the command exit status too, since a coverage threshold can fail even when every test passes. Neither switch applies to listing or benchmarking.
+
+The `format` field is `rustv-test-1`. The `passed` and `failed` counts cover the selected cases. The `cases` array preserves run order. Each row records the `package` (empty for standalone files), `name`, definition `location`, wall time `elapsed_ms`, `outcome` (`passed`, `failed` or `timeout`) and a human-readable `status`. Timeouts count as failures. With `--repeat` the row covers all attempts for that case. The parent records process results independently of stdout and stderr. Review source paths before sharing the file.
+
+To open a searchable offline report, [run the project in Test Lab](contract-tests.md#run-a-project-without-python).
+
 ### Compare benchmarks
 
 ```sh
@@ -622,7 +653,7 @@ rustv test --replay-time clock.trace --repeat 100 clock.rv
 
 Use the [clock example](api/test.md#control-a-scheduler-clock) for `clock.rv`. Each case runs in its own process on a single scheduler thread with a paused monotonic clock. Use `test.advance` for an explicit step. When all tasks are parked and no worker request is pending, RustV advances directly to the next timer. Timers at the same instant wake in registration order. Sleep, retries, group waits, channel timers, deadlines and `time.monotonic_ms` share this clock. Check readiness with a channel before advancing if another task must already be waiting. Test real network connections, blocking I/O, wall time and external processes separately. Their completion order is outside the scheduler's control.
 
-Recording and replay enable virtual time. Choose a new trace file for a single project. The text format begins with `rustv-time-v1` and groups advances, `test.event` checkpoints and `task.select_pair` outcomes by case. Each event carries elapsed virtual milliseconds. A trace can hold up to 1 MiB per case and 16 MiB in total. Recording keeps events from failing cases. Pass the same filter or a narrower one to replay a case. Replay supplies the recorded steps and checks the exact order, times and outcomes. It fails on extra, missing or changed events. Use `--repeat` with replay for 1 to 10000 independent runs of each selected case. A failure stops repetition of that case.
+Recording and replay enable virtual time. Choose a new trace file for a single project. The text format begins with `rustv-time-v1` and groups advances, `test.event` checkpoints and `task.select_pair` outcomes by case. Each event carries elapsed virtual milliseconds. A trace can hold up to 1 MiB per case and 16 MiB in total. Recording keeps events from failing cases. A timed-out process cannot finish a trace, so the recorder omits that case. Pass the same filter or a narrower one to replay a case. Replay supplies the recorded steps and checks the exact order, times and outcomes. It fails on extra, missing or changed events. Use `--repeat` with replay for 1 to 10000 independent runs of each selected case. A failure stops repetition of that case.
 
 ### Cancellation and cleanup
 

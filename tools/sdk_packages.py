@@ -36,6 +36,17 @@ def lantern_sources(root=ROOT):
     yield core / "lantern/texture_pixel.rv"
 
 
+def testing_sources():
+    """Install the runnable score example and the offline Test Lab entry point."""
+    files = {name: ROOT / name for name in (
+        "examples/testing/RustV.toml", "examples/testing/README.md",
+        "examples/testing/lib.rv", "examples/testing/score_test.rv",
+        "tools/test_lab/contract_run.rv", "tools/test_lab/project.rv", "tools/test_lab/project.html",
+    )}
+    files["tools/test_lab/main.rv"] = ROOT / "tools/test_lab_cli.rv"
+    return files
+
+
 # The native SDK emits these as two modules. The API inventory and Git
 # contracts use the same ordered inputs to include private readers.
 GIT_TREE = (

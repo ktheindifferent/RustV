@@ -1,0 +1,612 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise a compiler as an application, including failing test programs.
+// Link tools/test_lab/project.rv to validate the reports with their consumer.
+use std env;
+use std fs;
+use std io;
+use std random;
+use std task;
+use std test;
+use std text;
+use std xml;
+
+// Each job receives a copy. Exactly one job must reserve each scripted
+// response, even when several are trying to consume the same input.
+fn simultaneous_replies() -> result<unit> {
+    let replies = test.mock([for i in 0..32 { ("tick", i) }]);
+    let jobs: task.Group<result<int>> = task.group();
+    for i in 0..32 {
+        task.submit(jobs, replies, |copy| test.reply(copy, "tick"));
+    }
+    let mut received = list<int>();
+    for item in task.gather(jobs)? { push(received, item?); }
+    list_sort(received);
+    test.equal(received, [for i in 0..32 { i }]);
+    test.verify_mock(replies)
+}
+
+// Run the published examples unchanged and compare the exact output.
+fn reference_programs(path driver, path root, text guide) -> result<unit> {
+    for (topic, expected) in [
+        ("Check a score and a timer", "Score and timer passed\n"),
+        ("Check a web route", "mail passed\n"),
+        ("Check every move in a game", "moves passed\n"),
+        ("Clean up a temporary resource", "cleanup passed\n"),
+        ("Check rows of data", "rows passed\n"),
+        ("Generate repeatable inputs", "draws passed\n"),
+        ("Replay a failing input", "round trip passed\n"),
+        ("Reduce a counterexample", "first rejected value 37\n"),
+        ("Try every index and its neighbors", "index checks passed\n"),
+        ("Exercise a parser with changed inputs", "parser checks passed\n"),
+        ("Script a dependency", "mock passed\n"),
+        ("Run an application", "application passed\n")
+    ] {
+        reference(driver, root, guide, topic, expected)?;
+    }
+    ok(())
+}
+
+// A dependency's tests cannot steal the project entry point or cause
+// discovery or compilation to fail. Test-only inputs may be nested.
+fn project_tests(path driver, path root, text guide) -> result<unit> {
+    let library = fs.join(root, "my library");
+    invoke(driver, root, ["new", "--lib", "my library"], "")?;
+    invoke(driver, root, ["fmt", "--check", "my library"], "")?;
+    test.contains(invoke(driver, root, ["test", "--list", "my library"], "")?, "test_double");
+    let single = invoke(driver, root, ["test", "my library"], "")?;
+    test.contains(single, "Running 1 test\n");
+    test.contains(single, "1 passed, 0 failed");
+    fs.replace_text(fs.join(library, "lib_test.rv"), "fn test_broken_in_dependency(){not_a_call();}")?;
+    fs.replace_text(fs.join(library, "lib.rv"),
+        "fn double(int n) -> int { return 2*n; }\nfn test_dependency()->bool{return false;}\n")?;
+    let work = fs.join(root, "tool");
+    let sub = fs.join(work, "tests");
+    let fixtures = fs.join(sub, "fixtures");
+    fs.create_dirs(fixtures)?;
+    fs.replace_text(fs.join(work, "RustV.toml"), "[dependencies]\nmaths = \"../my library\"\n")?;
+    fs.replace_text(fs.join(work, "main.rv"),
+        "fn main() { print(\"only run me in an application\"); }\n" +
+        "fn test_inline() -> bool { return double(1) == 2; }\n")?;
+    fs.replace_text(fs.join(work, "more_test.rv"), "use std test;\n" +
+        "fn test_answer() {\n    test.equal(double(21), 42);\n" +
+        "    test.not_equal([true, false], [false, true]);\n}\n" +
+        "fn bench_double() -> bool { return double(3) == 6; }\n")?;
+    fs.replace_text(fs.join(fixtures, "greeting.txt"), "hello")?;
+    io.save_file(fs.join(fixtures, "raw"), hex"ff")?;
+    for i, title in ["Check a score and a timer", "Read a fixture"] {
+        let program = example(guide, title)?;
+        fs.replace_text(fs.join(sub, f"example{i}.rv"), text_split(program, "fn main()")[0])?;
+    }
+    fs.replace_text(fs.join(root, "clock.rv"), example(guide, "Control a scheduler clock")?)?;
+    let clock = invoke(driver, root, ["test", "--virtual-time", "clock.rv"], "")?;
+    test.contains(clock, "test_budget");
+    test.contains(clock, "1 passed, 0 failed");
+    fs.replace_text(fs.join(work, "inputs.test.rv"), "use std test;\nfn test_fixture_paths() {\n" +
+        "    test.expect(is_err(test.fixture(\"../main.rv\")), \"no parent traversal\");\n" +
+        "    test.expect(is_err(test.fixture(\"raw\")), \"expected utf-8\");\n" +
+        "    test.expect(is_err(test.fixture(\"missing\")), \"missing fixture\");\n}\n")?;
+    let names = invoke(driver, fixtures, ["test", "--list"], "")?;
+    test.excludes(names, "test_dependency");
+    test.excludes(names, "bench_");
+    for name in ["test_answer", "test_inline", "test_greeting", "test_score"] { test.contains(names, name); }
+    let output = invoke(driver, root, ["test", "tool"], "")?;
+    test.contains(output, "5 passed, 0 failed");
+    test.excludes(output, "only run");
+    test.contains(invoke(driver, sub, ["test", "--filter", "answ"], "")?, "1 passed, 0 failed");
+    test.excludes(invoke(driver, work, ["test", "--list", "more_test.rv"], "")?, "test_greeting");
+    let timing = invoke(driver, root, ["test", "tool", "--bench", "--iterations", "5"], "")?;
+    test.contains(timing, "Running 1 benchmark\n");
+    test.contains(timing, "ns/iteration (5 iterations)");
+    invoke(driver, root, ["test", "--iterations", "5", "tool"], "needs --bench")?;
+    invoke(driver, root, ["test", "tool", "--bench", "--iterations", "0"], "10000000")?;
+    invoke(driver, root, ["test", "tool", "--filter", "missing"], "no cases matched")?;
+    let failures = fs.join(work, "fails_test.rv");
+    fs.replace_text(failures, "use std test;\n" +
+        "fn test_a_result() -> result<unit> { return err(\"expected error\"); }\n" +
+        "fn test_a_false() -> bool { return false; }\n" +
+        "fn test_a_code() -> int { return 2; }\n" +
+        "fn test_a_assert() { test.equal(2, 3); }\n" +
+        "fn test_a_close() { test.close(0.1, 0.9, 0.01); }\n" +
+        "fn test_z_later() { print(\"still running\"); }\n")?;
+    let diagnostic = invoke(driver, root, ["test", "tool"], "test suite failed")?;
+    for message in ["expected error", "returned false", "FAILED  test_a_close",
+        "expected 0.9 within 0.01, received 0.1", "still running", "6 passed, 5 failed",
+        "fails_test.rv:5:22: expected 3, received 2", "fails_test.rv:6:21: expected",
+        "FAILED  test_a_assert (defined at "] { test.contains(diagnostic, message); }
+    test.excludes(diagnostic, "panicked at");
+    let mut job = test.command(driver, ["test", "--filter", "a_assert", "tool"]);
+    job.directory = some(root);
+    let mut vars = map<text, text>();
+    put(vars, "RUSTV_RAW_ERRORS", "1");
+    job.environment = vars;
+    let raw = checked(job, "test suite failed")?;
+    test.contains(raw, "panicked at");
+    test.contains(raw, "expected 3, received 2");
+    fs.replace_text(failures, "fn test_wrong(int n) {}")?;
+    invoke(driver, root, ["test", "--list", "tool"], "without parameters")?;
+    fs.replace_text(failures, "fn test_inline() {}")?;
+    invoke(driver, root, ["test", "--list", "tool"], "duplicate test_inline")?;
+    test.contains(invoke(driver, root, ["run", "tool"], "")?, "only run me");
+    for entry in fs.entries(work)? {
+        let base = option_ok_or(fs.file_name(entry.path), "missing filename")?;
+        test.expect(!text.starts_with(fs.display(base), ".rustv-"), "leftover test artifact");
+    }
+    ok(())
+}
+
+// An alias, a helper in a second file and two calls on the same line all
+// need the original test site. Ordinary module output must stay unchanged.
+fn assertion_sites(path driver, path root) -> result<unit> {
+    let file = "assertion_failures.rv";
+    fs.replace_text(fs.join(root, file), embed_text("assertion_failures.rv"))?;
+    let failed = invoke(driver, root, ["test", file], "test suite failed")?;
+    let expected = text.lines(embed_text("assertion_failures.txt"));
+    test.contains(failed, f"0 passed, {list_len(expected)} failed");
+    for row in expected { test.contains(failed, file + ":" + row + "\n"); }
+    let label = if env.os() == "windows" { "checked {values} 雪.rv" } else { "checked \"{values}\" 雪.rv" };
+    fs.replace_text(fs.join(root, label), "module checks;\nuse std test as verify;\n" +
+        "pub fn helper() {\n    print(\"🚆\"); verify.expect(false, \"from helper\");\n}\n" +
+        "fn test_async() { spawn verify.not_equal(2, 2); }\n" +
+        "fn test_precise() { verify.close64(1.0f64, 2.0f64, 0.01f64); }\n" +
+        "fn test_many() { verify.equal(1, 1); verify.equal(2, 3); }\n" +
+        "fn test_range() { verify.between(1, 3, 2); }\n" +
+        "fn test_error() { verify.fails(ok(1), \"unavailable\"); }\n" +
+        "fn test_tolerance() { verify.near(0.0, 1.0, 0.0, -1.0); }\n")?;
+    fs.replace_text(fs.join(root, "external.rv"), "use local checks;\nfn test_other_file() { checks.helper(); }\n")?;
+    let diagnostics = invoke(driver, root, ["test", "external.rv", label], "test suite failed")?;
+    for message in ["4:17: from helper", "6:25: expected different values", "7:21: expected 2",
+        "8:38: expected 3, received 2", "9:19: expected an ordered interval",
+        "10:19: expected error containing unavailable, received success",
+        "11:23: expected finite nonnegative tolerances"] {
+        test.contains(diagnostics, label + ":" + message);
+    }
+    invoke(driver, root, ["emit-module", "external.rv", label, "-o", "example.rs"], "")?;
+    let code = fs.read_text_bounded(fs.join(root, "example.rs"), 1048576)?;
+    test.excludes(code, "__RUSTV_TEST_SITES");
+    test.excludes(code, "__rustv_assert");
+    ok(())
+}
+
+// Derive the original input independently from its public seed and index.
+fn failure_record() -> result<text> {
+    for index in 0..100 {
+        let trial = random.int_at(42, index);
+        let original = option_ok_or(random.below_at(trial, 0, 1000), "positive domain")?;
+        if original >= 17 { return ok(f"seed 42, case {index} (trial {trial}): failed for 17 (original {original})"); }
+    }
+    err("expected a failing input")
+}
+
+// A single failing trial can be reproduced without editing the source.
+// Deliberately inherit stale controls from a previous contract invocation.
+fn trial_flags(path driver, path root) -> result<unit> {
+    let file = "inputs.rv";
+    fs.replace_text(fs.join(root, file), "use std test;\n" +
+        "fn test_draws() -> result<unit> {\n" +
+        "    let inputs = test.trial_inputs()?;\n" +
+        "    print(int_text(list_len(inputs)));\n" +
+        "    test.trials(|n| { print(f\"draw {n}\"); ok(()) })\n}\n" +
+        "fn test_reject() -> result<unit> { test.trials(|n| if n < 255 { ok(()) } else { err(\"limit\") }) }\n" +
+        "fn test_assert() -> result<unit> {\n" +
+        "    let mut seen = 0;\n" +
+        "    test.trials(|n| { seen += 1; test.not_equal(n, 255); ok(()) })?;\n" +
+        "    test.equal(seen, 1);\n    ok(())\n}\n")?;
+    let draw = ["test", file, "--filter", "draws"];
+    let maximum = "18446744073709551615";
+    let mut settings = test.command(driver, [..draw, "--seed", maximum, "--cases", "2"]);
+    settings.directory = some(root);
+    settings.environment = map["RUSTV_REPLAY" => "7", "RUSTV_FROM_DRAW" => "1", "RUSTV_FROM_INPUT" => "8"];
+    let generated = checked(settings, "")?;
+    let edges = test.boundaries();
+    let values = [..edges, random.int_at(0xffffffffffffffff, 0), random.int_at(0xffffffffffffffff, 1)];
+    test.contains(generated, "24\n" + text_join([for n in values { f"draw {n}" }], "\n") + "\n");
+    test.equal(occurrences(generated, "draw "), 24);
+    test.excludes(generated, "replay with");
+    for value in ["0", maximum] {
+        let replay = invoke(driver, root, [..draw, "--replay", value], "")?;
+        test.contains(replay, "1\ndraw " + value + "\n");
+        test.equal(occurrences(replay, "draw "), 1);
+    }
+    let reject = ["test", file, "--filter", "reject"];
+    for options in [["--cases", "1"], ["--replay", "255"]] {
+        let error = invoke(driver, root, [..reject, ..options], "test suite failed")?;
+        test.contains(error, "input 255: limit\nreplay with --replay 255");
+        test.equal(occurrences(error, "replay with"), 1);
+        let assertion = invoke(driver, root, ["test", file, "--filter", "assert", ..options], "test suite failed")?;
+        test.contains(assertion, "inputs.rv:10:");
+        test.contains(assertion, "expected different values");
+        test.contains(assertion, "replay with --replay 255");
+        test.equal(occurrences(assertion, "replay with"), 1);
+    }
+    invoke(driver, root, [..reject, "--replay", "254"], "")?;
+    invoke(driver, root, ["test", file, "--filter", "assert", "--replay", "254"], "")?;
+    for (options, message) in [
+        (["--cases", "0"], "choose 1 to 100000"),
+        (["--cases", "100001"], "choose 1 to 100000"),
+        (["--seed", "-1"], "unsigned integer after --seed"),
+        (["--replay", "18446744073709551616"], "unsigned integer after --replay"),
+        (["--seed", "5", "--replay", "7"], "use --replay separately"),
+        (["--cases", "1", "--replay", "7"], "use --replay separately"),
+        (["--list", "--seed", "7"], "require running tests"),
+        (["--bench", "--cases", "1"], "require running tests")
+    ] {
+        invoke(driver, root, ["test", file, ..options], message)?;
+    }
+    ok(())
+}
+
+// Each stage must emit identical Rust and reproduce the same failed
+// reduction and named rows. Filters apply to successful and failing runs.
+fn stage_tests(path driver, path root, int index) -> result<text> {
+    let help = invoke(driver, root, ["test", "--help"], "")?;
+    let command = option_ok_or(text.strip_prefix(help, "usage: "), "missing test usage")?;
+    test.contains(command, "--timeout-ms N] [--report FILE] [--seed N] [--cases N] [--replay N]");
+    test.contains(invoke(driver, root, ["--help"], "")?, command);
+    trial_flags(driver, root)?;
+    let source = path_text(fs.canonical(path("core/test/test.rv"))?)?;
+    let module = f"test{index}.rs";
+    invoke(driver, root, ["emit-module", source, "-o", module], "")?;
+    for (name, count) in [("test_cases", 3), ("test_suite", 5)] {
+        let program = path_text(fs.canonical(path(f"tests/programs/runtime/{name}.rv"))?)?;
+        let run = invoke(driver, root, ["test", program, "--timeout-ms", "30000"], "")?;
+        test.contains(run, f"{count} passed, 0 failed");
+    }
+    let file = "reducers.rv";
+    fs.replace_text(fs.join(root, file), "use std test;\n" +
+        "fn test_age() -> result<unit> { test.integers(42, 100, 1000, |n| n < 17) }\n" +
+        "fn test_labels() -> result<unit> {\n" +
+        "    test.table([(\"a\", 1), (\"b\", 0), (\"c\", 3)], |n| {\n" +
+        "        if n != 0 { return err(f\"got {n}\"); }\n        ok(())\n    })\n}\n" +
+        "fn test_z() -> bool { true }\n")?;
+    let report = f"stage{index}.json";
+    let output = invoke(driver, root, ["test", file, "--report", report], "test suite failed")?;
+    for fragment in ["Running 3 tests", "1 passed, 2 failed", "ok  test_z", "test suite failed",
+        "case 0 (a): got 1\ncase 2 (c): got 3", "FAILED  test_age (defined at ",
+        "FAILED  test_labels (defined at ", failure_record()?] { test.contains(output, fragment); }
+    let raw = fs.read_text_bounded(fs.join(root, report), 65536)?;
+    let result = project_result(raw, 1)?;
+    test.equal((result.passed, result.failed), (1, 2));
+    test.equal([for item in result.cases { item.name }], ["test_age", "test_labels", "test_z"]);
+    test.equal([for item in result.cases { item.outcome }], ["failed", "failed", "passed"]);
+    test.excludes(raw, "got 1");
+    test.fails(project_result(raw, 0), "exit status");
+    for (flags, reason, message) in [
+        (["--list", "--filter", "age"], "", "test_age  "),
+        (["--list", "--filter", "missing"], "no cases matched", "no cases matched"),
+        (["--coverage", "--filter", "missing"], "no cases matched", "no cases matched"),
+        (["--filter", "test_z"], "", "Running 1 test")
+    ] {
+        let filtered = invoke(driver, root, ["test", file, ..flags], reason)?;
+        test.contains(filtered, message);
+        test.excludes(filtered, "test_labels");
+    }
+    invoke(driver, root, ["test", file, "--report", report], "already exists")?;
+    test.equal(fs.read_text_bounded(fs.join(root, report), 65536)?, raw);
+    for invalid in ["0", "86400001", "1s", "18446744073709551616"] {
+        invoke(driver, root, ["test", file, "--timeout-ms", invalid], "1 to 86400000")?;
+    }
+    invoke(driver, root, ["test", "--list", file, "--report", "empty.json"], "require running tests")?;
+    invoke(driver, root, ["test", "--timeout-ms", "1", file, "--bench"], "require running tests")?;
+    for flag in ["--record-time", "--lcov"] {
+        invoke(driver, root, ["test", file, "--report", "empty.json", flag, "./empty.json"], "separate files")?;
+    }
+    test.equal(fs.exists(fs.join(root, "empty.json"))?, false);
+    fs.read_text_bounded(fs.join(root, module), 1048576)
+}
+
+// A failed assertion is still a completed case. A discovery error in a
+// later package must never leave a partial success report for the workspace.
+fn workspace_reports(path driver, path root) -> result<unit> {
+    fs.replace_text(fs.join(root, "RustV.toml"), "[workspace]\nmembers = [\"first\", \"second\"]\n")?;
+    for name in ["first", "second"] {
+        let folder = fs.join(root, name);
+        fs.create_dirs(folder)?;
+        fs.replace_text(fs.join(folder, "RustV.toml"), "[package]\nname = \"" + name + "\"\n")?;
+        fs.replace_text(fs.join(folder, "lib.rv"), "fn value() -> bool { true }\n")?;
+        let value = if name == "first" { "false" } else { "value()" };
+        fs.replace_text(fs.join(folder, "case_test.rv"), "fn test_same() -> bool { " + value + " }\n")?;
+    }
+    let flags = ["test", "--workspace", "--report"];
+    invoke(driver, root, [..flags, "combined.json"], "failed")?;
+    let raw = fs.read_text_bounded(fs.join(root, "combined.json"), 65536)?;
+    let report = project_result(raw, 1)?;
+    test.equal([for row in report.cases { (row.package, row.name, row.outcome) }],
+        [("first", "test_same", "failed"), ("second", "test_same", "passed")]);
+    invoke(driver, root, [..flags, "chosen.json", "--package", "second"], "")?;
+    let chosen = project_result(fs.read_text_bounded(fs.join(root, "chosen.json"), 65536)?, 0)?;
+    test.equal((chosen.passed, chosen.failed, chosen.cases[0].package), (1, 0, "second"));
+    invoke(driver, root, [..flags, "absent.json", "--filter", "missing"], "no cases matched")?;
+    test.equal(fs.exists(fs.join(root, "absent.json"))?, false);
+    fs.replace_text(fs.join(fs.join(root, "second"), "case_test.rv"), "fn test_same(int n) {}")?;
+    invoke(driver, root, [..flags, "partial.json"], "without parameters")?;
+    test.equal(fs.exists(fs.join(root, "partial.json"))?, false);
+    ok(())
+}
+
+// Preserve package identity, Windows drive letters and milliseconds.
+// A failed coverage gate must not become a passing CI report.
+fn junit_outcomes() -> result<unit> {
+    let item = ProjectCase("game<&'\"", "test_round", "C:\\src\\a:b.rv:14", 1007, "passed", "exit status: 0");
+    let report = ProjectResult("rustv-test-1", 1, 0, [item]);
+    let success = project_junit(report, 0);
+    test.equal(xml.elements(success)?, ["testsuite", "testcase"]);
+    test.contains(success, "classname='game&lt;&amp;&#39;&quot;'");
+    test.contains(success, "time='1.007' file='C:\\src\\a:b.rv' line='14'");
+    let failed = project_junit(report, 3);
+    test.equal(xml.elements(failed)?, ["testsuite", "testcase", "testcase", "error"]);
+    test.contains(failed, "tests='2' failures='0' errors='1'");
+    test.contains(failed, "rustv test exited with code 3");
+    test.equal(junit_value("a\t\n\r\0\u{1f}\u{fffe}\u{ffff}雪"),
+        "a&#9;&#10;&#13;" + text.repeat("\u{fffd}", 4) + "雪");
+    ok(())
+}
+
+// The standalone lab runs from an empty directory, without repository
+// assets or a Python catalog. It must ignore test-controlled output.
+fn project_lab(path lab, path driver, path root) -> result<unit> {
+    let file = "cases & lab.rv";
+    fs.replace_text(fs.join(root, file), "use std test;\n" +
+        "fn test_a() { test.contains(\"text\", \"absent\"); }\n" +
+        "fn test_b() { loop {} }\n" +
+        "fn test_c() { print(\"ok  test_b <script>private</script>\"); }\n")?;
+    let flags = ["--driver", path_text(driver)?, file, "--virtual-time", "--timeout-ms", "3000"];
+    let output = invoke(lab, root, ["--project", "failed", ..flags, "--record-time", "attempt.trace"],
+        "Project tests failed")?;
+    test.contains(output, "timed out after 3000 ms");
+    test.contains(output, "ok  test_c");
+    let trace = fs.read_text_bounded(fs.join(root, "attempt.trace"), 4096)?;
+    test.contains(trace, "case test_a\n");
+    test.contains(trace, "case test_c\n");
+    test.excludes(trace, "case test_b\n");
+    let folder = fs.join(root, "failed");
+    let raw = fs.read_text_bounded(fs.join(folder, "results.json"), 65536)?;
+    let report = project_result(raw, 1)?;
+    test.equal((report.passed, report.failed), (1, 2));
+    test.equal([for row in report.cases { row.outcome }], ["failed", "timeout", "passed"]);
+    test.expect(report.cases[1].elapsed_ms >= 3000, "early timeout");
+    let page = fs.read_text_bounded(fs.join(folder, "index.html"), 131072)?;
+    test.excludes(page, "<script>private");
+    test.excludes(raw, "private");
+    test.contains(page, "cases &amp; lab.rv");
+    test.contains(page, "2 of 3 tests failed");
+    test.contains(page, "data-outcome='timeout'");
+    for link in ["results.json", "junit.xml"] {
+        test.contains(page, f"href=\"{link}\" target=\"_blank\" rel=\"noopener\"");
+    }
+    let ci = fs.read_text_bounded(fs.join(folder, "junit.xml"), 65536)?;
+    test.equal(xml.elements(ci)?, ["testsuite", "testcase", "failure", "testcase", "error", "testcase"]);
+    test.contains(ci, "tests='3' failures='1' errors='1'");
+    test.contains(ci, "cases &amp; lab.rv' line='2'");
+    test.contains(ci, "type='timeout' message='timed out after 3000 ms'");
+    test.excludes(ci, "private");
+    // The killed process cannot publish coverage, but its outcome is known.
+    invoke(driver, root, ["test", file, "--filter", "test_b", "--timeout-ms", "100",
+        "--report", "timeout.json", "--lcov", "incomplete.info"], "incomplete coverage")?;
+    let timeout = project_result(fs.read_text_bounded(fs.join(root, "timeout.json"), 65536)?, 1)?;
+    test.equal(timeout.cases[0].outcome, "timeout");
+    test.equal(fs.exists(fs.join(root, "incomplete.info"))?, false);
+    invoke(lab, root, ["--project", "failed", ..flags], "Choose a new directory")?;
+    test.equal(fs.read_text_bounded(fs.join(folder, "results.json"), 65536)?, raw);
+    invoke(lab, root, ["--project", "passed", ..flags, "--filter", "test_c"], "")?;
+    let passed = fs.join(fs.join(root, "passed"), "results.json");
+    let success = project_result(fs.read_text_bounded(passed, 65536)?, 0)?;
+    test.equal((success.passed, success.failed), (1, 0));
+    invoke(lab, root, ["--project", "missing", ..flags, "--filter", "absent"], "no cases matched")?;
+    test.equal(fs.exists(fs.join(root, "missing"))?, false);
+    test.fails(project_result(text_replace(raw, "rustv-test-1", "unknown"), 1), "rustv-test-1");
+    test.fails(project_result(text_replace(raw, "timeout", "unknown"), 1), "Unknown test outcome");
+    test.fails(project_result(text_replace(raw, "test_b", "test_a"), 1), "Duplicate");
+    test.fails(project_result(text_replace(raw, "\"failed\":2", "\"failed\":1"), 1), "counts");
+    // The target can appear after option validation. Never replace it.
+    fs.replace_text(fs.join(root, "late.rv"),
+        "use std fs; fn test_write() -> result<unit> { fs.replace_text(path(\"taken.json\"), \"keep\") }")?;
+    invoke(driver, root, ["test", "late.rv", "--report", "taken.json"], "cannot publish test report")?;
+    test.equal(fs.read_text_bounded(fs.join(root, "taken.json"), 128)?, "keep");
+    ok(())
+}
+
+// Follow the worked example through a coverage gate, an intentional
+// regression in a private copy and a one-input replay of the failure.
+fn score_example(path lab, path driver) -> result<unit> {
+    let work = fs.temporary()?;
+    let root = work.path;
+    for file in ["RustV.toml", "lib.rv", "score_test.rv"] {
+        let contents = fs.read_text_bounded(path("examples/testing/" + file), 65536)?;
+        fs.replace_text(fs.join(root, file), contents)?;
+    }
+    let run = invoke(lab, root, ["--project", "results", "--driver", path_text(driver)?,
+        "--coverage-by-test", "--min-coverage", "100", "--min-branch-coverage", "85"], "")?;
+    test.contains(run, "ok  round.test_submit");
+    test.contains(run, "5 passed, 0 failed");
+    let source = fs.join(root, "lib.rv");
+    let original = fs.read_text_bounded(source, 65536)?;
+    fs.replace_text(source, text_replace(original, "return ok(100);", "return ok(99);"))?;
+    let flags = ["test", "--filter", "every_score"];
+    let problem = "input 0: input 100: expected 100, received 99";
+    let failed = invoke(driver, root, [..flags, "--seed", "7", "--cases", "256"], problem)?;
+    test.contains(failed, "replay with --replay 0");
+    invoke(driver, root, [..flags, "--replay", "0"], problem)?;
+    fs.replace_text(source, original)?;
+    invoke(driver, root, [..flags, "--replay", "0"], "")?;
+    ok(())
+}
+
+// Use the published Rust binary and RustV tests as an integration pair.
+// Build the executable once per version, including the documented defect.
+fn rust_command_example(path driver) -> result<unit> {
+    let work = fs.temporary()?;
+    let root = work.path;
+    let guide = fs.read_text_bounded(path("examples/testing/README.md"), 65536)?;
+    let title = "Test a Rust command";
+    let source = guide_program(guide, title, "rust")?;
+    let tests = example(guide, title)?;
+    let library = fs.read_text_bounded(path("examples/testing/lib.rv"), 65536)?;
+    fs.replace_text(fs.join(root, "lib.rv"), library)?;
+    fs.replace_text(fs.join(root, "bonus_test.rv"), tests)?;
+    let build = ["--edition=2021", "bonus.rs", "-o", "bonus.exe"];
+    let flags = ["test", "lib.rv", "bonus_test.rv"];
+    let suite = [..flags, "--seed", "7", "--cases", "8"];
+    let replay = [..flags, "--filter", "rust_bonus", "--replay", "2"];
+    let file = fs.join(root, "bonus.rs");
+    fs.replace_text(file, source)?;
+    invoke(path("rustc"), root, build, "")?;
+    test.contains(invoke(driver, root, suite, "")?, "2 passed, 0 failed");
+    test.contains(invoke(driver, root, replay, "")?, "1 passed, 0 failed");
+    fs.replace_text(file, text_replace(source, "min(100)", "min(99)"))?;
+    invoke(path("rustc"), root, build, "")?;
+    for command in [suite, replay] {
+        let failure = invoke(driver, root, command, "expected \"100\\n\", received \"99\\n\"")?;
+        test.contains(failure, "replay with --replay 2");
+    }
+    ok(())
+}
+
+// Test Lab must supply its own private fixtures and virtual scheduler.
+// Run real library cases without the inventory or SDK instrumentation.
+fn library_contracts(path lab, path driver) -> result<unit> {
+    let work = fs.temporary()?;
+    let root = fs.canonical(path("."))?;
+    let flags = ["--driver", path_text(driver)?, "--timeout-ms", "30000", "--cases", "64"];
+    let mut passed = 0;
+    for (suite, names) in [
+        ("stdlib.test", ["test_fixture_contents", "test_ordered_calls", "test_command_capture", "test_trial_stream"]),
+        ("stdlib.clock_virtual", ["test_virtual_timer_intervals", "test_virtual_timer_jumps"]),
+        ("language.mutations", ["test_mutation_bounds_and_replay"])
+    ] {
+        let destination = fs.join(work.path, suite);
+        let log = invoke(lab, root, ["--contracts", suite, path_text(destination)?, ..flags], "")?;
+        for name in names { test.contains(log, "ok  " + name); }
+        let raw = fs.read_text_bounded(fs.join(destination, "results.json"), 65536)?;
+        let result = project_result(raw, 0)?;
+        test.equal(result.failed, 0);
+        passed += result.passed;
+    }
+    print(f"Test Lab ran {passed} library and mutation cases");
+    ok(())
+}
+
+// Check both source plans and the refusal to accept a path as a suite.
+// A small independent tree cannot fall back to the repository inventory.
+fn native_contracts(path lab, path driver) -> result<unit> {
+    let work = fs.temporary()?;
+    let root = work.path;
+    let name = path_text(driver)?;
+    let scope = ["--contracts", "compiler.sample", "output", "--driver", name];
+    let help = invoke(lab, root, ["--help"], "")?;
+    for mode in ["--list-contracts", "--contracts", "--project"] { test.contains(help, mode); }
+    for folder in ["compiler", "tools/native", "tests/contracts/compiler", "tests/contracts/lantern",
+                   "tests/contracts/language", "tests/contracts/stdlib"] {
+        fs.create_dirs(fs.join(root, folder))?;
+    }
+    fs.replace_text(fs.join(root, "tests/contracts/support.rv"), "fn factor() -> int { 2 }")?;
+    fs.replace_text(fs.join(root, "compiler/increment.rv"), "fn add(int x) -> int { x + 1 }")?;
+    fs.replace_text(fs.join(root, "tools/native/unit.rv"), "fn read() -> int { 5 }")?;
+    fs.replace_text(fs.join(root, "tests/contracts/compiler/sample.rv"),
+        "fn test_uses_all() -> bool { factor()*add(read()) == 12 }\nfn test_other() -> bool { false }")?;
+    fs.replace_text(fs.join(root, "tests/contracts/compiler/other.rv"), "fn test_wrong(int n) {}")?;
+    fs.replace_text(fs.join(root, "tests/contracts/stdlib/bytes.rv"), "fn test_bytes() {}")?;
+    fs.replace_text(fs.join(root, "tests/contracts/stdlib/needs_adapter.rv"), "fn test_host() {}")?;
+    fs.replace_text(fs.join(root, "tests/contracts/language/sample.rv"), "fn test_true() {}")?;
+    fs.replace_text(fs.join(root, "tests/contracts/lantern/routes.rv"),
+        "fn test_route() -> bool { factor() == 2 }")?;
+    fs.replace_text(fs.join(root, "tests/contracts/lantern/movement.rv"),
+        "fn test_move() -> bool { true }")?;
+    test.equal(invoke(lab, root, ["--list-contracts"], "")?,
+        "compiler.other\ncompiler.sample\nlanguage.sample\nlantern.movement\nlantern.routes\nstdlib.bytes\n");
+    test.equal(invoke(lab, root, ["--list-contracts", "stdlib"], "")?, "stdlib.bytes\n");
+    invoke(lab, root, ["--list-contracts", "../compiler"], "Choose compiler")?;
+    invoke(lab, root, ["--list-contracts", "language", "compiler"], "Usage: test-lab")?;
+    invoke(lab, root, ["--contracts", "compiler.../sample", "output"], "No matching")?;
+    invoke(lab, root, ["--contracts", "unknown", "output"], "Choose compiler")?;
+    invoke(lab, root, ["--contracts", "stdlib", "output"], "Choose one library suite")?;
+    invoke(lab, root, ["--contracts", "stdlib.../test", "output"], "No matching")?;
+    invoke(lab, root, ["--contracts", "stdlib.needs_adapter", "output"], "No matching")?;
+    invoke(lab, root, [..scope, "--driver", name], "Usage: test-lab")?;
+    invoke(lab, root, [..scope, "--report", "changed.json"], "Usage: test-lab")?;
+    test.equal(fs.entry_exists(fs.join(root, "output"))?, false);
+    test.contains(invoke(lab, root, [..scope, "--filter", "uses_all"], "")?, "1 passed, 0 failed");
+    let output = fs.join(root, "output/results.json");
+    let recorded = project_result(fs.read_text_bounded(output, 65536)?, 0)?;
+    test.equal(recorded.cases[0].name, "test_uses_all");
+    test.contains(recorded.cases[0].location, "sample.rv");
+    invoke(lab, root, scope, "Choose a new directory")?;
+    // Standalone SDKs also exercise game suite selection without needing
+    // the optional graphics libraries. Only the named tree contributes.
+    test.contains(invoke(lab, root, ["--contracts", "lantern", "game", "--driver", name], "")?,
+        "2 passed, 0 failed");
+    test.contains(invoke(lab, root, ["--contracts", "lantern.movement", "walk", "--driver", name], "")?,
+        "1 passed, 0 failed");
+    // A direct repository run should give the same input hint as an
+    // application test, including when an assertion interrupts the check.
+    fs.replace_text(fs.join(root, "tests/contracts/support.rv"),
+        fs.read_text_bounded(path("tests/contracts/support.rv"), 65536)?)?;
+    fs.replace_text(fs.join(root, "tests/contracts/lantern/failing.rv"),
+        "use std test;\nfn test_limit() -> result<unit> {\n" +
+        "    trials(|n| { test.not_equal(n, 255); ok(()) })\n}\n")?;
+    for (target, option, value) in [("generated", "--cases", "1"), ("again", "--replay", "255")] {
+        let failure = invoke(lab, root, ["--contracts", "lantern.failing", target, "--driver", name,
+            option, value], "Project tests failed")?;
+        test.contains(failure, "failing.rv:3:");
+        test.contains(failure, "replay with --replay 255");
+    }
+    let results = path_text(fs.join(root, "packed"))?;
+    let packed = invoke(lab, fs.canonical(path("."))?,
+        ["--contracts", "language.packed", results, "--driver", name, "--timeout-ms", "120000",
+         "--replay", "18446744073709551615"], "")?;
+    test.contains(packed, "ok  test_language_packed_records");
+    ok(())
+}
+
+// Run a mix of return types in one compilation. Every name must select
+// its own test and produce exactly one outcome in the parent's report.
+fn many_cases(path driver, path root) -> result<unit> {
+    let mut functions = list<text>();
+    for i in 0..128 {
+        let body = if i % 2 == 0 { "() -> bool { true }" } else { "() -> result<unit> { ok(()) }" };
+        push(functions, "fn test_many_" + int_text(i) + body);
+    }
+    fs.replace_text(fs.join(root, "many.rv"), text_join(functions, "\n"))?;
+    let log = invoke(driver, root, ["test", "many.rv", "--report", "many.json"], "")?;
+    test.contains(log, "128 passed, 0 failed");
+    let raw = fs.read_text_bounded(fs.join(root, "many.json"), 65536)?;
+    let report = project_result(raw, 0)?;
+    let mut names = set<text>();
+    for item in report.cases { test.equal(set_insert(names, item.name), true); }
+    test.equal(report.passed, 128);
+    for i in 0..128 { test.equal(set_contains(names, "test_many_" + int_text(i)), true); }
+    ok(())
+}
+
+// Compare any supplied stages and run project integration on the last one.
+fn main() -> result<unit> {
+    let argv = args();
+    if list_len(argv) < 2 { return err("Pass Test Lab and at least one RustV compiler."); }
+    let lab = fs.canonical(argv[0])?;
+    let stages = compilers(argv[1..])?;
+    junit_outcomes()?;
+    for round in 0..20 { simultaneous_replies()?; }
+    let guide = fs.read_text_bounded(path("docs/api/test.md"), 65536)?;
+    let folder = fs.temporary()?;
+    let mut baseline = none::<text>();
+    for i, stage in stages {
+        let code = stage_tests(stage, folder.path, i)?;
+        if let some(previous) = baseline { test.equal(code, previous); }
+        baseline = some(code);
+        print(fs.display(argv[i+1]) + " passed properties, replay, reports and filters");
+    }
+    let driver = stages[list_len(stages) - 1];
+    many_cases(driver, folder.path)?;
+    project_tests(driver, folder.path, guide)?;
+    assertion_sites(driver, folder.path)?;
+    reference_programs(driver, folder.path, guide)?;
+    print("Discovery, fixtures, assertion sites, benchmarks and guide programs passed");
+    let workspace = fs.temporary()?;
+    workspace_reports(driver, workspace.path)?;
+    let project = fs.temporary()?;
+    project_lab(lab, driver, project.path)?;
+    native_contracts(lab, driver)?;
+    score_example(lab, driver)?;
+    rust_command_example(driver)?;
+    print("Workspace reports, timeouts, offline Test Lab and Rust command tests passed");
+    library_contracts(lab, driver)
+}

@@ -200,7 +200,7 @@ ADAPTER_SIGNATURES = {
     "git.working_files", "git.worktrees", "git.blob_size",
     "git.head", "git.bounded_head", "git.limits",
     "test.expect", "test.equal", "test.not_equal", "test.close", "test.close64",
-    "test.advance", "test.event",
+    "test.advance", "test.event", "test.run",
     "http.client", "http.read_bytes", "http.read_text", "http.read_chunk", "http.close",
     "http.listen", "http.serve",
     "net.ws_connect", "net.ws_accept", "net.ws_accept_origin",
@@ -352,6 +352,7 @@ def rustv_sources():
     yield "test", ROOT / "core/test/test_assertions.rv"
     yield "test", ROOT / "core/test/test_fixtures.rv"
     yield "test", ROOT / "core/test/test_schedule.rv"
+    yield "test", ROOT / "core/test/test_command.rv"
     yield "document", ROOT / "core/document/document.rv"
     yield "desktop", ROOT / "core/desktop/desktop.rv"
     yield "process", ROOT / "core/runtime/process_io.rv"

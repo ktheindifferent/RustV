@@ -2,32 +2,12 @@
 // One trial depends only on its input. No clock, OS entropy or global RNG.
 use std env;
 use std random;
-use std bytes;
+use std test;
 
 const MAX_INT = 18446744073709551615;
 
 fn trial_inputs() -> result<list<int>> {
-    if let some(value) = env.get("RUSTV_REPLAY") {
-        return ok([parse_int(value)?]);
-    }
-    let count = parse_int(option_unwrap_or(env.get("RUSTV_CASES"), "64"))?;
-    if count == 0 || count > 100000 { return err("choose 1 to 100000 trials"); }
-    if let some(value) = env.get("RUSTV_FROM_INPUT") {
-        let begin = parse_int(value)?;
-        if count - 1 > MAX_INT - begin { return err("input range exceeds the largest value"); }
-        return ok([for i in 0..count { begin + i }]);
-    }
-    let seed = parse_int(option_unwrap_or(env.get("RUSTV_SEED"), "42"))?;
-    // Include empty, singleton, and both sides of common representation limits.
-    // tools/contract_kernels.py reads this declaration for the slice tests.
-    let edges = [0, 1, 2, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255, 256,
-                 65535, 65536, 0xffffffff, 0x100000000, 1 << 63, MAX_INT - 1, MAX_INT];
-    let start = env.get("RUSTV_FROM_DRAW");
-    let first = parse_int(option_unwrap_or(start, "0"))?;
-    if count - 1 > MAX_INT - first { return err("draw range exceeds the largest index"); }
-    let mut inputs = if is_some(start) { list<int>() } else { edges };
-    for i in 0..count { push(inputs, random.int_at(seed, first + i)); }
-    ok(inputs)
+    test.trial_inputs()
 }
 
 fn trial_group(list<int> inputs, mut fn(int) -> result<unit> check) -> result<unit> {
@@ -46,82 +26,30 @@ fn trial_group(list<int> inputs, mut fn(int) -> result<unit> check) -> result<un
 }
 
 fn trials(fn(int) -> result<unit> check) -> result<unit> {
-    trial_group(trial_inputs()?, |n| check(n))
+    // Measured runs need a marker before each callback, even when a
+    // process aborts. Direct runs use the SDK's assertion replay hint.
+    if env.get("RUSTV_TRIAL_TRACE") == some("1") {
+        return trial_group(trial_inputs()?, |n| check(n));
+    }
+    test.trials(|n| check(n))
 }
 
 fn draw(int value, int index) -> int { random.int_at(value, index) }
 
-fn sample_bytes(int value, int size) -> bytes {
-    let mut octets = list<int>();
-    for i in 0..size { push(octets, draw(value, i) & 255); }
-    option_unwrap_or(bytes.from_octets(octets), b"")
-}
+// Keep the short names used by existing suites. Applications import the same
+// generators and mutation checks directly from std test.
+fn sample_bytes(int value, int size) -> bytes { test.sample_bytes(value, size) }
 
-fn sample_text(int value) -> text {
-    let pieces = ["a", "Z", "0", " ", "\\", "\"", "/", "\n", "\r", "\t", "\0", "%",
-                  "é", "e\u{301}", "雪", "🌱", "\u{feff}", "\u{10ffff}", "👩‍💻", "\u{7f}"];
-    let mut out = "";
-    for i in 0..value % 24 { out += pieces[draw(value, i) % list_len(pieces)]; }
-    out
-}
+fn sample_text(int value) -> text { test.sample_text(value) }
 
-// Check a limit and its representable neighbors in ascending order.
-// Only the numeric value is passed to the callback. A large limit does
-// not require allocating a buffer or iterating up to that limit.
 fn fuzz_limit(int limit, mut fn(int) -> result<unit> check) -> result<unit> {
-    let mut values = list<int>();
-    if limit > 0 { push(values,limit-1); }
-    push(values,limit);
-    if limit < MAX_INT { push(values,limit+1); }
-    for candidate in values {
-        if let err(reason) = check(candidate) {
-            return err(f"limit {limit} at {candidate} failed ({reason})");
-        }
-    }
-    ok(())
+    test.fuzz_limit(limit, |value| check(value))
 }
 
-// Keep mutations small enough to run inside a single replayable trial.
-// The edit offset refers to the original byte string, including the
-// position just after the last byte for insertions.
-eq struct ByteMutation(text kind, int at, bytes data);
-
-fn byte_mutations(bytes original, int n) -> result<list<ByteMutation>> {
-    let size = bytes.len(original);
-    if size > 4096 { return err("mutation seed exceeds 4096 bytes"); }
-    let here = draw(n,0) % (size+1);
-    let marks = [b"\0",b"\n",b"\r\n",b"\"",b"\\",b"//",b"..=",b"=",b"+",b"0",b",",b"\t",b" ",b"]",b"}"];
-    let invalid = [hex"ff",hex"80",hex"c080",hex"eda080",hex"f4908080"];
-    let mut edits = list<ByteMutation>();
-    let prefix = original[..here];
-    let suffix = original[here..];
-    let mark = marks[draw(n,1)%list_len(marks)];
-    let bad = invalid[draw(n,2)%list_len(invalid)];
-    push(edits,ByteMutation("insert",here,bytes.join([prefix,mark,suffix],b"")));
-    push(edits,ByteMutation("malformed UTF-8",here,bytes.join([prefix,bad,suffix],b"")));
-    let extra = sample_bytes(draw(n,3),1+draw(n,4)%16);
-    push(edits,ByteMutation("append",size,bytes.concat(original,extra)));
-    if size == 0 { return ok(edits); }
-    let at = draw(n,5) % size;
-    let limit = if size-at < 16 { size-at } else { 16 };
-    let end = at + 1 + draw(n,6)%limit;
-    push(edits,ByteMutation("truncate",at,original[..at]));
-    push(edits,ByteMutation("delete",at,bytes.concat(original[..at],original[end..])));
-    push(edits,ByteMutation("duplicate",at,bytes.join([original[..at],original[at..end],original[at..]],b"")));
-    let mut flipped = original;
-    flipped[at] = original[at] ^ (1 << (draw(n,7)%8));
-    push(edits,ByteMutation("flip bit",at,flipped));
-    let mut inverted = original;
-    for i in at..end { inverted[i] = original[i] ^ 255; }
-    push(edits,ByteMutation("invert",at,inverted));
-    ok(edits)
+fn byte_mutations(bytes original, int n) -> result<list<test.ByteMutation>> {
+    test.byte_mutations(original, n)
 }
 
 fn fuzz_bytes(bytes original, int input, mut fn(bytes) -> result<unit> check) -> result<unit> {
-    for edit in byte_mutations(original,input)? {
-        if let err(reason) = check(edit.data) {
-            return err(f"{edit.kind} at byte {edit.at} failed ({reason})");
-        }
-    }
-    ok(())
+    test.fuzz_bytes(original, input, |data| check(data))
 }

@@ -350,12 +350,15 @@ For several clients, [keep a shared history](webapp.md#resume-a-shared-document)
 and track each connection separately. [Shared Notes](../../examples/web/shared_notes.rv)
 combines `net.ws_text` and `net.ws_receive` with acknowledgments and replay.
 
-Start a local server in a task. The client sends text and the server answers with a binary message. Use a `wss://` endpoint for a TLS connection to a remote server. This local example accepts non-browser clients without authentication. Keep it on loopback and authenticate clients before handling privileged messages.
+First check that the browser listener rejects a configured origin containing a path. [`test.fails`](test.md#check-a-web-route) also checks the reason, so a connection timeout cannot pass the test.
+
+Then start a local server in a task. The client sends text and the server answers with a binary message. Use a `wss://` endpoint for a TLS connection to a remote server. This local example accepts non-browser clients without authentication. Keep it on loopback and authenticate clients before handling privileged messages.
 
 ```rustv
 use std encoding;
 use std net;
 use std task;
+use std test;
 
 fn reply(net.Listener room) -> result<unit> {
     let some(peer) = net.ws_accept(room, 5000)? else { return err("No connection"); };
@@ -368,6 +371,7 @@ fn reply(net.Listener room) -> result<unit> {
 
 fn main() -> result<unit> {
     let room = net.tcp_listen("127.0.0.1:0")?;
+    test.fails(net.ws_accept_origin(room, 5000, "https://app.example/path"), "invalid allowed WebSocket origin");
     let jobs = task.group();
     task.submit(jobs, room, reply);
     let client = net.ws_connect(f"ws://{room.address}/hello", 5000)?;

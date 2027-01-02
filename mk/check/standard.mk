@@ -71,7 +71,7 @@ check-stamp: compiler build/tests/media/stamp.rs
 	rustc --edition=2021 --test build/tests/media/stamp.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-stamp
 	build/test-stamp
 
-check-standard: check-stamp
+check-standard: check-stamp check-test-clock
 .PHONY: check-native-paths
 check-native-paths: compiler build/tests/storage/native_paths.rs
 	rustc --edition=2021 --test build/tests/storage/native_paths.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-native-paths
@@ -225,7 +225,6 @@ check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 check-render-
 	python3 tests/stages/desktop_actions.py
 	python3 tests/stages/engine_calls.py
 	python3 tests/stages/task_channels.py
-	python3 tests/stages/task_deadlines.py
 	rustc --edition=2021 --test bootstrap/snapshot_file.rs -o build/test-snapshot-file
 	build/test-snapshot-file
 	python3 tests/stages/runtime_sites.py

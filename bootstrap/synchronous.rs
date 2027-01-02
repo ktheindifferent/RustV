@@ -1127,8 +1127,10 @@ mod host_tests {
     #[test]
     fn native_link_keeps_paths_and_profile_boundaries() {
         let scratch = crate::launch::Work::new(&std::env::temp_dir()).unwrap();
-        let kit = scratch.0.join("named kit");
-        #[cfg(unix)]
+        // APFS rejects a non-UTF-8 component before the linker test can
+        // reach its assertions. Exercise a space and Unicode on every host.
+        let kit = scratch.0.join("named kit 雪");
+        #[cfg(all(unix, not(target_os = "macos")))]
         let kit = {
             use std::{ffi::OsString, os::unix::ffi::OsStringExt};
             kit.join(OsString::from_vec(vec![b'a', 255]))

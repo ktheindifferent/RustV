@@ -153,11 +153,27 @@ out of LCOV. `report_below` rounds the required hit count up using integer
 quotients and remainders so displaying a rounded percentage never changes
 a threshold. `bootstrap/test_coverage.rs` keeps the original paths, checks
 the output again and renames the completed report. Compare the three
-stages with `python3 tests/stages/test_coverage.py`.
+stages with `make check-test-coverage`.
 
 ## Test and benchmark discovery
 
-`compiler/test_cases.rv` walks scanner tokens for the native runner and preview. It only fetches full spellings around possible declarations and advances a shared byte cursor for one-based lines. Preserve token ownership for preview fixtures. Move the ordered case table into `discover_cases` and back for each file. Check all names for duplicates before `case_selection` applies the filter and lists qualified names in dispatch order. This avoids a second copy of the table on each insert. `case_options` validates test and benchmark modes after shared value switches have been removed. An omitted iteration count selects 100 for `test --bench` and lets `bench` select its own plan. `case_execute` permits empty matches within one workspace member. `case_workspace` in `compiler/workspace_plan.rv` combines matches in manifest order and publishes failed assertions only after a complete collection. `tests/compiler/workspaces.py` checks that a missed filter or invalidated lock preserves the last report. `case_sequence` continues after failed assertions and retains the first collection error. `case_publish` orders complete coverage before a suite failure and benchmark history after success. Keep the operating system status, process launch and elapsed time in `bootstrap/testing.rs`. Check `python3 tests/stages/test_cases.py`, `python3 tests/stages/test_coverage.py` and `python3 tests/stages/benchmark.py`. `case_harness` emits the test application from sorted, validated case names and compiler symbols. Keep paths out of generated dispatch. `compiler/test_clock.rv` parses time traces and controls replay order. `bootstrap/test_time.rs` still owns bounded file reads and fresh processes. Run `python3 tests/stages/task_deadlines.py` to replay real traces. `bootstrap/testing.rs` keeps the independent seed. Check `python3 tests/compiler/test_runner.py build/rustv2` and `python3 tools/contracts.py compiler.test_cases --stage 2`.
+`compiler/test_cases.rv` walks scanner tokens for the native runner and preview. It only fetches full spellings around possible declarations and advances a shared byte cursor for one-based lines. Preserve token ownership for preview fixtures. Move the ordered case table into `discover_cases` and back for each file. Check all names for duplicates before `case_selection` applies the filter and lists qualified names in dispatch order. This avoids a second copy of the table on each insert. `case_options` validates test and benchmark modes after shared value switches have been removed. An omitted iteration count selects 100 for `test --bench` and lets `bench` select its own plan. `case_execute` permits empty matches within one workspace member. `case_workspace` in `compiler/workspace_plan.rv` combines matches in manifest order and publishes failed assertions only after a complete collection. `tests/compiler/workspaces.py` checks that a missed filter or invalidated lock preserves the last report. `case_sequence` continues after failed assertions and retains the first collection error. `case_publish` orders complete coverage before a suite failure and benchmark history after success. Keep the operating system status, process launch and elapsed time in `bootstrap/testing.rs`. Run `make check-test-suite` for all four drivers. `case_harness` emits the test application from sorted, validated case names and compiler symbols. Keep paths out of generated dispatch. `compiler/test_clock.rv` parses time traces and controls replay order. `bootstrap/test_time.rs` still owns bounded file reads and fresh processes. Run `make check-test-clock` to replay real traces. `bootstrap/testing.rs` keeps the independent seed. Check `python3 tools/contracts.py compiler.test_cases --stage 2`.
+
+`case_timeout` checks the per-process limit and `case_record` escapes one result. Keep their stage-zero mirrors in `bootstrap/test_report.rs`. Only the parent observes statuses and elapsed time. `bootstrap/test_time.rs` applies a monotonic deadline to each replay and reaps a timed-out child. Missing probe files suppress coverage independently of a completed case list. If discovery or compilation fails for any workspace member, discard all case rows. Publish a complete report by linking a staged file into a new path, so a file created during a run cannot be overwritten.
+
+`case_trials` in `compiler/test_cases.rv` validates explicit native input
+settings. Mirror it in `bootstrap/testing.rs`. Install the resulting
+seed, count and replay value only for each test child. Without switches,
+keep inherited trial settings for `tools/contracts.py`. Check all stages
+with `make check-test-driver` including zero and maximum inputs.
+
+Select the test name before creating its future. Putting every test
+await inside one async match makes the compiler build one state machine
+for the entire suite. Each test process needs only its own future.
+Benchmarks still share a runtime across the timing loop. Check the
+generated source in `tests/contracts/compiler/test_cases.rv`, the mixed
+return types in `tests/programs/runtime/test_driver.rv` and a large run
+with `build/contracts/test-lab --contracts compiler build/compiler-tests`.
 
 ## Source locations
 
@@ -558,7 +574,7 @@ For stale token positions, return the ordinary no-transfer sentinel before any i
 
 `ExpressionSite::MutableInitializer` in `bootstrap/parser.rs` restricts storage selection to the whole initializer. `Binding::LocalList` records the exact final use. `RvList::from_vec` shares the vector once there or after a comprehension. Both representations use `RvList::slice_ref` for the bounds check. For integer conversions the owning functions and `Reads::value_read` both use `RvRead` in `bootstrap/pure.rs`. Test with `python3 tests/stages/indexed_reads.py`, `python3 tests/stages/integer_math.py` and `python3 tests/compiler/value_calls.py`. The first two accept a path to an installed compiler.
 
-`Parser::counter_arm` in `bootstrap/mutations.rs` accepts a single addition or subtraction of a literal on a known local `int` or `i64`. The guard selects the operand before the destination is borrowed. The ordinary assignment still performs the checked update. Exclude indexed targets, `if let`, `else`, non-integers and coverage runs. See `tests/programs/math/conditional_updates.rv` and `python3 tests/stages/test_coverage.py`.
+`Parser::counter_arm` in `bootstrap/mutations.rs` accepts a single addition or subtraction of a literal on a known local `int` or `i64`. The guard selects the operand before the destination is borrowed. The ordinary assignment still performs the checked update. Exclude indexed targets, `if let`, `else`, non-integers and coverage runs. See `tests/programs/math/conditional_updates.rv` and `make check-test-coverage`.
 
 ### Task snapshot display
 

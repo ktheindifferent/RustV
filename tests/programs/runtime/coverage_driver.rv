@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the coverage command through the installed SDK. Validate LCOV
+// independently of the compiler's own report encoder and summary logic.
+use std env;
+use std fs;
+use std test;
+use std text;
+
+// Parse each file, counting taken arms and covered lines from individual
+// rows before comparing the four totals. Reject missing and repeated rows.
+fn line_counts(path report) -> result<map<path, map<int, int>>> {
+    let raw = fs.read_text_bounded(report, 1048576)?;
+    let mut files = map<path, map<int, int>>();
+    for record in text_split(raw, "end_of_record") {
+        if text.trim(record) == "" { continue; }
+        let rows = text.lines(text.trim(record));
+        let count = list_len(rows);
+        test.expect(count >= 6, "short LCOV record");
+        test.equal(rows[0], "TN:RustV");
+        test.expect(text.starts_with(rows[1], "SF:"), "missing LCOV source");
+        let source = path(rows[1][3..]);
+        test.equal(fs.join_path(path("relative"), source), source);
+        test.equal(fs.link_kind(source)?, "file");
+        let name = fs.canonical(source)?;
+        test.absent(map_get(files, name));
+        let mut hits = map<int, int>();
+        let mut covered = 0;
+        let mut branches = 0;
+        let mut taken = 0;
+        for line in rows[2..count-4] {
+            if text.starts_with(line, "DA:") {
+                let parts = text_split(line[3..], ",");
+                test.equal(list_len(parts), 2);
+                let number = parse_int(parts[0])?;
+                let total = parse_int(parts[1])?;
+                test.absent(map_get(hits, number));
+                put(hits, number, total);
+                if total > 0 { covered += 1; }
+            } else {
+                test.expect(text.starts_with(line, "BRDA:"), "unexpected LCOV field");
+                let fields = text_split(line[5..], ",");
+                test.equal(list_len(fields), 4);
+                branches += 1;
+                if fields[3] != "-" && parse_int(fields[3])? > 0 { taken += 1; }
+            }
+        }
+        test.equal(rows[count-4..], [f"BRF:{branches}", f"BRH:{taken}", f"LF:{map_len(hits)}", f"LH:{covered}"]);
+        put(files, name, hits);
+    }
+    ok(files)
+}
+
+// Put application and dependency code under separate roots. Retain CRLF
+// and a multibyte character before the first measured line of a module.
+fn coverage_project(path root) -> result<unit> {
+    let project = fs.join(root, "measure");
+    fs.create_dirs(fs.join(project, "tests"))?;
+    fs.create_dirs(fs.join(root, "other"))?;
+    fs.replace_text(fs.join(root, "other/lib.rv"), "fn twice(int x) -> int { x * 2 }\n")?;
+    fs.replace_text(fs.join(project, "RustV.toml"), "[dependencies]\nmath = \"../other\"\n")?;
+    fs.replace_text(fs.join(project, "lib.rv"), embed_text("coverage/package.rv"))?;
+    let branch = text_replace(embed_text("coverage/branch.rv"), "\r\n", "\n");
+    fs.replace_text(fs.join(project, "branch.rv"), text_replace(branch, "\n", "\r\n"))?;
+    fs.replace_text(fs.join(project, "numbers_test.rv"), "fn test_n() -> bool { choose(4) == 8 }\n")?;
+    fs.replace_text(fs.join(project, "tests/another.rv"), "fn test_many() {\n" +
+        "    for i in 1..10 { choose(i); }\n}\nfn helper_in_tests() { print(\"not measured\"); }\n")
+}
+
+// Compare both complete report bytes and the exact source spans hit by
+// each case. The uncalled function stays visible with zero hits.
+fn coverage_stages(list<path> drivers, path root, text output) -> result<unit> {
+    let report = fs.join(root, output);
+    let main = fs.join(root, "measure/lib.rv");
+    let branch = fs.join(root, "measure/branch.rv");
+    let expected = map[
+        main => map[3 => 3, 4 => 3, 5 => 2, 7 => 3, 8 => 1, 10 => 2, 13 => 0, 14 => 0],
+        branch => map[4 => 2, 5 => 2, 6 => 2]
+    ];
+    let mut baseline = none::<(text, bytes)>();
+    for driver in drivers {
+        let flags = ["test", "measure", "--lcov", output];
+        let result = invoke(driver, root, [..flags, "--coverage", "--min-coverage", "81"], "")?;
+        for fragment in ["4 passed", "Total  9/11 lines (81.82%)", "lib.rv  6/8  missed 13-14"] {
+            test.contains(result, fragment);
+        }
+        test.excludes(result, "other");
+        test.excludes(result, "\ncovered  ");
+        test.equal(line_counts(report)?, expected);
+        let summary = (text_split(result, "RustV line coverage")[1], fs.read_bounded(report, 1048576)?);
+        if let some(first) = baseline { test.equal(summary, first); }
+        baseline = some(summary);
+        invoke(driver, root, ["test", "measure", "--min-coverage", "101"], "percentage from 0 to 100")?;
+        invoke(driver, root, ["test", "measure", "--min-branch-coverage", "-1"], "percentage from 0 to 100")?;
+        let by_case = invoke(driver, root, [..flags, "--coverage-by-test"], "")?;
+        let mut rows = list<text>();
+        for line in text.lines(by_case) {
+            if text.starts_with(line, "covered  ") { push(rows, line); }
+        }
+        list_sort(rows);
+        test.equal(rows, [
+            "covered  branch.test_inline  branch.rv  4-6",
+            "covered  test_empty  branch.rv  4-6",
+            "covered  test_empty  lib.rv  3-4, 7-8",
+            "covered  test_many  lib.rv  3-5, 7, 10",
+            "covered  test_n  lib.rv  3-5, 7, 10"
+        ]);
+        test.equal(line_counts(report)?, expected);
+    }
+    ok(())
+}
+
+// A threshold failure publishes measurements. Invalid destinations and
+// incompatible command modes must leave other files intact.
+fn coverage_limits(path driver, path root, text output) -> result<unit> {
+    let flags = ["test", "measure"];
+    let single = invoke(driver, root, [..flags, "--coverage-by-test", "--filter", "test_inline"], "")?;
+    test.contains(single, "covered  branch.test_inline  branch.rv  4-6");
+    test.excludes(single, "covered  test_empty");
+    test.contains(single, "Total  3/11 lines");
+    let result = invoke(driver, root, [..flags, "--filter", "test_empty", "--min-coverage", "64",
+        "--lcov", output, "--report", "threshold.json"], "coverage below the required 64%")?;
+    test.contains(result, "7/11 lines (63.64%)");
+    test.contains(result, "missed 5, 10, 13-14");
+    let cases = fs.read_text_bounded(fs.join(root, "threshold.json"), 16384)?;
+    test.contains(cases, "\"passed\":1,\"failed\":0");
+    let counts = line_counts(fs.join(root, output))?;
+    test.equal(map_get(counts, fs.join(root, "measure/lib.rv")),
+        some(map[3 => 1, 4 => 1, 5 => 0, 7 => 1, 8 => 1, 10 => 0, 13 => 0, 14 => 0]));
+    for mode in ["--coverage", "--coverage-by-test"] {
+        for other in ["--list", "--bench"] {
+            invoke(driver, root, [..flags, mode, other], "cannot be combined")?;
+        }
+    }
+    invoke(driver, root, [..flags, "--min-coverage", "101"], "0 to 100")?;
+    invoke(driver, root, [..flags, "--lcov", "measure/lib.rv"], "aliases source")?;
+    let important = fs.join(root, "important.info");
+    fs.replace_text(important, "unrelated")?;
+    invoke(driver, root, [..flags, "--lcov", "important.info"], "not a RustV coverage report")?;
+    test.equal(fs.read_text_bounded(important, 10)?, "unrelated");
+    if env.os() != "windows" {
+        make_link(root, output, "alias.info")?;
+        invoke(driver, root, [..flags, "--lcov", "alias.info"], "not a RustV coverage report")?;
+        test.equal(fs.link_kind(fs.join(root, "alias.info"))?, "link");
+    }
+    invoke(driver, root, ["test", "other", "--coverage"], "at least one test")?;
+    ok(())
+}
+
+// Cover a failing test, default arguments, concurrent callbacks, missed
+// assignments and branches sharing a source line. End with a deferred action.
+fn coverage_snippets(list<path> drivers, path root, text output) -> result<unit> {
+    let driver = drivers[list_len(drivers) - 1];
+    let file = fs.join(root, "inline.rv");
+    let report = fs.join(root, output);
+    let flags = ["test", "inline.rv", "--lcov", output];
+    fs.replace_text(file, "use std test;\nfn add(int x) -> int { let y = x + 1; y }\n" +
+        "fn test_fails() { test.equal(add(0), 2); }\nfn test_still_runs() -> bool { add(8) == 9 }\n")?;
+    let failed = invoke(driver, root, flags, "expected 2, received 1")?;
+    test.contains(failed, "1 passed, 1 failed");
+    test.contains(failed, "1/1 lines (100.00%)");
+    test.equal(line_counts(report)?, map[file => map[2 => 2]]);
+    fs.replace_text(file, embed_text("coverage/jobs.rv"))?;
+    invoke(driver, root, flags, "")?;
+    test.equal(line_counts(report)?, map[file => map[5 => 1, 6 => 1, 7 => 0, 12 => 1,
+        13 => 1, 14 => 1, 15 => 1, 16 => 1, 19 => 1]]);
+    fs.replace_text(file, embed_text("coverage/increment.rv"))?;
+    invoke(driver, root, flags, "")?;
+    let counts = option_ok_or(map_get(line_counts(report)?, file), "missing inline hits")?;
+    test.equal(map_get(counts, 3), some(2));
+    test.equal(map_get(counts, 4), some(1));
+    fs.replace_text(file, embed_text("coverage/propagate.rv"))?;
+    for stage in drivers {
+        let result = invoke(stage, root, [..flags, "--filter", "success", "--min-branch-coverage", "51"],
+            "branch coverage below the required 51%")?;
+        test.contains(result, "1/1 lines");
+        test.contains(result, "3/6 branches");
+        for arm in ["? propagate", "if false", "match arm 2"] { test.contains(result, "missed " + arm); }
+        test.equal(line_counts(report)?, map[file => map[1 => 1]]);
+        let mut branches = list<text>();
+        for line in text.lines(fs.read_text_bounded(report, 65536)?) {
+            if text.starts_with(line, "BRDA") { push(branches, line); }
+        }
+        let mut expected = list<text>();
+        for block in 0..3 {
+            for arm in 0..2 { push(expected, f"BRDA:1,{block},{arm},{1-arm}"); }
+        }
+        test.equal(branches, expected);
+    }
+    test.contains(invoke(driver, root, [..flags, "--min-branch-coverage", "100"], "")?, "6/6 branches");
+    test.contains(fs.read_text_bounded(report, 65536)?, "BRH:6");
+    test.equal(line_counts(report)?, map[file => map[1 => 3]]);
+    fs.replace_text(file, embed_text("coverage/cleanup.rv"))?;
+    let deferred = invoke(driver, root, flags, "")?;
+    test.equal(occurrences(deferred, "cleanup"), 2);
+    test.contains(deferred, "3/6 branches");
+    test.equal(occurrences(fs.read_text_bounded(report, 65536)?, ",-\n"), 2);
+    fs.replace_text(file, "fn test_empty() {}\n")?;
+    invoke(driver, root, ["test", "inline.rv", "--coverage"], "no executable RustV lines")?;
+    ok(())
+}
+
+// Use a canonical temporary root to compare the absolute source names.
+fn main() -> result<unit> {
+    let drivers = compilers(args())?;
+    let work = fs.temporary()?;
+    let root = fs.canonical(work.path)?;
+    let output = "line counts.info";
+    coverage_project(root)?;
+    coverage_stages(drivers, root, output)?;
+    coverage_limits(drivers[list_len(drivers) - 1], root, output)?;
+    coverage_snippets(drivers, root, output)?;
+    print("Line and branch coverage, missed paths, thresholds, failed tests, project scope and LCOV passed");
+    ok(())
+}

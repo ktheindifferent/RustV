@@ -74,17 +74,17 @@ one. Remove completed rows as their changes enter the changelog.
 | 0 | Development baseline and stable installer pins | `tests/sdk/release_consistency.py --published` |
 | 1 | Method calls, bounds and task captures in the source checker | `tests/stages/method_checks.py` |
 | 2 | Detailed system errors and discarded results | `tests/stages/detailed_errors.py` |
-| 3 | Shared deadlines and cancellation | `tests/stages/task_deadlines.py`, `tests/stages/io_scopes.py` |
+| 3 | Shared deadlines and cancellation | `tests/programs/runtime/clock_driver.rv`, `tests/stages/io_scopes.py` |
 | 4 | Native failure locations, callers and spawn sites | `tests/stages/runtime_sites.py` |
 | 5 | Shared CLI, LSP and manual target checks | `tests/stages/capabilities.py`, `tests/sdk/portable_sdk.py`, `tests/browser/targets.cjs` |
 | 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/52789130991) passed at `106aaeb98` with no external packages in the SDK Cargo graph. The run checked the RustV task host, TLS sessions and offline upgrades from 0.0.4 and 0.0.9. Repeat after SDK changes | `tests/sdk/language_sdk.py`, `tests/sdk/installers.py` |
 | 7 | Versioned offline library ZIPs | `tests/library/library_archive.py` |
 | 8 | Incremental record and trait checks | `tests/compiler/edit_sessions.py` and benchmarks below |
-| 9 | Branch and workspace coverage | `tests/stages/test_coverage.py` |
+| 9 | Branch and workspace coverage | `tests/programs/runtime/coverage_driver.rv` |
 | 10 | Modern playground language support | `tests/sdk/language_programs.py --playground`, `tests/sdk/docs.py` |
 | 11 | Optional portable HTTP client and nested server requests | `tests/sdk/http_component.py`, `tests/stages/http_client.py`, `tests/library/http_server.py` and six-host installer verification |
-| 12 | Typed two-channel waits, cancellation, timers and bounded stack use for nested waits | `tests/stages/task_channels.py`, `tests/stages/task_deadlines.py`, `tests/programs/runtime/tasks/task_jobs.rv` |
-| 13 | Controlled time and event replay | `tests/stages/task_deadlines.py` |
+| 12 | Typed two-channel waits, cancellation, timers and bounded stack use for nested waits | `tests/stages/task_channels.py`, `tests/programs/runtime/clock_driver.rv`, `tests/programs/runtime/tasks/task_jobs.rv` |
+| 13 | Controlled time and event replay | `tests/programs/runtime/clock_driver.rv` |
 | 14 | Live task inspection | `tests/stages/runtime_sites.py`, `tools/bench_tasks.py` |
 | 15 | Generic array lengths | `tests/stages/const_lengths.py` |
 | 16 | Package namespaces, navigation and alias renames | `tests/sdk/package_namespaces.py`, `tests/compiler/lsp.py` |

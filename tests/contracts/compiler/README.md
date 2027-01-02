@@ -11,7 +11,7 @@ They distinguish keywords from raw and longer names, check byte spans
 and compare the emitted bytes. Include both unchanged declaration order
 and moved names. A moved name can change adjacent comment boundaries.
 
-Run `python3 tools/contracts.py compiler --stage 2` after building stage 2.
+Run `build/contracts/test-lab --contracts compiler build/compiler-tests --driver build/rustv2` after building stage 2 and Test Lab. Use `python3 tools/contracts.py compiler --stage 2` for a measured run.
 Use [the coverage guide](../../../docs/contract-tests.md) for decisions
 reached only by fixed examples.
 

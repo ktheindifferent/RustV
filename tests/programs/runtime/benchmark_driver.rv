@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare real benchmark reports across compiler stages. Artificial
+// samples exercise boundaries without depending on host speed.
+use std env;
+use std fs;
+use std json;
+use std test;
+use std text;
+
+json strict struct Timing(text name, list<int> elapsed_ns);
+json strict struct Measurements(text format, text version, text host, int iterations, int samples, list<Timing> cases);
+
+// The saved wire format preserves field order, raw sample order, spaces
+// between durations, and a newline around every case.
+fn read_timings(path file) -> result<Measurements> {
+    let raw = fs.read_text_bounded(file, 65536)?;
+    let data = json.decode::<Measurements>(raw)?;
+    test.equal((data.format, data.iterations, data.samples), ("rustv-bench-1", 3, 4));
+    test.equal([for row in data.cases { row.name }], ["bench_delay", "bench_noise"]);
+    let mut lines = list<text>();
+    for row in data.cases {
+        test.equal(list_len(row.elapsed_ns), 4);
+        let entries = [for n in row.elapsed_ns { int_text(n) }];
+        push(lines, "{\"name\":" + json.encode_record(row.name)? + ",\"elapsed_ns\":[" + text_join(entries, ", ") + "]}");
+    }
+    let header = "{\"format\":\"rustv-bench-1\",\"version\":" + json.encode_record(data.version)? +
+        ",\"host\":" + json.encode_record(data.host)? + ",\"iterations\":3,\"samples\":4,\"cases\":[\n";
+    test.equal(raw, header + text_join(lines, ",\n") + "\n]}\n");
+    ok(data)
+}
+
+// Unknown names, incompatible samples, duplicate rows and overflow must
+// be rejected by every reader before comparison.
+fn history_checks(list<path> drivers, path root, path directory, Measurements data) -> result<unit> {
+    let edge = fs.join(directory, "bench-" + text.repeat("z", 64) + ".json");
+    let wide = text_contains(data.host, "64");
+    let high = if wide { 0xffffffffffffffff } else { 0xffffffff };
+    let clock = Timing("a.bench_clock", [high, 0, high, high]);
+    let mut example = data;
+    example.cases = [clock];
+    fs.replace_text(edge, json.encode_record(example)?)?;
+    let mut previous = none::<text>();
+    for driver in drivers {
+        let history = invoke(driver, root, ["bench", "package", "--history"], "")?;
+        test.contains(history, "a.bench_clock");
+        if let some(first) = previous { test.equal(history, first); }
+        previous = some(history);
+    }
+    if wide {
+        // A 65-bit sum must round only once, after combining both samples.
+        let a = (1 << 63) + 1024;
+        let mut boundary = data;
+        boundary.samples = 2;
+        boundary.iterations = 1;
+        boundary.cases = [Timing("clock.z", [a, a+1]), Timing("clock", [0, 1])];
+        fs.replace_text(edge, json.encode_record(boundary)?)?;
+        for driver in drivers {
+            let history = invoke(driver, root, ["bench", "package", "--history"], "")?;
+            test.contains(history, "  clock  0.50 ns/iteration\n  clock.z  9223372036854777856.00 ns/iteration");
+        }
+    }
+    for driver in drivers {
+        for (flag, value, reason) in [
+            ("--samples", "0", "1 to 101 samples"), ("--samples", "102", "1 to 101 samples"),
+            ("--max-regression", "1.1", "whole regression"), ("--max-regression", "0", "needs --compare")
+        ] {
+            invoke(driver, root, ["bench", "package", flag, value], reason)?;
+        }
+    }
+    let mut duplicate = example;
+    duplicate.cases = [clock, clock];
+    let mut count = example;
+    count.samples = 102;
+    let mut host = example;
+    host.host = text.repeat("h", 129);
+    let mut version = example;
+    version.version = "x y";
+    let mut invalid = example;
+    invalid.cases = [Timing("a:bench", [1, 2, 3, 4])];
+    let max = if wide { "18446744073709551616" } else { "4294967296" };
+    let overflow = text_replace(json.encode_record(example)?, int_text(high), max);
+    for bad in [json.encode_record(duplicate)?, json.encode_record(count)?, json.encode_record(host)?,
+        json.encode_record(version)?, json.encode_record(invalid)?, overflow] {
+        fs.replace_text(edge, bad)?;
+        for driver in drivers {
+            invoke(driver, root, ["bench", "package", "--history"], "invalid benchmark")?;
+        }
+    }
+    fs.remove_file(edge)
+}
+
+// A single large outlier would hide a regression in the mean. Check
+// median selection and ensure failed comparisons leave no new history.
+fn compare_history(path driver, path root, path directory, text name, Measurements data) -> result<unit> {
+    let saved = fs.join(directory, "bench-" + name + ".json");
+    let original = fs.read_text_bounded(saved, 65536)?;
+    let flags = ["bench", "package"];
+    let result = invoke(driver, root, [..flags, "--compare", name, "--filter", "noise", "--save", "after"], "")?;
+    for label in ["Comparing with", "median of 4 samples × 3 iterations", "%"] { test.contains(result, label); }
+    test.equal(fs.read_text_bounded(saved, 65536)?, original);
+    for (args, reason) in [
+        (["--compare", "after"], "no measurement for bench_delay"),
+        (["--save", name], "already exists"),
+        (["--compare", name, "--samples", "7"], "used 3 iterations and 4 samples"),
+        (["--compare", name, "--iterations", "10"], "used 3 iterations and 4 samples"),
+        (["--history", "--list"], "separately"),
+        (["--save", "../escape"], "needs a name"),
+        (["--samples", "0"], "1 to 101 samples"),
+        (["--samples", "102"], "1 to 101 samples"),
+        (["--max-regression", "1"], "needs --compare"),
+        (["--compare", name, "--max-regression", "-2"], "whole regression percentage"),
+        (["--compare", name, "--coverage"], "cannot be combined"),
+        (["--report", "bench.json"], "require running tests"),
+        (["--timeout-ms", "20"], "require running tests")
+    ] {
+        invoke(driver, root, [..flags, ..args], reason)?;
+    }
+    let reference = fs.join(directory, "bench-reference.json");
+    let mut adjusted = data;
+    adjusted.cases = [Timing("bench_delay", [6, 8, 10, 999999999999]), data.cases[1]];
+    fs.replace_text(reference, json.encode_record(adjusted)?)?;
+    test.contains(invoke(driver, root, [..flags, "--history"], "")?, "bench_delay  3.00 ns/iteration");
+    adjusted.cases = [Timing("bench_delay", [1, 1, 1, 999999999999]), data.cases[1]];
+    fs.replace_text(reference, json.encode_record(adjusted)?)?;
+    let compare = [..flags, "--compare", "reference"];
+    invoke(driver, root, [..compare, "--filter", "delay", "--max-regression", "10", "--save", "rejected"],
+        "regression over 10% in bench_delay")?;
+    test.equal(fs.exists(fs.join(directory, "bench-rejected.json"))?, false);
+    adjusted.cases = [Timing("bench_delay", [0, 0, 0, 1]), data.cases[1]];
+    fs.replace_text(reference, json.encode_record(adjusted)?)?;
+    invoke(driver, root, compare, "invalid benchmark")?;
+    fs.replace_text(reference, text_replace(original, data.host, "other-target"))?;
+    invoke(driver, root, compare, "current host")?;
+    fs.replace_text(reference, "{")?;
+    invoke(driver, root, compare, "invalid benchmark")?;
+    let source = fs.join(root, "package/speed_test.rv");
+    fs.replace_text(source, "fn bench_fails() -> bool { false }\n")?;
+    invoke(driver, root, [..flags, "--save", "broken"], "benchmark suite failed")?;
+    test.equal(fs.exists(fs.join(directory, "bench-broken.json"))?, false);
+    fs.replace_text(source, "fn test_x() {}\n")?;
+    invoke(driver, root, flags, "no bench_ functions")?;
+    if env.os() != "windows" {
+        make_link(root, "package/.rustv", ".rustv")?;
+        invoke(driver, root, ["bench", "package/speed_test.rv", "--history"], "expected a directory")?;
+    }
+    ok(())
+}
+
+// A benchmark can print plausible measurements. Only the private samples
+// written by the runner may enter its history.
+fn main() -> result<unit> {
+    let drivers = compilers(args())?;
+    let last = drivers[list_len(drivers) - 1];
+    let folder = fs.temporary()?;
+    let root = folder.path;
+    let project = fs.join(root, "package");
+    fs.create_dirs(project)?;
+    fs.replace_text(fs.join(project, "lib.rv"), "fn twice(int n) -> int { n*2 }\n")?;
+    fs.replace_text(fs.join(project, "speed_test.rv"), "fn test_unused() -> bool { false }\n" +
+        "fn bench_delay() { sleep(1); }\nfn bench_noise() -> bool {\n" +
+        "    print(\"bench_delay: 1 ns/iteration\");\n    twice(4) == 8\n}\n")?;
+    let directory = fs.join(project, ".rustv/benchmarks");
+    test.contains(invoke(last, root, ["bench", "package", "--history"], "")?, "No saved benchmarks");
+    test.contains(invoke(last, root, ["bench", "package", "--list"], "")?, "bench_noise");
+    test.equal(fs.exists(directory)?, false);
+    let mut latest = none::<(text, Measurements)>();
+    for i, driver in drivers {
+        let name = f"run_{i}";
+        let output = invoke(driver, root,
+            ["bench", "package", "--save", name, "--iterations", "3", "--samples", "4"], "")?;
+        test.equal(occurrences(output, "bench_delay: 1 ns/iteration\n"), 12);
+        test.equal(occurrences(output, "median of 4 samples × 3 iterations"), 2);
+        test.contains(output, "2 passed, 0 failed");
+        let saved = fs.join(directory, "bench-" + name + ".json");
+        latest = some((name, read_timings(saved)?));
+        let history = invoke(driver, root, ["bench", "package", "--history"], "")?;
+        for label in [name, "bench_noise  ", "ns/iteration"] { test.contains(history, label); }
+    }
+    let (name, data) = option_ok_or(latest, "expected a saved benchmark")?;
+    history_checks(drivers, root, directory, data)?;
+    compare_history(last, root, directory, name, data)?;
+    print("Benchmark history, median samples, comparisons, filtering and failed runs passed");
+    ok(())
+}

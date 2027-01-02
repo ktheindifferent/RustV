@@ -1035,6 +1035,7 @@ def build(work, root, driver, suite, timeout, env, measured):
             code = disable_bindings(code, source, expected=3) + "\n" + lower(APPLE_CALLS)
         if name == WATCH and file == "host_inotify.rs":
             code = disable_bindings(code, source, expected=1)
+            code = code.replace("rustv_std::unix::event_flags()", "super::inotify_flags()")
             code += '\nuse super::{inotify_init1, inotify_add_watch, inotify_rm_watch};\n'
         if name == SERVICE and file == "host_service_shell.rs":
             code = disable_bindings(code, source, expected=2) + "\n" + lower(SHELL_CALLS)
@@ -1049,6 +1050,9 @@ def build(work, root, driver, suite, timeout, env, measured):
             windows = native_body(code, "cfg.windows.worker_input", "#[cfg(windows)]")
             apple = native_body(code, "cfg.target_os.macos.login_path", '#[cfg(target_os = "macos")]')
             (work / "timer_other.rs").write_text(windows + apple, encoding="utf-8")
+            # The main fixture expects XDG autostart records. Exercise that
+            # path on Darwin too, alongside the extracted LaunchAgent path.
+            code = code.replace('target_os = "macos"', 'any()')
         if name == BSD:
             if file == "host_kqueue.rs":
                 code = disable_bindings(code, file) + "\n" + lower(BSD_QUEUE)
@@ -1133,6 +1137,10 @@ def build(work, root, driver, suite, timeout, env, measured):
                                       ("windows", ("windows_helper", "cfg.windows.notify"))):
                 other = "".join(native_body(code, key) for key in functions)
                 (work / (target + "_notice.rs")).write_text(other, encoding="utf-8")
+            # The main pipe scripts Wayland and X11, including a missing
+            # wl-paste. Select that same session on either Unix build host.
+            code = code.replace('#[cfg(target_os = "linux")]', '#[cfg(all())]')
+            code = code.replace('#[cfg(target_os = "macos")]', '#[cfg(any())]')
         if name == SYSTEM:
             # Keep complete lowered functions and their probe sites. The
             # platform fixture supplies the ABI records and system calls.

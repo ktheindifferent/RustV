@@ -30,7 +30,7 @@ COMPILER_SOURCES += bootstrap/playground_export.rs bootstrap/workspace.rs $(wild
     bootstrap/frontend.rs bootstrap/type_report.rs bootstrap/incremental.rs bootstrap/lockfile.rs \
     bootstrap/package_scope.rs bootstrap/library.rs compiler/escapes.rv \
     bootstrap/format.rs
-COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_time.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs \
+COMPILER_SOURCES += bootstrap/testing.rs bootstrap/test_time.rs bootstrap/test_report.rs bootstrap/benchmark.rs bootstrap/test_assertions.rs \
     bootstrap/source_sites.rs bootstrap/test_coverage.rs bootstrap/test_hits.rs bootstrap/named_arguments.rs
 COMPILER_SOURCES += bootstrap/sdk.rs bootstrap/update.rs install.sh install.ps1
 COMPILER_SOURCES += bootstrap/watch.rs bootstrap/play.rs bootstrap/preview_tests.rs web/preview.html $(wildcard \
@@ -167,6 +167,8 @@ SDK_GUIDES := $(PROJECT_NOTICES) core/color/LICENSE.color.txt core/math/LICENSE.
     examples/os/*.rvp examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv \
     examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
 SDK_GUIDES += $(wildcard examples/lantern/*.rvat)
+SDK_GUIDES += examples/testing/RustV.toml examples/testing/README.md examples/testing/lib.rv examples/testing/score_test.rv
+SDK_GUIDES += tools/test_lab_cli.rv tools/test_lab/contract_run.rv tools/test_lab/project.rv tools/test_lab/project.html
 SDK_GUIDES += docs/assets/mark.svg tools/ide/rustv-studio.svg docs/assets/logos/README.md $(wildcard docs/assets/logos/*.svg)
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv \

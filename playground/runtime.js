@@ -229,9 +229,19 @@ class Runtime {
         // User-defined names cannot shadow helpers, or the other way around.
         const helper = this.helper(name);
         if (helper) {
-            return this.inProgram(helper.library, () =>
+            const invoke = () => this.inProgram(helper.library, () =>
                 this.invoke(helper.local, args, at, named, expected, specialization,
                     helper.library.functions.get(helper.local)));
+            // Assertions implemented in std test call test.expect internally.
+            // Keep the user's call site, including inside a table callback.
+            if (helper.library.prefix === "test" &&
+                ["near", "near64", "between", "contains", "excludes", "present", "absent", "succeeds", "fails"].includes(helper.local)) {
+                const previous = this.assertionSite;
+                this.assertionSite = at;
+                try { return invoke(); }
+                finally { this.assertionSite = previous; }
+            }
+            return invoke();
         }
         const fn = exported || this.localFunction(name);
         if (fn) {
@@ -261,7 +271,7 @@ class Runtime {
                     if (type.name === "fn") {
                         if (typeof args[i] !== "function") throw new Diagnostic(at, "expected callback " + parameter);
                         if (!type.result) {
-                            scope.bind(parameter, args[i], mutable, type);
+                            scope.bind(parameter, args[i], mutable, type, true);
                             return;
                         }
                         const actual = args[i];
@@ -274,7 +284,7 @@ class Runtime {
                         };
                         checked.resultType = type.result;
                         checked.captures = [actual];
-                        scope.bind(parameter, checked, false, type);
+                        scope.bind(parameter, checked, false, type, true);
                     } else {
                         typeCheck(this, args[i], type, at);
                         scope.bind(parameter, args[i], mutable, type);
@@ -360,9 +370,9 @@ class Runtime {
         if (fn && !fn.generics.length) return fn.result;
     }
     callback(node, arity, scope, stored = false) {
-        const localCallback = node.kind === "variable" && (node.grouped || !this.program.functions.has(node.name))
-            && scope.lookup(node.name);
-        if (typeof localCallback?.value === "function") {
+        const localCallback = node.kind === "variable" && scope.lookup(node.name);
+        if (typeof localCallback?.value === "function" &&
+            (node.grouped || localCallback.callbackParameter || !this.program.functions.has(node.name))) {
             if (localCallback.type?.result && arity !== undefined && localCallback.type.args.length !== arity)
                 throw new Diagnostic(node.at, "wrong callback arity");
             return localCallback.value;
@@ -799,7 +809,10 @@ class Runtime {
             }
             case "call": {
                 const local = scope.lookup(node.name);
-                if (!this.program.functions.has(node.name) && typeof local?.value === "function") {
+                // Callback parameters take precedence over file functions
+                // (e.g. the check parameter in test.each and test.check).
+                // Stored locals still need parentheses to shadow a function.
+                if (typeof local?.value === "function" && (local.callbackParameter || !this.program.functions.has(node.name))) {
                     return local.value(...node.args.map(read));
                 }
                 if (MUTATIONS.has(node.name)) return this.mutate(scope, node);

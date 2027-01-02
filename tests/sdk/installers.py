@@ -187,8 +187,9 @@ def exercise(dist, target, *, language_only=False, previous=()):
                            check=True, timeout=420)
         subprocess.run([sys.executable, ROOT / "tests/stages/task_channels.py", primary], cwd=work,
                        check=True, timeout=300)
-        subprocess.run([sys.executable, ROOT / "tests/stages/task_deadlines.py", primary], cwd=work,
-                       check=True, timeout=300)
+        subprocess.run([primary, "run", ROOT / "tests/programs/runtime/runner_support.rv",
+                        ROOT / "tests/programs/runtime/clock_driver.rv", "--", ROOT, primary],
+                       cwd=work, check=True, timeout=300)
         subprocess.run([sys.executable, ROOT / "tests/stages/detailed_errors.py", primary], cwd=work,
                        check=True, timeout=300)
         subprocess.run([sys.executable, ROOT / "tests/stages/runtime_sites.py", primary], cwd=work,
@@ -283,6 +284,13 @@ def exercise(dist, target, *, language_only=False, previous=()):
         assert any(p.is_file() for p in (package / ".rustv/check cache").rglob("*"))
         tests = subprocess.check_output([primary, "test"], cwd=package, text=True, timeout=180)
         assert "ok  test_double" in tests and "1 passed, 0 failed" in tests, tests
+        # Use just the installed runner and example, away from the source checkout.
+        scores = work / "score report"
+        subprocess.run([primary, "run", kit / "tools/test_lab", "--", "--project", scores,
+                        "--driver", primary, kit / "examples/testing",
+                        "--min-coverage", "100", "--min-branch-coverage", "85"],
+                       cwd=work, check=True, timeout=300)
+        assert all((scores / name).is_file() for name in ("index.html", "results.json", "junit.xml"))
         subprocess.run([primary, "doctor"], cwd=work, check=True, timeout=180)
         if not language_only:
             manual = subprocess.check_output([primary, "docs", "--print", "--play", "jelly"],

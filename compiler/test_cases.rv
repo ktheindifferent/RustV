@@ -58,12 +58,15 @@ fn discover_cases(text file, text prefix, int count, fn(int) -> int first,
 
 // Only the validated declaration name and its bound symbol enter the
 // generated dispatch. The input filename never becomes generated code.
-fn case_arm(text name, text symbol, bool boolean) -> text {
+fn case_arm(text name, text symbol, bool boolean, option<text> runtime) -> text {
     let key="\""+name+"\" => ";
-    if boolean {
-        return key+"if rv_"+symbol+"().await { ExitCode::SUCCESS } else { eprintln!(\"returned false\"); ExitCode::FAILURE },\n";
+    let body=if boolean {
+        "if rv_"+symbol+"().await { ExitCode::SUCCESS } else { eprintln!(\"returned false\"); ExitCode::FAILURE }"
+    } else { "rv_"+symbol+"().await.exit_status()" };
+    if let some(run)=runtime {
+        return key+run+"(Box::pin(async move { "+body+" })),\n";
     }
-    key+"rv_"+symbol+"().await.exit_status(),\n"
+    key+body+",\n"
 }
 
 // A test runs once. A benchmark either prints one elapsed time or
@@ -78,6 +81,16 @@ fn case_harness(mut text code, option<int> iterations, option<text> coverage,
     }
     text_append(code,"\n    let name = std::env::var(\"RUSTV_TEST_CASE\").unwrap_or_default();\n");
     let run=if virtual_time { "rustv_std::test_clock::run" } else { "run_app" };
+    // Dispatch first so the size of an isolated test's future does not
+    // grow with the number of other tests. Benchmarks share one runtime.
+    if is_none(iterations) && is_none(samples) {
+        text_append(code,"match name.as_str() {\n");
+        while let some((name,symbol,boolean))=take() {
+            text_append(code,case_arm(name,symbol,boolean,some(run)));
+        }
+        text_append(code,"_ => ExitCode::FAILURE,\n}\n}\n");
+        return code;
+    }
     text_append(code,run+"(Box::pin(async move {\n");
     if let some((total,_))=samples {
         text_append(code,"let mut timings = String::new(); for _ in 0.."+int_text(total)+" {\n");
@@ -86,7 +99,7 @@ fn case_harness(mut text code, option<int> iterations, option<text> coverage,
     let count=int_text(option_unwrap_or(iterations,1));
     text_append(code,"for _ in 0.."+count+"u64 { let status = match name.as_str() {\n");
     while let some((name,symbol,boolean))=take() {
-        text_append(code,case_arm(name,symbol,boolean));
+        text_append(code,case_arm(name,symbol,boolean,none()));
     }
     text_append(code,"_ => return ExitCode::FAILURE, }; if std::hint::black_box(status) != ExitCode::SUCCESS { return status; } }\n");
     if let some((_,path))=samples {
@@ -238,4 +251,43 @@ fn case_publish(int failed, bool direct, mut fn() -> result<unit> coverage,
         return err("test suite failed");
     }
     finish()
+}
+
+// A wall-clock deadline applies to each fresh process, including each replay.
+fn case_timeout(option<text> raw, bool report, bool running) -> result<option<int>> {
+    if !running && (report || is_some(raw)) {
+        return err("--timeout-ms and --report require running tests");
+    }
+    let some(value) = raw else { return ok(none()); };
+    if let some(ms) = utf8.parse_u64(value) {
+        if ms >= 1 && ms <= 86400000 { return ok(some(ms)); }
+    }
+    err("choose a test timeout of 1 to 86400000 ms")
+}
+
+// Explicit command settings replace the inherited trial environment as
+// one plan. A replay is an exact input, including zero or the largest int.
+fn case_trials(option<text> seed, option<text> count, option<text> replay,
+               bool running) -> result<option<(int, int, option<int>)>> {
+    if is_none(seed) && is_none(count) && is_none(replay) { return ok(none()); }
+    if !running { return err("--seed, --cases and --replay require running tests"); }
+    if let some(word) = replay {
+        if is_some(seed) || is_some(count) { return err("use --replay separately from --seed and --cases"); }
+        let some(n) = utf8.parse_u64(word) else { return err("expected an unsigned integer after --replay"); };
+        return ok(some((42, 1, some(n))));
+    }
+    let some(key) = utf8.parse_u64(option_unwrap_or(seed, "42")) else {
+        return err("expected an unsigned integer after --seed");
+    };
+    if let some(size) = utf8.parse_u64(option_unwrap_or(count, "64")) {
+        if size >= 1 && size <= 100000 { return ok(some((key, size, none::<int>()))); }
+    }
+    err("choose 1 to 100000 trials")
+}
+
+// Paths, package names and operating system statuses may contain quotes or controls.
+fn case_record(text package, text name, text location, int elapsed, text outcome, text status) -> text {
+    "{\"package\":" + editor_quote(package) + ",\"name\":" + editor_quote(name) +
+        ",\"location\":" + editor_quote(location) + ",\"elapsed_ms\":" + int_text(elapsed) +
+        ",\"outcome\":" + editor_quote(outcome) + ",\"status\":" + editor_quote(status) + "}"
 }

@@ -491,7 +491,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("snappy", [ROOT / "core/compression/snappy.rv"], "emit-sync", "--slices")
     translate("native_core", [ROOT / "core/native/native_core.rv"], "emit-sync", "--export-runtime")
     translate("test_checks", [ROOT / "core/test/test_assertions.rv", ROOT / "core/test/test_fixtures.rv",
-                              ROOT / "core/test/test_schedule.rv"], "emit-sync",
+                              ROOT / "core/test/test_schedule.rv", ROOT / "core/test/test_command.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
     translate("document", [ROOT / "core/document/document.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
@@ -859,6 +859,9 @@ def main():
                       "ribbons.safetensors", "windpost.json", "loupe.safetensors"):
             shutil.copy2(ROOT / "examples/ai" / asset, sdk / "examples/ai")
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
+        for name, source in sdk_packages.testing_sources().items():
+            (sdk / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, sdk / name)
         copy_project_notices(sdk)
         shutil.copy2(ROOT / "core/color/LICENSE.color.txt", sdk)
         shutil.copy2(ROOT / "core/math/LICENSE.math.txt", sdk)

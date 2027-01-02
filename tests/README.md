@@ -2,6 +2,8 @@
 
 Start with the [verification guide](../PROJECT-CONTEXT/verification.md) for prerequisites and commands. Run Make targets from the repository root.
 
+Use `make check-test-suite` to compare the runner across all three compiler stages in RustV. For your own code start with [`std test`](../docs/api/test.md) and [project reports](../docs/contract-tests.md#run-a-project-without-python).
+
 | Directory | What belongs here |
 | --- | --- |
 | [contracts](contracts/) | RustV suites for the library, language, compiler, kernels and Lantern. See [contract tests](../docs/contract-tests.md) for selection and coverage. |

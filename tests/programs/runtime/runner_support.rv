@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+use std text;
+
+// Check the exit code and stderr independently. Preserve both streams on
+// an unexpected result, and normalize host newlines only for diagnostics.
+fn checked(test.Command command, text failure) -> result<text> {
+    let mut job = command;
+    job.timeout_ms = 180000;
+    let output = test.run(job)?;
+    let out = text_replace(output.stdout, "\r\n", "\n");
+    let errors = text_replace(output.stderr, "\r\n", "\n");
+    let expected = if failure == "" { output.code == 0 }
+        else { output.code != 0 && text_contains(errors, failure) };
+    if !expected {
+        let invocation = fs.display(job.program) + " " + text_join(job.arguments, " ");
+        return err(f"{invocation} exited {output.code}, expected '{failure}'\n" + out + errors);
+    }
+    ok(out + errors)
+}
+
+// Call the installed driver from an arbitrary directory, never a shell.
+fn invoke(path driver, path folder, list<text> flags, text failure) -> result<text> {
+    let mut job = test.command(driver, flags);
+    job.directory = some(folder);
+    checked(job, failure)
+}
+
+// Match a unique heading in a checkout with either LF or CRLF endings.
+fn guide_topic(text guide, text title) -> result<text> {
+    let sections = text_split(text_replace(guide, "\r\n", "\n"), "\n## " + title + "\n");
+    if list_len(sections) != 2 { return err("missing or duplicate topic " + title); }
+    ok(text_split(sections[1], "\n## ")[0])
+}
+
+// Match the language word exactly. A heading can contain both a Rust
+// program and its RustV tests, or a playground example with assets.
+fn guide_program(text guide, text title, text language) -> result<text> {
+    let topic = guide_topic(guide, title)?;
+    let fence = "\u{60}\u{60}\u{60}";
+    let blocks = text_split("\n" + topic, "\n" + fence);
+    if list_len(blocks) % 2 == 0 { return err("unclosed program for " + title); }
+    let mut program = none::<text>();
+    for i, block in blocks {
+        if i % 2 == 0 { continue; }
+        let lines = text_split(block, "\n");
+        if text_split(lines[0], " ")[0] != language { continue; }
+        if is_some(program) { return err("duplicate " + language + " program for " + title); }
+        program = some(text_join(lines[1..], "\n") + "\n");
+    }
+    option_ok_or(program, "missing " + language + " program for " + title)
+}
+
+// Most examples in the manual are standalone RustV programs.
+fn example(text guide, text title) -> result<text> {
+    guide_program(guide, title, "rustv")
+}
+
+// Resolve driver paths before moving a child into its private working directory.
+fn compilers(list<path> stages) -> result<list<path>> {
+    if list_len(stages) == 0 { return err("pass at least one compiler path"); }
+    ok([for stage in stages { fs.canonical(stage)? }])
+}
+
+// Check the published output as well as the program. Ignore any later
+// prose in the same section and preserve significant trailing newlines.
+fn reference(path driver, path root, text guide, text title, text expected) -> result<unit> {
+    let source = example(guide, title)?;
+    let topic = guide_topic(guide, title)?;
+    let fence = "\u{60}\u{60}\u{60}";
+    let blocks = text_split(topic, "\n" + fence + "text\n");
+    if list_len(blocks) > 1 {
+        test.equal(list_len(blocks), 2);
+        test.equal(text_split(blocks[1], "\n" + fence)[0] + "\n", expected);
+    }
+    fs.replace_text(fs.join(root, "reference.rv"), source)?;
+    test.equal(invoke(driver, root, ["run", "reference.rv"], "")?, expected);
+    ok(())
+}
+
+// Count nonoverlapping occurrences in a captured report.
+fn occurrences(text output, text pattern) -> int {
+    list_len(text_split(output, pattern)) - 1
+}
+
+// On POSIX the fixture needs a real symbolic link. Use the system utility
+// directly so spaces in a temporary path never become shell syntax.
+fn make_link(path root, text target, text alias) -> result<unit> {
+    invoke(path("ln"), root, ["-s", target, alias], "")?;
+    test.equal(fs.link_kind(fs.join(root, alias))?, "link");
+    ok(())
+}

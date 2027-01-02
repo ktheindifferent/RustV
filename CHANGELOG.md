@@ -15,6 +15,9 @@
 
 ### Added
 
+- [`std test`](docs/api/test.md) checks results, options, text, intervals, floating-point tolerances and read-only snapshots. Exercise boundary inputs, replay byte edits and check every state in an action sequence in native tests or the playground. Native suites can also script dependencies and [test commands](docs/api/test.md#run-an-application) with bounded output and timeouts. Try `rustv test examples/testing` to [check a game's score route](examples/testing/README.md) or [compare a Rust executable with the RustV scoring rule](examples/testing/README.md#test-a-rust-command).
+- [`rustv test --timeout-ms N --report FILE`](docs/toolchain.md#limit-a-test-and-save-results) can limit each case and save JSON outcomes across projects and workspaces. Portable and Linux SDKs include [Test Lab](docs/contract-tests.md#run-a-project-without-python) for offline project runs. Use `--list-contracts` and `--contracts` in a checkout for compiler, language, Lantern and selected standard library suites. Both modes publish a searchable HTML report without Python. Open its JSON and JUnit XML files in separate tabs without losing your filters.
+- [`test.trials`](docs/api/test.md#replay-a-failing-input) uses the same boundary inputs and seeded draws as RustV’s own contract tests. Choose `--seed` and `--cases` on the command line or repeat the `--replay` value reported by a failed callback or assertion. The repository's `trials` helper gives the same hint on direct Test Lab runs.
 - [Review and update Windows directory thumbnails](stdlib/windows/directory/README.md#review-a-directory-thumbnail) by GUID. The separate binary read keeps images out of contact pages. Updates compare the reviewed snapshot and verify the stored bytes.
 
 - [Exercise native Android screens](stdlib/android/app/README.md#check-screens-on-android) with RustV test scripts on a selected device. The host validates commands before installation. An isolated test APK records effects and the driver requests removal after the run.
@@ -310,6 +313,8 @@
 
 ### Changed
 
+- `rustv test` selects the test before creating its async runtime task, reducing the memory needed to compile large suites. Benchmarks continue to use one runtime for all iterations.
+- `make check-test-suite` runs RustV checks for discovery, assertion locations, properties, workspace reports, line and branch coverage, benchmark history and clock replay across all three compiler stages. These checks replace five Python drivers in `make check-bootstrap` and `make check-standard`. Generated command tests check argument boundaries, launch errors and both ends of the timeout and output limits.
 - [Bilinear RGB enlargement](docs/api/raster.md) reuses neighboring linear-light samples across each output row. The `bilinear-srgb-fast` mode retains its byte rounding at every scale.
 - [F32 image filters](docs/api/tensor.md#apply-f32-filters-to-image-rows) append output in small blocks. Channel means use local accumulators and channel splines can reuse widened slopes. The operations retain the previous F32 rounding order and storage limits.
 - The [streaming checksums](docs/api/hash.md) used by PNG, ZIP and gzip process four bytes at a time for CRC-32 and borrow each block once for Adler-32. Their contract check retains fixed zlib vectors and exercises generated update splits.
@@ -614,6 +619,7 @@
 
 - The compiler uses the standard library’s Unix open flags for bundle inputs and pinned resource directories. The bootstrap also selects the correct nonblocking flag on RTEMS and Vita.
 - Test Lab now validates shared compression code once per source function and keeps separate coverage for the native and exported entry points. This fixes rejected kernel reports when both use the same implementation.
+- The compiler and SDK tests now handle macOS filesystems that reject non-UTF-8 directory names. Manual examples can load fixtures under a symlinked temporary directory. The repository fixtures check scripted Darwin metrics, desktop helpers, login records and Linux watch removal on either Unix build host.
 - Test Lab's catalog recognizes the resampling enlargement checks without treating the `Region` constructor as a reviewed function. Generated checks also compare larger input crops with nonzero origins against the full source for every filter.
 - The native Lantern gamepad test builds again with input method support and checks that previews stay disabled by default.
 - Classic HDF5 files can have trailing padding and the Fletcher32 byte order used by little-endian writers before 1.6.3. The reader confines all reads to the declared extent.

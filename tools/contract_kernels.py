@@ -92,11 +92,11 @@ def functions(root):
 def declarations(cases, root):
     # Share the fixed values from the ordinary test harness. Only the
     # unsigned constant expressions used for edges are needed here.
-    code = (root / TESTS / "support.rv").read_text(encoding="utf-8")
+    code = (root / "core/test/test.rv").read_text(encoding="utf-8")
     edges = re.search(r"let edges = \[([^]]+)\];", code)
-    if not edges or not re.fullmatch(r"[,\s0-9a-fx<\-]+", edges[1].replace("MAX_INT", "0")):
-        raise ValueError("unrecognized fixed inputs in tests/contracts/support.rv")
-    literals = edges[1].replace("MAX_INT", "u64::MAX")
+    if not edges or not re.fullmatch(r"[,\s0-9a-fx<\-]+", edges[1]):
+        raise ValueError("unrecognized fixed inputs in core/test/test.rv")
+    literals = edges[1]
     rows = []
     for name in cases:
         kind = "Arrays" if name.startswith("test_kernel_typed_") else "Bytes"

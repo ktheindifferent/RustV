@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise the local SDK commands without contacting the network or changing the home profile."""
+import errno
 import os
 from pathlib import Path
 import shutil
@@ -108,11 +109,20 @@ with tempfile.TemporaryDirectory(prefix="RustV SDK ") as tmp:
     )
     if os.name != "nt":
         # Preserve native directory bytes while requiring a text version.
-        path = local / os.fsdecode(b"kit-\xff")
-        path.mkdir()
+        raw = local / os.fsdecode(b"kit-\xff")
+        path = raw
+        try:
+            path.mkdir()
+        except OSError as error:
+            # APFS rejects malformed UTF-8 names. Still send the raw
+            # bytes to the version parser below, which needs no file.
+            if error.errno != errno.EILSEQ:
+                raise
+            path = local / "kit-雪"
+            path.mkdir()
         (path / "SHA256SUMS").touch()
         assert version in run("update", "--from", path, "--check")
-        run("update", "--version", path, "--check", fail="expected a version")
+        run("update", "--version", raw, "--check", fail="expected a version")
         read_end, write_end = os.pipe()
         os.close(read_end)
         with os.fdopen(write_end, "wb") as pipe:

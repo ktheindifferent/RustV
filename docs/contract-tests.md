@@ -1,5 +1,7 @@
 # Run the RustV contract tests
 
+For everyday tests in an application, game or library, use [`rustv test`](toolchain.md#run-tests-and-benchmarks) and [`std test`](api/test.md). For a searchable report, [run a project without Python](#run-a-project-without-python). Use the repository contract runner below to measure the compiler, SDK and other specialized targets.
+
 Use a source checkout with the [compiler build prerequisites](toolchain.md#bootstrap).
 Run these commands at the repository root. The runner uses the native SDK
 beside the selected compiler. Rebuild after changing a standard library body.
@@ -32,6 +34,75 @@ host simulation where Win64 support is unavailable. Android needs a
 Linux JDK or a matching saved report.
 If the sources change during the run, review the saved report, rebuild
 and rerun the check.
+
+## Run a project without Python
+
+From the root of a portable or Linux SDK built from **0.1.0-dev**, try the included [game score example](../examples/testing/README.md). This uses the SDK’s own copy of Test Lab. No source checkout, web server or Python installation is needed.
+
+```sh
+./rustv run tools/test_lab -- --project scores --driver ./rustv examples/testing
+```
+
+On Windows use `.\rustv.exe` in both places. Open `scores/index.html` to review the five tests. To run a different application, replace `examples/testing` with the path to its project and choose a new report directory.
+
+For repeated runs, build Test Lab once. Start at the SDK or repository root with the matching `rustv` on `PATH`. The resulting executable includes its report template. You can copy it to another project and use `--driver rustv .` there.
+
+```sh
+mkdir -p build
+rustv build tools/test_lab -o build/test-lab
+build/test-lab --project build/project-tests --driver rustv examples/testing
+```
+
+The SDK includes the direct commands. The source repository also has the live dashboard and release checks. From a checkout, `make build/contracts/test-lab` builds the local compiler and Test Lab. Use that compiler by default or select another stage.
+
+```sh
+build/contracts/test-lab --project build/local-tests tests/programs/runtime/test_suite.rv
+build/contracts/test-lab --project build/byte-tests --driver build/rustv2 tests/contracts/support.rv tests/contracts/language/mutations.rv
+```
+
+The form is `test-lab --project NEW_DIRECTORY [--driver PROGRAM] [TEST OPTIONS...]`. The default driver is `build/rustv1`. Supply ordinary test arguments such as `--workspace`, `--filter`, `--virtual-time` and `--timeout-ms 30000`. Test Lab supplies `--report` itself.
+
+Open `index.html` in the new directory to search names, packages and files or show only failures and timeouts. The **JSON** and **JUnit XML** links open the adjacent files in a new tab so you can keep the current selection. The `results.json` file is the [runner report](toolchain.md#limit-a-test-and-save-results).
+
+Point a CI test reporter at `junit.xml` in the same directory. The XML gives each case its package, file, line and duration in seconds. A failed test is a failure, a timeout is an error and a driver failure after every case passes adds a separate `rustv test` error, for example when coverage falls below a threshold.
+
+Test Lab publishes all three files together after a complete run, including on test failure. Test Lab exits unsuccessfully when the driver fails. Read the terminal for assertion details. The reports exclude captured program output. Test Lab limits the entire command to one hour, each captured stream to 16 MiB and the JSON file to 16 MiB.
+
+## Run RustV contracts without Python
+
+From the repository root, list the suites you can run directly. These commands need neither Python nor a compiler. Use `--help` to see the options even outside a checkout.
+
+```sh
+build/contracts/test-lab --list-contracts
+build/contracts/test-lab --list-contracts stdlib
+```
+
+Choose an area or one named suite. Each run writes the same offline report as a project run.
+
+```sh
+build/contracts/test-lab --contracts language build/language-tests
+build/contracts/test-lab --contracts compiler.test_cases build/compiler-tests --driver build/rustv2
+build/contracts/test-lab --contracts language.mutations build/mutation-tests --filter neighbors
+build/contracts/test-lab --contracts language.mutations build/replay-tests --replay 255
+build/contracts/test-lab --contracts stdlib.test build/test-library
+build/contracts/test-lab --contracts stdlib.json build/json-tests
+build/contracts/test-lab --contracts stdlib.webapp build/routes --seed 7 --cases 256
+build/contracts/test-lab --contracts stdlib.physics build/game-physics
+build/contracts/test-lab --contracts lantern build/game-tests
+build/contracts/test-lab --contracts lantern.collision build/contacts --replay 255
+```
+
+Choose `language`, `compiler`, `lantern` or an exact name such as `language.packed`. Use `--driver FILE` to select a compiler by path, `--filter TEXT` to narrow the test names and `--timeout-ms N` to set a limit for each case. Test Lab copies the sources into a temporary workspace. The compiler group includes the RustV compiler and native translator sources. Language tests that generate programs build them with the same compiler.
+
+The [Lantern suites](../tests/contracts/lantern/README.md) use an SDK with the Lantern library. They check game logic such as movement, collisions, routes, particles and animation without opening a game window.
+
+For a standard library run choose one name from `--list-contracts stdlib`. The list includes collections, numbers, text, file formats, web routes, forms, controls, game physics and other modules. Test Lab prepares private text and binary fixtures for `stdlib.test`, including a symbolic link on POSIX systems using `ln`. It enables virtual time for `stdlib.clock_virtual`.
+
+The list describes the checkout. Use an SDK containing the selected modules. A bare `--contracts stdlib` would skip suites that need platform adapters, host services or specialized fixtures, so Test Lab requires an exact library suite name. Use the repository runner for a complete standard library run.
+
+Both modes accept the [trial options](toolchain.md#replay-a-generated-input) `--seed`, `--cases` and `--replay`. In a contract using `trials`, a failed assertion or returned error identifies the input. Add the reported `--replay` argument and choose a new report directory to run that input again.
+
+These commands collect case results without starting the live server, loading the repository catalog or running Python. Building RustV from source, measuring SDK execution and validating the release inventory still use repository tooling including Python. Use the measured runner when you need trial hits or release evidence.
 
 ## Use Test Lab
 

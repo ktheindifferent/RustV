@@ -1263,12 +1263,54 @@ executes it when the target matches the host.
 
 ## Generated tests
 
-`core/test/test.rv` implements row checks, property trials and reduction for `std test`. Trial `i` always receives `random.int_at(seed, i)`. The first failing reduction wins and the candidate budget prevents cycles. Use returned errors for reporting or reduction. Panics still end a runner process. Check the generated module in `mk/library.mk` and `tools/build_portable_sdk.py`, and the callback arities in `bootstrap/operations.rs`. Run `python3 tests/stages/test_cases.py` to compare all three stages, failure messages and the native reference programs.
+`core/test/test.rv` implements assertions, row checks, generated inputs,
+reduction, state transitions and fixtures. Trial `i` receives
+`random.int_at(seed, i)`. The first failing reduction wins and the
+candidate budget prevents cycles. Use returned errors for reduction and
+fixture cleanup. Panics still end a runner process. Keep `test.boundaries`
+in sync with the independent input oracle in `tools/contracts.py`.
+`test.trial_inputs` interprets the existing `RUSTV_SEED`, `RUSTV_CASES`,
+`RUSTV_REPLAY`, `RUSTV_FROM_DRAW` and `RUSTV_FROM_INPUT` settings. The
+contract harness keeps trial markers in `tests/contracts/support.rv`
+for measured reports. Its `trials` helper calls `test.trials` directly
+unless `RUSTV_TRIAL_TRACE=1`. This gives untraced assertions an input
+hint without printing every successful draw. Explicit batches still
+use `trial_group`. The harness delegates to the SDK generators and
+`tools/contract_kernels.py` reads the same fixed probes from the core source.
+
+For `test.trials` the SDK adapter wraps each poll of the callback in a
+guard that prints the current input during unwinding. A guard held
+across suspension could mislabel a panic in another task. Keep the loop
+and ordinary error reporting in RustV. Check the source site, replay
+argument and mutable captures in `tests/programs/runtime/test_driver.rv`.
+
+`tools/build_docs.py` loads the core file up to `// @native-only`. Native
+mock copies share a `task.Slot`. Its revision reserves the next scripted
+reply and its value retains the first mismatch. `core/test/test_command.rv`
+checks limits and child environment overrides before the adapter starts a
+process. Include that policy in `TEST_CHECKS` in `mk/library.mk` and
+`tools/build_portable_sdk.py`. Use `make check-test-suite` for the three
+stages and `python3 tools/contracts.py stdlib.test language.mutations --stage 2`
+for generated checks, bounded child output and snapshots.
+
+In `tests/contracts/stdlib/test.rv` keep the large child I/O and timeout
+examples outside the trial loop. Each draw checks command boundaries,
+environment validation and an absent executable. This exercises the host
+call without starting a child per draw. Check both the reviewed module
+and the individual references with a fresh report.
+
+```sh
+python3 tools/contracts.py stdlib.test stdlib.clock_virtual --stage 2 --sdk-coverage --cases 64 --timeout 2400 --report build/test-trials.json
+build/contracts/test-lab --verify-inputs --focused build/test-trials.json
+build/contracts/test-lab --verify-checks stdlib.test build/test-trials.json
+```
 
 `core/test/test_assertions.rv` checks equality by reference and only requests
 scalar diagnostics after a mismatch. `stdlib/modules/test/adapter.rv` raises the
 panic at the instrumented call. Keep test sites out of ordinary emitted
-modules. Run `python3 tests/compiler/test_runner.py` for locations and diagnostics.
+modules. Register new assertions in the seed, `compiler/source_sites.rv`
+and `playground/runtime.js` so a nested `test.expect` points at the user's
+call. See `tests/browser/playground_tests.cjs` and the native driver.
 
 ## Test fixtures
 
@@ -1283,8 +1325,11 @@ Keep UTF-8 failures separate from missing files. The station sign lesson
 and the `std test` reference share `docs/tutorials/tests/fixtures/greeting.txt`.
 Preserve its five bytes. Keep the complete `test_budget` example outside
 the ordinary fixture project so it can run with `--virtual-time`.
-Run `python3 tests/compiler/test_runner.py` and, after
-`make docs`, `node tests/browser/browser_fixtures.cjs`.
+`test.snapshot` checks exact UTF-8 and `test.snapshot_bytes` compares
+arbitrary bytes. Both use the fixture readers and never write a baseline.
+Keep the outer program's asset map when switching into the browser's
+library code. Run `make check-test-suite` and, after `make docs`,
+`node tests/browser/browser_fixtures.cjs`.
 
 ## Local volume candidates
 
@@ -2260,7 +2305,7 @@ secondary errors while draining without sleeping or creating giant pools.
 
 `stdlib/modules/task/task_channels.rv` stores the earliest absolute deadline in each cancellation token. Poll the clock before messages, including at the exact boundary, and rotate the first receiver per left inbox for `select_pair`. Awaiting `task.next_until` can be cancelled without consuming the group result. Check cancellation again in `io_writer.rs` immediately before persisting the temporary file. An OS replacement already in progress must report its actual result.
 
-`bootstrap/test_time.rs` splits a bounded trace by case. `core/test/test_schedule.rv` checks names, formats checkpoints, enforces the 1 MiB case limit and selects the exact recorded step without wrapping an unsigned decimal. `core/runtime/clock_session.rv` assigns event numbers, advances the byte offset only after a successful write and rejects leftover replay rows or earlier failures. Keep the failure flag through later successes. Run `python3 tools/contracts.py stdlib.test_schedule stdlib.clock_virtual` and `python3 tests/stages/task_deadlines.py`. `stdlib/modules/task/task_session.rv` owns the file handles and replay rows for each isolated test. Both SDKs use `task_replay.rv` to drive the test on one thread. Worker waits hold the current instant until completion or cancellation. Its `checkpoint` callback runs under one thread-local borrow. Release that borrow before advancing. Keep `test.advance` and `test.event` in `tools/docs_api.py`'s `ADAPTER_SIGNATURES` so compiler metadata and documentation exclude the private callbacks. Check with `python3 tools/standard_signatures.py`. Test the policy and inactive clock with `python3 tools/contracts.py stdlib.test stdlib.test_schedule`. Timeouts, retry backoff and the monotonic timer use the scheduler clock. Keep real network, filesystem and worker tests outside that runtime. Run `python3 tests/stages/task_deadlines.py` for staged publication, ties, wakeups, trace divergence and 100 independent replays on each side of the deadline.
+`bootstrap/test_time.rs` splits a bounded trace by case. `core/test/test_schedule.rv` checks names, formats checkpoints, enforces the 1 MiB case limit and selects the exact recorded step without wrapping an unsigned decimal. `core/runtime/clock_session.rv` assigns event numbers, advances the byte offset only after a successful write and rejects leftover replay rows or earlier failures. Keep the failure flag through later successes. Run `python3 tools/contracts.py stdlib.test_schedule stdlib.clock_virtual` and `make check-test-clock`. `stdlib/modules/task/task_session.rv` owns the file handles and replay rows for each isolated test. Both SDKs use `task_replay.rv` to drive the test on one thread. Worker waits hold the current instant until completion or cancellation. Its `checkpoint` callback runs under one thread-local borrow. Release that borrow before advancing. Keep `test.advance` and `test.event` in `tools/docs_api.py`'s `ADAPTER_SIGNATURES` so compiler metadata and documentation exclude the private callbacks. Check with `python3 tools/standard_signatures.py`. Test the policy and inactive clock with `python3 tools/contracts.py stdlib.test stdlib.test_schedule`. Timeouts, retry backoff and the monotonic timer use the scheduler clock. Keep real network, filesystem and worker tests outside that runtime. Run `make check-test-clock` for staged publication, ties, wakeups, trace divergence and 100 independent replays on each side of the deadline.
 
 In standalone tests, `stdlib/modules/task/task_replay.rv` queues the main future and child jobs on one thread. Use a weak reference to the original queue when a file worker wakes a child. A thread-local lookup at notification time can send it to the real executor. `task_timers.rv` keeps a private set of registrations, drains ties in order and advances to the next deadline only from idle. Explicit steps can pass several deadlines. Release the registration lock and the thread-local borrow before calling any waker. Exercise cross-task advances, cancellation and simultaneous timers with `build/standalone-sdk/rustv test --virtual-time tests/programs/concurrency/paused_clock.rv`.
 

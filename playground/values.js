@@ -489,8 +489,8 @@ class Scope {
         return {...type, args: type.args.map((arg, i) => this.resolve(arg, hint?.args[i], holes)),
             result: this.resolve(type.result, hint?.result, holes)};
     }
-    bind(name, value, mutable = false, type) {
-        if (name !== "_") this.locals.set(name, {value, mutable, type});
+    bind(name, value, mutable = false, type, callbackParameter = false) {
+        if (name !== "_") this.locals.set(name, {value, mutable, type, callbackParameter});
     }
     snapshot(vm, at) {
         const copy = new Scope();

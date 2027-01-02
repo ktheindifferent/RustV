@@ -20,6 +20,20 @@ assert.equal(calls.get("bytes.find").summary,
 assert.match(calls.get("bytes.split_once").summary, /after the first separator\.$/);
 assert.deepEqual(Object.values(manual.apiGroups).flat().sort(), Object.keys(manual.apiGuides).sort());
 
+// The reference shows the public shapes of native helpers as well as
+// runnable playground calls. The mock's script and cursor stay private.
+assert.deepEqual(calls.get("test.table").types, ["list<(text, T)>", "fn(T) -> result<unit>"]);
+assert.equal(calls.get("test.check").returns, "result<option<test.Counterexample<T>>>");
+assert.equal(manual.apiFields["test.Counterexample"].value, "T");
+assert.deepEqual(calls.get("test.trials").types, ["mut fn(int) -> result<unit>"]);
+assert.equal(calls.get("test.byte_mutations").returns, "result<list<test.ByteMutation>>");
+assert.equal(manual.apiFields["test.ByteMutation"].data, "bytes");
+assert.equal(calls.get("test.mock").returns, "test.Mock<I, O>");
+assert.deepEqual(manual.apiFields["test.Mock"], {});
+assert.equal(calls.get("test.run").returns, "result<test.Output>");
+assert.equal(manual.apiFields["test.Command"].environment, "map<text, text>");
+assert.equal(manual.apiFields["test.Output"].stderr, "text");
+
 const renamed = [
     "use std archive as pack;",
     "fn print(text line) {}",

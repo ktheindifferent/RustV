@@ -2696,7 +2696,9 @@ impl Parser {
             let assertion = syntax::rv_assertion_target(target.to_owned());
             #[cfg(not(rv_scanner))]
             let assertion = matches!(target.strip_prefix("rustv_modules::test::rv_"),
-                Some("expect" | "equal" | "not_equal" | "close" | "close64"));
+                Some("expect" | "equal" | "not_equal" | "close" | "close64" |
+                     "near" | "near64" | "between" | "contains" | "excludes" |
+                     "present" | "absent" | "succeeds" | "fails"));
             if assertion {
                 let index = sites.len();
                 sites.push(pos);
