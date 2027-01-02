@@ -1,7 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // The walk owns each node until git_revwalk_free. Its stable address is
-// a key for this walk only. Leave all marks in the engine node untouched.
+// a key for this walk only. Only parsing sets a mark in the node.
 use super::super::engine::git_repository;
 use super::primitives::{rv__GitRevision as Revision,rv__git_history,rv__git_history_equal,RvList};
 use std::ffi::{c_int,c_void};
@@ -17,7 +17,7 @@ type Marks = u32;
 #[cfg(not(windows))]
 type Marks = u16;
 #[repr(C)]
-struct WalkNode {
+pub struct WalkNode {
     Oid oid, i64 time, u32 generation, Marks bits, u16 in_degree, u16 out_degree,
     *mut *mut WalkNode parents,
 }
@@ -36,15 +36,13 @@ unsafe extern "C" {
     fn git_revwalk_free(*mut c_void walk);
     // Intern the ID without parsing its object.
     fn git_revwalk__commit_lookup(*mut c_void walk,*const Oid id) -> *mut WalkNode;
-    // Read metadata through the commit graph or the object store.
-    fn git_commit_list_parse(*mut c_void walk,*mut WalkNode node) -> c_int;
 }
 
 // Borrow parent keys only after the row has been parsed successfully.
 unsafe fn revision(*mut c_void walk,u64 key) -> Result<Revision,c_int> {
     unsafe {
         let node=key as *mut WalkNode;
-        let status=git_commit_list_parse(walk,node);
+        let status=rustv_git_commit_list_parse(walk,node);
         if status<0 { return Err(status); }
         let mut parents=Vec::with_capacity((*node).out_degree as usize);
         for i in 0..(*node).out_degree as usize {

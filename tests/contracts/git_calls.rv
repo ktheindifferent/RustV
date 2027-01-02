@@ -1358,6 +1358,55 @@ unsafe fn check_config_backend() {
 
 // Write an isolated history into the fixture's object database without
 // moving any ref. A merge can be newer in the graph and older by date.
+// Insert walk nodes by date, including a tie and an octopus merge.
+// Popping a link leaves the node alive until the walk is released.
+unsafe fn check_commit_lists(*mut git_repository repo,&Oid old,&Oid new,&Oid peer,&Oid many) {
+    type Handle=*mut c_void;
+    extern "C" {
+        fn git_revwalk_new(*mut Handle walk,*mut git_repository repo) -> c_int;
+        fn git_revwalk_free(Handle walk);
+        fn git_revwalk__commit_lookup(Handle walk,*const Oid id) -> Handle;
+        fn rustv_git_commit_list_generation_cmp(Handle a,Handle b) -> c_int;
+        fn rustv_git_commit_list_time_cmp(Handle a,Handle b) -> c_int;
+        fn rustv_git_commit_list_create(Handle item,Handle next) -> Handle;
+        fn rustv_git_commit_list_insert(Handle item,*mut Handle list) -> Handle;
+        fn rustv_git_commit_list_insert_by_date(Handle item,*mut Handle list) -> Handle;
+        fn rustv_git_commit_list_alloc_node(Handle walk) -> Handle;
+        fn rustv_git_commit_list_free(*mut Handle list);
+        fn rustv_git_commit_list_pop(*mut Handle list) -> Handle;
+        fn rustv_git_commit_list_parse(Handle walk,Handle node) -> c_int;
+    }
+    unsafe {
+        let mut walk=null_mut();
+        assert_eq!(git_revwalk_new(&mut walk,repo),0);
+        let blank=rustv_git_commit_list_alloc_node(walk);
+        assert!(!blank.is_null());
+        let get=|id| {
+            let node=git_revwalk__commit_lookup(walk,id);
+            assert!(!node.is_null());
+            for _ in 0..2 { assert_eq!(rustv_git_commit_list_parse(walk,node),0); }
+            node
+        };
+        let (a,b,c,d)=(get(old),get(new),get(peer),get(many));
+        assert_eq!(rustv_git_commit_list_generation_cmp(a,b),1);
+        assert_eq!(rustv_git_commit_list_time_cmp(b,c),0);
+        let mut list=null_mut();
+        for item in [a,b,d,c] {
+            assert!(!rustv_git_commit_list_insert_by_date(item,&mut list).is_null());
+        }
+        for item in [d,b,c,a] { assert_eq!(rustv_git_commit_list_pop(&mut list),item); }
+        assert!(rustv_git_commit_list_pop(&mut list).is_null());
+        list=rustv_git_commit_list_create(d,null_mut());
+        assert!(!list.is_null());
+        assert!(!rustv_git_commit_list_insert(c,&mut list).is_null());
+        assert_eq!(rustv_git_commit_list_pop(&mut list),c);
+        rustv_git_commit_list_free(&mut list);
+        assert!(list.is_null());
+        rustv_git_commit_list_free(&mut list);
+        git_revwalk_free(walk);
+    }
+}
+
 unsafe fn check_history(*mut git_repository repo) {
     extern "C" {
         fn git_repository_odb(*mut *mut c_void out,*mut git_repository repo) -> c_int;
@@ -1391,6 +1440,10 @@ unsafe fn check_history(*mut git_repository repo) {
         let merge=commit(&[a,b],90);
         let reverse=commit(&[b,a],115);
         let other=commit(&[],80);
+        let peer=commit(&[a],120);
+        let parents: list<_>=(0..13).map(|i| commit(&[root],200+i)).collect();
+        let many=commit(&parents,300);
+        check_commit_lists(repo,&root,&b,&peer,&many);
         git_odb_free(db);
         for (left,right,pair) in [(a,b,(1,1)),(root,merge,(0,3)),(reverse,merge,(1,1)),
                                   (merge,other,(4,1)),(merge,merge,(0,0))] {

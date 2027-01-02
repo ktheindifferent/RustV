@@ -196,6 +196,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_commit_list.rv` keeps equal dates stable and reads parent
+IDs and committer times when a graph entry is missing. The walk arena
+allocates whole nodes including two parent slots. For larger merges round
+up the extra array in arena units. `stdlib/git_driver/commit_list.rv`
+shares the node declarations with `divergence.rv`. Check both Unix and
+Windows layouts with `tests/sdk/git_layout.py` and exercise a thirteen-parent
+merge with `python3 tests/library/git_http.py`.
+
 `core/git/git_annotated.rv` sequences revision, HEAD, reference and fetch
 lookups. Resolve references in their owner and look up the result again in
 the destination repository. `stdlib/git_driver/annotated.rv` copies strings

@@ -1,0 +1,211 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Included with divergence.rv so both callers use one walk node layout.
+// Only the list links have individual lifetimes. The walk owns all nodes.
+use super::{allocation,git__allocator,object::Cached,oid,pool,primitives as rv};
+use std::ffi::c_char;
+use std::ptr::addr_of_mut;
+
+#[repr(C)]
+pub struct CommitLink { *mut WalkNode item, *mut CommitLink next }
+
+#[repr(C)]
+#[derive(Default)]
+struct GraphEntry {
+    usize generation, i64 commit_time, usize parent_count,
+    [usize;2] parent_indices, usize extra_parents_index,
+    Oid tree_oid, Oid sha1,
+}
+
+const _: () = {
+    assert!(size_of::<CommitLink>()==16);
+    assert!(offset_of!(CommitLink,next)==8);
+    assert!(size_of::<GraphEntry>()==88);
+    assert!(offset_of!(GraphEntry,generation)==0);
+    assert!(offset_of!(GraphEntry,commit_time)==8);
+    assert!(offset_of!(GraphEntry,parent_count)==16);
+    assert!(offset_of!(GraphEntry,sha1)==68);
+};
+
+unsafe extern "C" {
+    // The target headers know the offset of the arena following the ID map.
+    static rustv_git_walk_offsets: [usize;2];
+    // The object database lends its graph for the duration of a walk.
+    fn git_odb__get_commit_graph_file(*mut *mut c_void out,*mut c_void db) -> c_int;
+    // Look up a full object name in the graph.
+    fn git_commit_graph_entry_find(*mut GraphEntry out,*const c_void graph,*const Oid id,usize size) -> c_int;
+    // Read an ordinary parent or an entry from the extra-edge table.
+    fn git_commit_graph_entry_parent(*mut GraphEntry out,*const c_void graph,*const GraphEntry row,usize n) -> c_int;
+    // Retain the raw object until its parent names have been copied.
+    fn git_odb_read(*mut *mut Cached out,*mut c_void db,*const Oid id) -> c_int;
+    // Require the actual object type even when a name is known.
+    fn git_odb_object_type(*mut Cached raw) -> c_int;
+    // The raw data and length share the object lifetime.
+    fn git_odb_object_data(*mut Cached raw) -> *const u8;
+    // Read the uncompressed byte count.
+    fn git_odb_object_size(*mut Cached raw) -> usize;
+    // Release the read even on a malformed header.
+    fn git_odb_object_free(*mut Cached value);
+    // Retain the client's error category for failed reads.
+    fn git_error_set_str(c_int class,*const c_char text) -> c_int;
+}
+
+// Prioritize newer generations when the graph gives both values.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_list_generation_cmp(*const WalkNode a,*const WalkNode b) -> c_int {
+    unsafe { rv::rv__git_list_order((*a).generation as u64,(*a).time,(*b).generation as u64,(*b).time) }
+}
+
+// The date queue ignores graph generation numbers.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_list_time_cmp(*const WalkNode a,*const WalkNode b) -> c_int {
+    unsafe { rv::rv__git_list_order(0,(*a).time,0,(*b).time) }
+}
+
+// A link borrows its node from the walk.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_list_create(*mut WalkNode item,*mut CommitLink next) -> *mut CommitLink {
+    unsafe {
+        let link=allocation::rustv_git__calloc(1,size_of::<CommitLink>()).cast::<CommitLink>();
+        if !link.is_null() { link.write(CommitLink { item,next }); }
+        link
+    }
+}
+
+// Update the selected slot after allocating the new link.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_list_insert(*mut WalkNode item,*mut *mut CommitLink slot) -> *mut CommitLink {
+    unsafe {
+        let link=rustv_git_commit_list_create(item,*slot);
+        if !link.is_null() { *slot=link; }
+        link
+    }
+}
+
+// Keep a cursor into the link that will precede the new entry.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_list_insert_by_date(
+    *mut WalkNode item,*mut *mut CommitLink list) -> *mut CommitLink {
+    unsafe {
+        let mut slot=list;
+        rv::rv__git_list_seek((*item).time,|advance| {
+            if advance { slot=addr_of_mut!((**slot).next); }
+            if (*slot).is_null() { None } else { Some((*((**slot).item)).time) }
+        });
+        rustv_git_commit_list_insert(item,slot)
+    }
+}
+
+// Removing the last link leaves an empty stack.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_list_pop(*mut *mut CommitLink stack) -> *mut WalkNode {
+    unsafe {
+        let top=*stack;
+        if top.is_null() { return null_mut(); }
+        let item=(*top).item;
+        *stack=(*top).next;
+        (git__allocator.free)(top.cast());
+        item
+    }
+}
+
+// Discard all links, including any whose item is null.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_list_free(*mut *mut CommitLink list) {
+    unsafe { while !(*list).is_null() { rustv_git_commit_list_pop(list); } }
+}
+
+// Use the pool offset exported by the target headers.
+unsafe fn arena(*mut c_void walk) -> *mut pool::Pool {
+    unsafe { walk.cast::<u8>().add(rustv_git_walk_offsets[1]).cast() }
+}
+
+// Every slot includes space for two inline parents.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_list_alloc_node(*mut c_void walk) -> *mut WalkNode {
+    unsafe { pool::rustv_git_pool_mallocz(arena(walk),1).cast() }
+}
+
+// Report a malformed commit without retaining the temporary diagnostic.
+fn invalid(c_int class,&str reason) -> c_int {
+    let message=format!("{reason}\0");
+    unsafe { git_error_set_str(class,message.as_ptr().cast()); }
+    -1
+}
+
+// Copy only the decoded object names. Message bodies may be large.
+unsafe fn quick(*mut c_void db,*const Oid id,&mut Vec<Oid> parents) -> (c_int,u64,i64,u64) {
+    unsafe {
+        let mut raw=null_mut();
+        let status=git_odb_read(&mut raw,db,id);
+        if status<0 { return (status,0,0,0); }
+        let result=if git_odb_object_type(raw)!=1 {
+            (invalid(3,"object is no commit object"),0,0,0)
+        } else {
+            let data=git_odb_object_data(raw);
+            let size=git_odb_object_size(raw);
+            let parsed=rv::rv__git_list_commit(size as u64,|i| *data.add(i as usize) as u64,|start| {
+                let mut name=[0;20];
+                if oid::rustv_git_oid_fromstrn(&mut name,data.add(start as usize),40)<0 { return false; }
+                parents.push(name);
+                true
+            });
+            match parsed {
+                Ok((stamp,count)) => (0,0,stamp,count),
+                Err(reason) => {
+                    let error=match reason.as_str() {
+                        "failed to parse bad commit object" => invalid(11,&reason),
+                        "commit has more than 2^16 parents" => invalid(3,&reason),
+                        _ => invalid(3,&format!("failed to parse signature - {reason}")),
+                    };
+                    (error,0,0,0)
+                }
+            }
+        };
+        git_odb_object_free(raw);
+        result
+    }
+}
+
+// Intern parents once per walk. Publish the parsed bit only after the
+// full parent list is available, preserving all other traversal marks.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_commit_list_parse(*mut c_void walk,*mut WalkNode node) -> c_int {
+    const PARSED: Marks=1<<3;
+    unsafe {
+        if (*node).bits & PARSED !=0 { return 0; }
+        let db=*walk.cast::<u8>().add(rustv_git_walk_offsets[0]).cast::<*mut c_void>();
+        let mut graph=null_mut();
+        let mut row=GraphEntry::default();
+        let mut ids=Vec::new();
+        let slots=size_of::<WalkNode>()/size_of::<*mut WalkNode>()+2;
+        let (status,cached,gen,time,count,blocks)=rv::rv__git_list_load(slots as u64,|index| {
+            if !index { return quick(db,&(*node).oid,&mut ids); }
+            git_odb__get_commit_graph_file(&mut graph,db);
+            if graph.is_null() { return (-3,0,0,0); }
+            let found=git_commit_graph_entry_find(&mut row,graph,&(*node).oid,20);
+            (found,row.generation as u64,row.commit_time,row.parent_count as u64)
+        });
+        if status<0 { return status; }
+        let parents=if blocks==0 { node.add(1).cast::<*mut WalkNode>() }
+            else { pool::rustv_git_pool_malloc(arena(walk),blocks as usize).cast() };
+        if parents.is_null() { return -1; }
+        for i in 0..count as usize {
+            let mut parent=GraphEntry::default();
+            let name=if cached {
+                let code=git_commit_graph_entry_parent(&mut parent,graph,&row,i);
+                if code<0 { return code; }
+                &parent.sha1
+            } else { &ids[i] };
+            let entry=git_revwalk__commit_lookup(walk,name);
+            if entry.is_null() { return -1; }
+            *parents.add(i)=entry;
+        }
+        (*node).generation=gen as u32;
+        (*node).time=time;
+        (*node).out_degree=count as u16;
+        (*node).parents=parents;
+        (*node).bits|=PARSED;
+        0
+    }
+}

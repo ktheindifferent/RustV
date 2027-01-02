@@ -112,6 +112,10 @@ def main():
         node += declaration(private.with_name("annotated_commit.h"), "typedef enum {", "\n};")
         node += "typedef git_array_oid_t Parents;\ntypedef git_annotated_commit Annotated;\n"
         source += (ROOT / "stdlib/git_driver/annotated.rv").read_text(encoding="utf-8")
+        node += declaration(private, "typedef struct git_commit_list {", "} git_commit_list;")
+        node += declaration(private.with_name("commit_graph.h"), "typedef struct git_commit_graph_entry {", "} git_commit_graph_entry;")
+        node += "typedef git_commit_list CommitLink;\ntypedef git_commit_graph_entry GraphEntry;\n"
+        source += (ROOT / "stdlib/git_driver/commit_list.rv").read_text(encoding="utf-8")
 
 
 

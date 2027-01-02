@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The client sorts newest first. Equal generations stay tied even when
+// their timestamps differ. Missing generations select the time ordering.
+fn _git_list_order(int ga, i64 ta, int gb, i64 tb) -> i32 {
+    let a=_GitRank(0,ga,ta);
+    let b=_GitRank(0,gb,tb);
+    if _git_newer(a,b) { return -1i32; }
+    if _git_newer(b,a) { return 1i32; }
+    0i32
+}
+
+// Stop at the first older commit. Read each link once and leave the
+// cursor there so equal timestamps retain insertion order.
+fn _git_list_seek(i64 stamp, mut fn(bool) -> option<i64> next) -> unit {
+    let mut advance=false;
+    loop {
+        let some(prior)=next(advance) else { return; };
+        if prior<stamp { return; }
+        advance=true;
+    }
+}
+
+// A graph miss, including an entry too large for a walk node, falls
+// back to the object database. A walk node holds two parents inline.
+// The pool allocates in whole walk-node units, including those slots.
+fn _git_list_load(int slots, mut fn(bool) -> (i32,int,i64,int) read) -> (i32,bool,int,i64,int,int) {
+    let (code,generation,time,count)=read(true);
+    let cached=code==0i32 && count<=65535;
+    let (gen,stamp,parents)=if cached { (generation,time,count) } else {
+        let (status,_,date,size)=read(false);
+        if status<0i32 { return (status,false,0,0i64,0,0); }
+        if size>65535 { return (-1i32,false,0,0i64,0,0); }
+        (0,date,size)
+    };
+    let blocks=if parents<=2 { 0 } else { (parents-1)/slots+1 };
+    (0i32,cached,gen,stamp,parents,blocks)
+}
+
+// The quick reader skips the fixed-width tree line. Parse consecutive
+// parent names in place and ignore message bytes after the committer.
+// Older repositories may have no author line or more than one.
+fn _git_list_commit(int size, fn(int) -> int read, mut fn(int) -> bool parent) -> result<(i64,int)> {
+    if size<46 { return err("failed to parse bad commit object"); }
+    let mut at=46;
+    let mut count=0;
+    while _git_object_header(size-at,7,|i| b"parent "[i],|i| read(at+i)) {
+        if !parent(at+7) { break; }
+        count+=1;
+        if count>65535 { return err("commit has more than 2^16 parents"); }
+        at+=48;
+    }
+    loop {
+        let author=_git_line_expected(size-at,7,|i| read(at+i),|i| b"author "[i]);
+        let label=if author { b"author " } else { b"committer " };
+        let person=_git_person_parse(size-at,10,some(if author { 7 } else { 10 }),
+                                     |i| label[i],|i| read(at+i))?;
+        if !author { return ok((person.stamp,count)); }
+        at+=person.next;
+    }
+}

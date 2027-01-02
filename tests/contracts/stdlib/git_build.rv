@@ -5,7 +5,7 @@ use std bytes as buf;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c","annotated_commit.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c","annotated_commit.c","commit_list.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -225,6 +225,15 @@ fn test_git_build_options() -> result<unit> {
                      "git_annotated_commit_id=rustv_git_annotated_commit_id",
                      "git_annotated_commit_ref=rustv_git_annotated_commit_ref",
                      "git_annotated_commit_free=rustv_git_annotated_commit_free",
+                     "git_commit_list_generation_cmp=rustv_git_commit_list_generation_cmp",
+                     "git_commit_list_time_cmp=rustv_git_commit_list_time_cmp",
+                     "git_commit_list_create=rustv_git_commit_list_create",
+                     "git_commit_list_insert=rustv_git_commit_list_insert",
+                     "git_commit_list_insert_by_date=rustv_git_commit_list_insert_by_date",
+                     "git_commit_list_alloc_node=rustv_git_commit_list_alloc_node",
+                     "git_commit_list_free=rustv_git_commit_list_free",
+                     "git_commit_list_pop=rustv_git_commit_list_pop",
+                     "git_commit_list_parse=rustv_git_commit_list_parse",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -2110,4 +2119,89 @@ fn test_git_build_merge_input() -> result<unit> {
         }
     }
     ok(())
+}
+
+// Generation ties, signed times and the insertion point in a stable list.
+fn test_git_build_commit_order() -> result<unit> {
+    test.equal(_git_list_order(5,8i64,5,9i64),0i32);
+    test.equal(_git_list_order(0,7i64,8,6i64),-1i32);
+    test.equal(_git_list_order(3,0i64,2,1i64),-1i32);
+    test.equal(_git_list_order(1,9i64,2,1i64),1i32);
+    test.equal(_git_list_order(0,-9i64,0,-3i64),1i32);
+    test.equal(_git_list_order(0,-1i64,0,-1i64),0i32);
+    trials(|n| {
+        let dates=[9i64,6i64,6i64,5i64,0i64,-1i64];
+        let stamps=[10i64,6i64,4i64,-5i64];
+        let position=[0,3,4,6];
+        let mut slot=0;
+        _git_list_seek(stamps[n%4],|advance| {
+            if advance { slot+=1; }
+            if slot==6 { none() } else { some(dates[slot]) }
+        });
+        test.equal(slot,position[n%4]);
+        ok(())
+    })
+}
+
+// Missing commit graphs and out-of-range graph entries both fall back.
+fn test_git_build_commit_graph() -> result<unit> {
+    for count in [0,1,2,3,8,9,10,18,19,65535,65536] {
+        for cached in [true,false] {
+            let mut calls=0;
+            let (status,graph,gen,stamp,degree,blocks)=_git_list_load(9,|index| {
+                test.equal(index,calls==0);
+                calls+=1;
+                if index { (if cached { 0i32 } else { -3i32 },8,1i64,count) }
+                else { (0i32,42,2i64,count) }
+            });
+            if count==65536 {
+                test.equal(status,-1i32);
+                test.equal(calls,2);
+                continue;
+            }
+            test.equal(status,0i32);
+            test.equal(graph,cached);
+            test.equal(calls,if cached { 1 } else { 2 });
+            test.equal(gen,if cached { 8 } else { 0 });
+            test.equal(stamp,if cached { 1i64 } else { 2i64 });
+            test.equal(degree,count);
+            test.equal(blocks,if count<=2 { 0 } else { (count+8)/9 });
+        }
+    }
+    let (code,_,_,_,_,_)=_git_list_load(9,|index| (-3i32,0,0i64,0));
+    test.equal(code,-3i32);
+    ok(())
+}
+
+// A quick read needs no tree lookup or message decoding.
+fn test_git_build_commit_quick() -> result<unit> {
+    let tree=b"tree 0123456789012345678901234567890123456789\n";
+    let parent=b"parent 0123456789012345678901234567890123456789\n";
+    let person=b"author A <a@example.invalid> 111 +0400\n";
+    let signer=b"committer B <b@example.invalid> -576 -0500\n";
+    for tail in [b"",b"author ",b"committer x\n",parent,b"committer X <b> 7 +0100"] {
+        let broken=buf.join([tree,tail],b"");
+        test.expect(is_err(_git_list_commit(buf.len(broken),|i| broken[i],|i| true)),"incomplete header");
+    }
+    test.expect(is_err(_git_list_commit(45,|i| 0,|i| false)),"short tree");
+    let invalid=buf.join([tree,parent,signer],b"");
+    test.expect(is_err(_git_list_commit(buf.len(invalid),|i| invalid[i],|i| false)),"bad parent");
+    trials(|n| {
+        let mut parts=[tree];
+        for j in 0..n%10 { push(parts,parent); }
+        for j in 0..n%4 { push(parts,person); }
+        push(parts,signer);
+        push(parts,b"\nnot a header\0");
+        let data=buf.join(parts,b"");
+        let mut seen=0;
+        let (stamp,count)=_git_list_commit(buf.len(data),|i| data[i],|at| {
+            test.equal(at,53+48*seen);
+            seen+=1;
+            true
+        })?;
+        test.equal(stamp,-576i64);
+        test.equal(count,n%10);
+        test.equal(seen,count);
+        ok(())
+    })
 }
