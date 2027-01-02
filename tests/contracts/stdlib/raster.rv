@@ -102,6 +102,18 @@ fn test_raster_resampling() -> result<unit> {
         let band = vision.upsample_rgb_rows_f32(samples,2,1,factor,0,1,[])?;
         test.equal(image_bytes(zoomed),vision.rgba_f32(band,"srgb-fast")?);
     }
+    // Exercise both edges and several changes of the right tap. Adjacent
+    // rows use different channels, including the sRGB knee at 10 and 11.
+    let chart = image_from_pixels(4,2,[
+        0x0a0b0cff,0xf00000ff,0x00ffffff,0xffff00ff,
+        0x19fefdff,0x000a0bff,0x0900ffff,0x000000ff
+    ])?;
+    let colors = vision.rgb_f32(image_bytes(chart),"srgb-fast")?;
+    for factor in [1,2,3,4,7,8,17,32,63,64] {
+        let reference = vision.upsample_rgb_rows_f32(colors,4,2,factor,0,2,[])?;
+        let zoomed = raster.resize(chart,4*factor,2*factor,mode)?;
+        test.equal(image_bytes(zoomed),vision.rgba_f32(reference,"srgb-fast")?);
+    }
     trials(|n| {
         let w = 1 + n % 11;
         let h = 1 + draw(n,1) % 9;
