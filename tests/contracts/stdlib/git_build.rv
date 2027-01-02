@@ -5,7 +5,7 @@ use std bytes as buf;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -168,6 +168,54 @@ fn test_git_build_options() -> result<unit> {
                      "git_fetchhead_write=rustv_git_fetchhead_write",
                      "git_fetchhead_ref_free=rustv_git_fetchhead_ref_free",
                      "git_repository_fetchhead_foreach=rustv_git_repository_fetchhead_foreach",
+                     "git_object__size=rustv_git_object__size",
+                     "git_object__from_raw=rustv_git_object__from_raw",
+                     "git_object__init_from_odb_object=rustv_git_object__init_from_odb_object",
+                     "git_object__from_odb_object=rustv_git_object__from_odb_object",
+                     "git_object__free=rustv_git_object__free",
+                     "git_object_lookup_prefix=rustv_git_object_lookup_prefix",
+                     "git_object_lookup=rustv_git_object_lookup",
+                     "git_object_free=rustv_git_object_free",
+                     "git_object_type=rustv_git_object_type",
+                     "git_object_owner=rustv_git_object_owner",
+                     "git_object_string2type=rustv_git_object_string2type",
+                     "git_object_stringn2type=rustv_git_object_stringn2type",
+                     "git_object_typeisloose=rustv_git_object_typeisloose",
+                     "git_object_peel=rustv_git_object_peel",
+                     "git_object_dup=rustv_git_object_dup",
+                     "git_object_lookup_bypath=rustv_git_object_lookup_bypath",
+                     "git_object_short_id=rustv_git_object_short_id",
+                     "git_object__is_valid=rustv_git_object__is_valid",
+                     "git_object_rawcontent_is_valid=rustv_git_object_rawcontent_is_valid",
+                     "git_object__parse_oid_header=rustv_git_object__parse_oid_header",
+                     "git_object__write_oid_header=rustv_git_object__write_oid_header",
+                     "git_object_id=rustv_git_object_id",
+                     "git_object_type2string=rustv_git_object_type2string",
+                     "git_commit_lookup=rustv_git_commit_lookup",
+                     "git_commit_lookup_prefix=rustv_git_commit_lookup_prefix",
+                     "git_commit_free=rustv_git_commit_free",
+                     "git_commit_id=rustv_git_commit_id",
+                     "git_commit_owner=rustv_git_commit_owner",
+                     "git_commit_dup=rustv_git_commit_dup",
+                     "git_tree_lookup=rustv_git_tree_lookup",
+                     "git_tree_lookup_prefix=rustv_git_tree_lookup_prefix",
+                     "git_tree_free=rustv_git_tree_free",
+                     "git_tree_id=rustv_git_tree_id",
+                     "git_tree_owner=rustv_git_tree_owner",
+                     "git_tree_dup=rustv_git_tree_dup",
+                     "git_blob_lookup=rustv_git_blob_lookup",
+                     "git_blob_lookup_prefix=rustv_git_blob_lookup_prefix",
+                     "git_blob_free=rustv_git_blob_free",
+                     "git_blob_id=rustv_git_blob_id",
+                     "git_blob_owner=rustv_git_blob_owner",
+                     "git_blob_dup=rustv_git_blob_dup",
+                     "git_tag_lookup=rustv_git_tag_lookup",
+                     "git_tag_lookup_prefix=rustv_git_tag_lookup_prefix",
+                     "git_tag_free=rustv_git_tag_free",
+                     "git_tag_id=rustv_git_tag_id",
+                     "git_tag_owner=rustv_git_tag_owner",
+                     "git_tag_dup=rustv_git_tag_dup",
+                     "git_object__strict_input_validation=rustv_git_object__strict_input_validation",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -1912,6 +1960,110 @@ fn test_git_build_fetchhead() -> result<unit> {
         let mut seen=list<_GitFetchHead>();
         test.equal(_git_fetch_each(buf.join(rows,b""),|row| { push(seen,row); 0i32 }),ok(0i32));
         test.equal(seen,expected);
+        ok(())
+    })
+}
+
+// Compare packed and loose type names as bounded byte sequences.
+fn test_git_build_object_types() -> result<unit> {
+    test.equal(_git_object_kind(0,|i| 0),-1i32);
+    for kind in [-2i32,-1i32,0i32,5i32,8i32,100i32] {
+        test.equal(_git_object_loose(kind),false);
+        test.equal(_git_object_label(kind),b"\0");
+    }
+    for (kind,name) in [(1i32,b"commit"),(2i32,b"tree"),(3i32,b"blob"),(4i32,b"tag"),
+                        (6i32,b"OFS_DELTA"),(7i32,b"REF_DELTA")] {
+        test.equal(_git_object_loose(kind),kind<=4i32);
+        test.equal(_git_object_label(kind),buf.concat(name,b"\0"));
+        let header=buf.concat(name,b" 1234");
+        for n in 0..(buf.len(header)+1) {
+            let part=header[..n];
+            let expected=if n<buf.len(name) { -1i32 } else { kind };
+            test.equal(_git_object_kind(n,|i| part[i]),expected);
+        }
+        for j in 0..buf.len(name) {
+            test.equal(_git_object_kind(buf.len(name),|i| if i==j { 0 } else { name[i] }),-1i32);
+        }
+    }
+    let field=b"parent ";
+    let data=buf.join([field,b"00112233445566778899aabbccddeeff01234567",b"\nmore"],b"");
+    for n in 0..(buf.len(data)+1) {
+        let part=data[..n];
+        test.equal(_git_object_header(n,buf.len(field),|i| field[i],|i| part[i]),n>=48);
+    }
+    test.equal(_git_object_header(48,7,|i| 0,|i| data[i]),false);
+    test.equal(_git_object_header(48,7,|i| field[i],|i| if i==47 { 13 } else { data[i] }),false);
+    trials(|n| {
+        let width=n%46;
+        let mut value=list<int>();
+        _git_object_prefix(width,|i| (i+1)*11,|i,x| { test.equal(i,list_len(value)); push(value,x); });
+        test.equal(list_len(value),20);
+        for j in 0..20 {
+            let expected=if 2*j>=width { 0 } else if 2*j+1==width { ((j+1)*11/16)*16 } else { (j+1)*11 };
+            test.equal(value[j],expected);
+        }
+        ok(())
+    })
+}
+
+// Preserve the status of the first failure and check the precise order
+// in which a short or complete object name touches the backend.
+fn test_git_build_object_lookup() -> result<unit> {
+    test.equal(_git_object_lookup(3,|| -7i32,|| 0i32,|n| 0i32,|| 0i32),-5i32);
+    test.equal(_git_object_lookup(4,|| -7i32,|| 0i32,|n| 0i32,|| 0i32),-7i32);
+    test.equal(_git_object_lookup(40,|| 0i32,|| -3i32,|n| 0i32,|| 0i32),-3i32);
+    test.equal(_git_object_lookup(5,|| 0i32,|| 2i32,|n| -8i32,|| 0i32),-8i32);
+    test.equal(_git_object_lookup(40,|| 0i32,|| 1i32,|n| -8i32,|| -1i32),-1i32);
+    test.equal(_git_object_abbrev(6,|n| -9i32),(-9i32,6));
+    trials(|n| {
+        let width=4+n%41;
+        for state in [2i32,1i32,0i32] {
+            let mut hits=0;
+            let mut seen=0;
+            let mut parsed=0;
+            let status=_git_object_lookup(width,|| 0i32,|| { hits+=1; state },
+                |size| { seen=size; 0i32 },|| { parsed+=1; 0i32 });
+            test.equal(status,0i32);
+            test.equal(hits,if width>=40 { 1 } else { 0 });
+            test.equal(seen,if width<40 { width } else if state==0i32 { 40 } else { 0 });
+            test.equal(parsed,if width>=40 && state==2i32 { 0 } else { 1 });
+        }
+        let mut count=0;
+        let wanted=4+n%37;
+        test.equal(_git_object_abbrev(4,|len| {
+            test.equal(len,count+4);
+            count+=1;
+            if len<wanted { -5i32 } else { 0i32 }
+        }),(0i32,wanted));
+        test.equal(count,if wanted==40 { 36 } else { wanted-3 });
+        ok(())
+    })
+}
+
+// Mixed tag chains, commits, terminal trees and rejected conversions.
+fn test_git_build_object_peel() -> result<unit> {
+    for start in [1i32,2i32,3i32,4i32] {
+        test.equal(_git_object_peel(start,start,|kind| (-9i32,0i32)),0i32);
+    }
+    for start in [1i32,2i32,3i32] {
+        test.equal(_git_object_peel(start,4i32,|kind| (-9i32,0i32)),-12i32);
+    }
+    test.equal(_git_object_peel(4i32,1i32,|kind| (-3i32,0i32)),-3i32);
+    test.equal(_git_object_peel(4i32,1i32,|kind| (0i32,3i32)),-19i32);
+    test.equal(_git_object_peel(4i32,1i32,|kind| (0i32,5i32)),-12i32);
+    test.equal(_git_object_peel(1i32,-2i32,|kind| (0i32,2i32)),0i32);
+    trials(|n| {
+        let depth=n%50+1;
+        for target in [-2i32,1i32,2i32,3i32] {
+            let mut count=0;
+            let status=_git_object_peel(4i32,target,|kind| {
+                test.equal(kind,if count<depth { 4i32 } else { 1i32 });
+                count+=1;
+                (0i32,if count<depth { 4i32 } else if count==depth { 1i32 } else { 2i32 })
+            });
+            test.equal(status,if target==3i32 { -19i32 } else { 0i32 });
+            test.equal(count,if target>1i32 { depth+1 } else { depth });
+        }
         ok(())
     })
 }

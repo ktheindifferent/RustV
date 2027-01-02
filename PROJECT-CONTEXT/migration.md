@@ -196,6 +196,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_object.rv` selects full and prefix lookups, validates header
+boundaries, and follows tags and commit trees. The adapter borrows the
+database, retains raw or parsed cache hits and releases each intermediate
+once. Read the private cache offset and derived sizes from the target
+headers. Keep `git_system.rv` linked to the original three object symbols
+under `rustv_system_git`. Test with `python3 tools/contracts.py
+stdlib.git_build stdlib.git_system stdlib.git_exports --sdk-coverage`
+and `python3 tests/sdk/git_layout.py`.
+
 `core/git/git_fetchhead.rv` orders, reads and formats `FETCH_HEAD`
 records. Keep absent URLs distinct from empty ones and return a
 visitor's status before examining the next row. The adapter uses the

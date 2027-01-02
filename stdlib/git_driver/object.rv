@@ -1,0 +1,529 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The object database owns raw bytes. Parsed values share the client's
+// atomic reference count whether or not the cache retains a second owner.
+use super::{allocation,git__allocator,oid,primitives as rv,storage,strings};
+use super::super::buffers::Output;
+use super::super::engine::git_repository;
+use std::cell::Cell;
+use std::ffi::{c_char,c_int,c_void,CStr};
+use std::mem::{offset_of,size_of};
+use std::ptr::{addr_of,null,null_mut};
+use std::sync::{Arc,OnceLock};
+use std::sync::atomic::{AtomicI32,Ordering};
+
+type Id=oid::Oid;
+type Ptr=*mut c_void;
+type Repo=*mut git_repository;
+
+#[repr(C)]
+pub struct Cached {
+    Id oid, i16 kind, u16 flags, usize size, AtomicI32 refcount,
+}
+
+#[repr(C)]
+pub struct Object { Cached cached, Repo repo }
+
+const _: () = {
+    assert!(size_of::<Cached>()==40);
+    assert!(offset_of!(Cached,oid)==0);
+    assert!(offset_of!(Cached,flags)==22);
+    assert!(offset_of!(Cached,size)==24);
+    assert!(offset_of!(Cached,refcount)==32);
+    assert!(size_of::<Object>()==48);
+    assert!(offset_of!(Object,repo)==40);
+};
+
+// This option is set by the client's process-wide settings interface.
+#[no_mangle]
+pub static mut rustv_git_object__strict_input_validation: bool=true;
+
+unsafe extern "C" {
+    // The target knows the full size of each derived object.
+    static rustv_git_object_sizes: [usize;4];
+    // The preceding repository fields are private to the client.
+    static rustv_git_cache_offset: usize;
+    // The repository lends its ODB for the duration of a lookup.
+    fn git_repository_odb__weakptr(*mut Ptr out,Repo repo) -> c_int;
+    // Read the configured minimum abbreviation width.
+    fn git_repository__abbrev_length(*mut c_int out,Repo repo) -> c_int;
+    // Get an owned ODB for a series of prefix probes.
+    fn git_repository_odb(*mut Ptr out,Repo repo) -> c_int;
+    // Release that owned ODB.
+    fn git_odb_free(Ptr db);
+    // Check for one unambiguous match across the backends.
+    fn git_odb_exists_prefix(*mut Id out,Ptr db,*const Id id,usize width) -> c_int;
+    // Compute the ordinary object ID through the existing database codec.
+    fn git_odb__hash(*mut Id out,*const u8 data,usize n,c_int kind,c_int format) -> c_int;
+    // Check an object's kind without loading its body.
+    fn git_odb_read_header(*mut usize len,*mut c_int kind,Ptr db,*const Id id) -> c_int;
+    // Read an owned raw object by full ID.
+    fn git_odb_read(*mut *mut Cached out,Ptr db,*const Id id) -> c_int;
+    // Read an owned raw object by abbreviated ID.
+    fn git_odb_read_prefix(*mut *mut Cached out,Ptr db,*const Id id,usize n) -> c_int;
+    // Release the temporary database value after parsing it.
+    fn git_odb_object_free(*mut Cached value);
+    // A hit retains either a raw or a parsed value.
+    fn git_cache_get_any(Ptr cache,*const Id id) -> *mut Cached;
+    // May substitute a different instance parsed by a concurrent reader.
+    fn git_cache_store_parsed(Ptr cache,*mut Object obj) -> *mut Object;
+    // Runs the destructor only when the last reference is gone.
+    fn git_cached_obj_decref(Ptr value);
+    // Dereference the tree of a commit.
+    fn git_commit_tree(*mut *mut Object out,*const Object commit) -> c_int;
+    // Follow one annotated tag.
+    fn git_tag_target(*mut *mut Object out,*const Object tag) -> c_int;
+    // Look up one owned path entry.
+    fn git_tree_entry_bypath(*mut Ptr out,*const Object tree,*const u8 path) -> c_int;
+    // Read the type implied by the entry's file mode.
+    fn git_tree_entry_type(Ptr entry) -> c_int;
+    // Resolve a tree entry against its repository.
+    fn git_tree_entry_to_object(*mut *mut Object out,Repo repo,Ptr entry) -> c_int;
+    // Release a path entry, including on a type mismatch.
+    fn git_tree_entry_free(Ptr entry);
+    // Keep diagnostics on the same thread as the caller.
+    fn git_error_set_str(c_int class,*const c_char text) -> c_int;
+    // Discard only the ambiguity that caused a longer prefix probe.
+    fn git_error_clear();
+    // Parse the commit from an owned ODB buffer.
+    fn git_commit__parse(*mut Object obj,*mut Cached raw,c_int format) -> c_int;
+    // Parse the commit from caller-owned bytes.
+    fn git_commit__parse_raw(*mut Object obj,*const u8 data,usize n,c_int format) -> c_int;
+    // Destroy the commit and its type-specific fields.
+    fn git_commit__free(*mut Object obj);
+    // Parse the tree from an owned ODB buffer.
+    fn git_tree__parse(*mut Object obj,*mut Cached raw,c_int format) -> c_int;
+    // Parse the tree from caller-owned bytes.
+    fn git_tree__parse_raw(*mut Object obj,*const u8 data,usize n,c_int format) -> c_int;
+    // Destroy the tree and its type-specific fields.
+    fn git_tree__free(*mut Object obj);
+    // Parse the blob from an owned ODB buffer.
+    fn git_blob__parse(*mut Object obj,*mut Cached raw,c_int format) -> c_int;
+    // Parse the blob from caller-owned bytes.
+    fn git_blob__parse_raw(*mut Object obj,*const u8 data,usize n,c_int format) -> c_int;
+    // Destroy the blob and its type-specific fields.
+    fn git_blob__free(*mut Object obj);
+    // Parse the tag from an owned ODB buffer.
+    fn git_tag__parse(*mut Object obj,*mut Cached raw,c_int format) -> c_int;
+    // Parse the tag from caller-owned bytes.
+    fn git_tag__parse_raw(*mut Object obj,*const u8 data,usize n,c_int format) -> c_int;
+    // Destroy the tag and its type-specific fields.
+    fn git_tag__free(*mut Object obj);
+}
+
+// Set the diagnostic and preserve the caller's status code.
+fn failure(c_int class,&[u8] message,c_int status) -> c_int {
+    unsafe { git_error_set_str(class,message.as_ptr().cast()); }
+    status
+}
+
+// Report a type mismatch as a missing object of the requested type.
+fn mismatch() -> c_int {
+    failure(3,b"the requested type does not match the type in the ODB\0",-3)
+}
+
+// Return a stable string even after the originating object is released.
+#[no_mangle]
+pub extern "C" fn rustv_git_object_type2string(c_int kind) -> *const u8 {
+    static NAMES:OnceLock<[Arc<[u8]>;8]> = OnceLock::new();
+    let names=NAMES.get_or_init(|| std::array::from_fn(|i| rv::rv__git_object_label(i as i32)));
+    names.get(kind as usize).unwrap_or(&names[0]).as_ptr()
+}
+
+// This form can also read a name at the front of a longer header.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_stringn2type(*const u8 text,usize n) -> c_int {
+    if text.is_null() { return -1; }
+    rv::rv__git_object_kind(n as u64,|i| unsafe { *text.add(i as usize) as u64 })
+}
+
+// A C name always ends at or before the first mismatching byte.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_string2type(*const u8 text) -> c_int {
+    unsafe { rustv_git_object_stringn2type(text,usize::MAX) }
+}
+
+// Only the four loose kinds have a parser and an allocator.
+#[no_mangle]
+pub extern "C" fn rustv_git_object_typeisloose(c_int kind) -> c_int {
+    rv::rv__git_object_loose(kind) as c_int
+}
+
+// Sizes come from the same target headers as the individual parsers.
+#[no_mangle]
+pub extern "C" fn rustv_git_object__size(c_int kind) -> usize {
+    if !rv::rv__git_object_loose(kind) { return 0; }
+    unsafe { rustv_git_object_sizes[(kind-1) as usize] }
+}
+
+// Only the base fields are shared between the four derived objects.
+unsafe fn allocate(*mut *mut Object out,c_int kind) -> c_int {
+    let n=rustv_git_object__size(kind);
+    if n==0 { return failure(3,b"the requested type is invalid\0",-3); }
+    unsafe {
+        let item=allocation::rustv_git__calloc(1,n).cast::<Object>();
+        if item.is_null() { return -1; }
+        (*item).cached.kind=kind as i16;
+        *out=item;
+    }
+    0
+}
+
+// The cache calls this only after the final decrement. The same cleanup
+// is valid for a partially parsed object with no external references.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object__free(*mut Object item) {
+    if item.is_null() { return; }
+    unsafe {
+        match (*item).cached.kind {
+            1 => git_commit__free(item),
+            2 => git_tree__free(item),
+            3 => git_blob__free(item),
+            4 => git_tag__free(item),
+            _ => (git__allocator.free)(item.cast()),
+        }
+    }
+}
+
+// Raw objects borrow the caller's bytes and never enter the shared cache.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object__from_raw(*mut *mut Object out,*const u8 data,
+    usize n,c_int kind,c_int format) -> c_int {
+    if out.is_null() { return -1; }
+    unsafe {
+        *out=null_mut();
+        let mut item=null_mut();
+        let status=allocate(&mut item,kind);
+        if status<0 { return status; }
+        (*item).cached.flags=2;
+        let hashed=git_odb__hash(&mut (*item).cached.oid,data,n,kind,format);
+        if hashed<0 { (git__allocator.free)(item.cast()); return hashed; }
+        let status=match kind {
+            1 => git_commit__parse_raw(item,data,n,format),
+            2 => git_tree__parse_raw(item,data,n,format),
+            3 => git_blob__parse_raw(item,data,n,format),
+            _ => git_tag__parse_raw(item,data,n,format),
+        };
+        if status<0 { rustv_git_object__free(item); return status; }
+        rustv_git_object_dup(out,item)
+    }
+}
+
+// Initialize without parsing so callers can fill in the derived fields.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object__init_from_odb_object(*mut *mut Object out,
+    Repo repo,*mut Cached raw,c_int requested) -> c_int {
+    if out.is_null() || raw.is_null() { return -1; }
+    unsafe {
+        *out=null_mut();
+        let kind=(*raw).kind as i32;
+        if requested != -2 && requested!=kind { return mismatch(); }
+        let status=allocate(out,kind);
+        if status<0 { return status; }
+        (**out).cached.oid=(*raw).oid;
+        (**out).cached.size=(*raw).size;
+        (**out).repo=repo;
+    }
+    0
+}
+
+// Avoid exposing private lock and map layouts to the compiler.
+unsafe fn cache(Repo repo) -> Ptr {
+    unsafe { repo.cast::<u8>().add(rustv_git_cache_offset).cast() }
+}
+
+// A database parse error is a lookup failure. Raw content checks retain
+// the detailed invalid-data status instead.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object__from_odb_object(*mut *mut Object out,
+    Repo repo,*mut Cached raw,c_int requested) -> c_int {
+    if out.is_null() || repo.is_null() { return -1; }
+    unsafe {
+        let mut item=null_mut();
+        let status=rustv_git_object__init_from_odb_object(&mut item,repo,raw,requested);
+        if status<0 { return status; }
+        let status=match (*raw).kind {
+            1 => git_commit__parse(item,raw,1),
+            2 => git_tree__parse(item,raw,1),
+            3 => git_blob__parse(item,raw,1),
+            _ => git_tag__parse(item,raw,1),
+        };
+        if status<0 { rustv_git_object__free(item); return -1; }
+        *out=git_cache_store_parsed(cache(repo),item);
+    }
+    0
+}
+
+// Build a prefix in fresh storage so a caller may pass a full ID.
+unsafe fn prefix(*const Id id,usize n) -> Id {
+    let mut short=[0;20];
+    rv::rv__git_object_prefix(n as u64,|i| unsafe { (*id)[i as usize] as u64 },
+        |i,x| short[i as usize]=x as u8);
+    short
+}
+
+// Retain a parsed cache hit directly, or transfer exactly one raw handle
+// from either the cache or the backing database to the parser.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_lookup_prefix(*mut *mut Object out,Repo repo,
+    *const Id id,usize n,c_int kind) -> c_int {
+    if out.is_null() || repo.is_null() || id.is_null() { return -1; }
+    let db=Cell::new(null_mut());
+    let raw=Cell::new(null_mut());
+    let code=unsafe {
+        rv::rv__git_object_lookup(n as u64,|| git_repository_odb__weakptr(db.as_ptr(),repo),|| {
+            let entry=git_cache_get_any(cache(repo),id);
+            if entry.is_null() { return 0; }
+            if (*entry).flags==1 {
+                raw.set(entry);
+                return 1;
+            }
+            if kind != -2 && kind!=(*entry).kind as c_int {
+                git_cached_obj_decref(entry.cast());
+                return mismatch();
+            }
+            *out=entry.cast();
+            2
+        },|width| {
+            if width==40 { git_odb_read(raw.as_ptr(),db.get(),id) }
+            else { git_odb_read_prefix(raw.as_ptr(),db.get(),&prefix(id,width as usize),width as usize) }
+        },|| {
+            let status=rustv_git_object__from_odb_object(out,repo,raw.get(),kind);
+            git_odb_object_free(raw.get());
+            status
+        })
+    };
+    if n<4 { return failure(11,b"ambiguous lookup - OID prefix is too short\0",code); }
+    code
+}
+
+// The pinned engine uses twenty-byte IDs for all the repository formats.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_lookup(*mut *mut Object out,Repo repo,
+    *const Id id,c_int kind) -> c_int {
+    unsafe { rustv_git_object_lookup_prefix(out,repo,id,40,kind) }
+}
+
+// Share one immutable object with the cache and all duplicate handles.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_dup(*mut *mut Object out,*mut Object source) -> c_int {
+    if source.is_null() || out.is_null() { return -1; }
+    unsafe {
+        (*source).cached.refcount.fetch_add(1,Ordering::Relaxed);
+        *out=source;
+    }
+    0
+}
+
+// The last decrement may belong to a different repository reader.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_free(*mut Object obj) {
+    if !obj.is_null() { unsafe { git_cached_obj_decref(obj.cast()); } }
+}
+
+// Borrow the cached ID without taking a reference to the mutable count.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_id(*const Object obj) -> *const Id {
+    if obj.is_null() { return null(); }
+    unsafe { addr_of!((*obj).cached.oid) }
+}
+
+// An absent handle has the invalid kind.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_type(*const Object obj) -> c_int {
+    if obj.is_null() { return -1; }
+    unsafe { (*obj).cached.kind as c_int }
+}
+
+// Raw objects have no associated repository.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_owner(*const Object obj) -> Repo {
+    if obj.is_null() { return null_mut(); }
+    unsafe { (*obj).repo }
+}
+
+// Keep the caller's original handle borrowed throughout. Release each
+// owned intermediate as soon as the following step returns.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_peel(*mut *mut Object out,*const Object obj,
+    c_int target) -> c_int {
+    if out.is_null() || obj.is_null() || (target != -2 && !rv::rv__git_object_loose(target)) { return -1; }
+    unsafe {
+        let kind=rustv_git_object_type(obj);
+        let mut held:*mut Object=null_mut();
+        let status=rv::rv__git_object_peel(kind,target,|current| {
+            let source=if held.is_null() { obj } else { held };
+            let mut next=null_mut();
+            let status=if current==1 { git_commit_tree(&mut next,source) }
+                else { git_tag_target(&mut next,source) };
+            rustv_git_object_free(held);
+            held=next;
+            (status,rustv_git_object_type(held))
+        });
+        if status!=0 {
+            rustv_git_object_free(held);
+            let mut hex=[0;41];
+            oid::rustv_git_oid_tostr(hex.as_mut_ptr(),hex.len(),rustv_git_object_id(obj));
+            let name=CStr::from_ptr(rustv_git_object_type2string(target).cast()).to_string_lossy();
+            let id=String::from_utf8_lossy(&hex[..40]);
+            let message=format!("the git_object of id '{id}' can not be successfully peeled into a {name} (git_object_t={target}).\0");
+            return failure(11,message.as_bytes(),status);
+        }
+        if kind==target { return rustv_git_object_dup(out,obj.cast_mut()); }
+        *out=held;
+        0
+    }
+}
+
+// A path is a byte string, including when it appears in a diagnostic.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_lookup_bypath(*mut *mut Object out,
+    *const Object source,*const u8 path,c_int kind) -> c_int {
+    if out.is_null() || path.is_null() { return -1; }
+    unsafe {
+        let mut tree=null_mut();
+        let status=rustv_git_object_peel(&mut tree,source,2);
+        if status<0 { return status; }
+        let mut entry=null_mut();
+        let found=git_tree_entry_bypath(&mut entry,tree,path);
+        let result=if found<0 { found }
+            else if kind != -2 && git_tree_entry_type(entry)!=kind {
+                let mut message=b"object at path '".to_vec();
+                message.extend_from_slice(CStr::from_ptr(path.cast()).to_bytes());
+                message.extend_from_slice(format!("' is not of the asked-for type {kind}\0").as_bytes());
+                failure(11,&message,-12)
+            } else { git_tree_entry_to_object(out,(*source).repo,entry) };
+        git_tree_entry_free(entry);
+        rustv_git_object_free(tree);
+        result
+    }
+}
+
+// Return a unique abbreviation in a caller-owned buffer. A failure
+// discards any previous contents as well as the partial abbreviation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_short_id(*mut Output out,*const Object obj) -> c_int {
+    unsafe {
+        let mut text:Output=std::mem::zeroed();
+        if storage::rustv_git_buf_tostr(&mut text,out)<0 { return -1; }
+        let result=(|| {
+            let repo=rustv_git_object_owner(obj);
+            if repo.is_null() { return -1; }
+            let mut n=0;
+            let status=git_repository__abbrev_length(&mut n,repo);
+            if status<0 { return status; }
+            let mut db=null_mut();
+            let status=git_repository_odb(&mut db,repo);
+            if status<0 { return status; }
+            let id=rustv_git_object_id(obj);
+            let (status,width)=rv::rv__git_object_abbrev(n as u64,|len| {
+                let key=prefix(id,len as usize);
+                let result=git_odb_exists_prefix(null_mut(),db,&key,len as usize);
+                if result == -5 { git_error_clear(); }
+                result
+            });
+            git_odb_free(db);
+            if status!=0 { return status; }
+            let mut hex=[0;40];
+            oid::rustv_git_oid_fmt(hex.as_mut_ptr(),id);
+            if strings::rustv_git_str_put(&mut text,hex.as_ptr(),width as usize)<0 { return -1; }
+            storage::rustv_git_buf_fromstr(out,&mut text)
+        })();
+        strings::rustv_git_str_dispose(&mut text);
+        result
+    }
+}
+
+// Validate references and tree entries with one header read.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object__is_valid(Repo repo,*const Id id,c_int expected) -> bool {
+    unsafe {
+        if !rustv_git_object__strict_input_validation { return true; }
+        let mut db=null_mut();
+        let (mut len,mut kind)=(0,0);
+        if git_repository_odb__weakptr(&mut db,repo)<0 ||
+           git_odb_read_header(&mut len,&mut kind,db,id)<0 { return false; }
+        if expected != -2 && kind!=expected { mismatch(); return false; }
+        true
+    }
+}
+
+// A blob can contain arbitrary bytes. An invalid parse reports a false
+// result while an allocation or database failure remains an error.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object_rawcontent_is_valid(*mut c_int valid,
+    *const u8 data,usize n,c_int kind) -> c_int {
+    if valid.is_null() || data.is_null() { return -1; }
+    unsafe {
+        if kind==3 { *valid=1; return 0; }
+        let mut item=null_mut();
+        let status=rustv_git_object__from_raw(&mut item,data,n,kind,1);
+        rustv_git_object_free(item);
+        if status!=0 && status != -21 { return status; }
+        *valid=(status==0) as c_int;
+        0
+    }
+}
+
+// Names in an object header are fixed width and require a newline.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object__parse_oid_header(*mut Id out,
+    *mut *const u8 cursor,*const u8 end,*const u8 label,c_int format) -> c_int {
+    if cursor.is_null() || label.is_null() { return -1; }
+    unsafe {
+        let start=*cursor;
+        let Some(size)=(end as usize).checked_sub(start as usize) else { return -1; };
+        let n=CStr::from_ptr(label.cast()).to_bytes().len();
+        if !rv::rv__git_object_header(size as u64,n as u64,|i| *label.add(i as usize) as u64,
+                |i| *start.add(i as usize) as u64) ||
+           oid::rustv_git_oid__fromstr(out,start.add(n),format)<0 { return -1; }
+        *cursor=start.add(n+41);
+        0
+    }
+}
+
+// Write one field, its ID and a single newline to the same buffer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_object__write_oid_header(*mut Output buf,
+    *const u8 label,*const Id id) -> c_int {
+    unsafe {
+        let mut hex=[0;40];
+        if oid::rustv_git_oid_fmt(hex.as_mut_ptr(),id)<0 ||
+           strings::rustv_git_str_puts(buf,label)<0 ||
+           strings::rustv_git_str_put(buf,hex.as_ptr(),40)<0 { return -1; }
+        strings::rustv_git_str_putc(buf,10)
+    }
+}
+
+// All four public handle types have the same base layout. Keep the
+// exported names distinct while sharing ownership and type checks.
+macro_rules! typed_handles {
+    ($kind:literal,$lookup:ident,$short:ident,$free:ident,$id:ident,$owner:ident,$dup:ident) => {
+        #[no_mangle]
+        pub unsafe extern "C" fn $lookup(out:*mut *mut Object,repo:Repo,id:*const Id) -> c_int {
+            unsafe { rustv_git_object_lookup(out,repo,id,$kind) }
+        }
+        #[no_mangle]
+        pub unsafe extern "C" fn $short(out:*mut *mut Object,repo:Repo,id:*const Id,n:usize) -> c_int {
+            unsafe { rustv_git_object_lookup_prefix(out,repo,id,n,$kind) }
+        }
+        #[no_mangle]
+        pub unsafe extern "C" fn $free(obj:*mut Object) { unsafe { rustv_git_object_free(obj); } }
+        #[no_mangle]
+        pub unsafe extern "C" fn $id(obj:*const Object) -> *const Id { unsafe { rustv_git_object_id(obj) } }
+        #[no_mangle]
+        pub unsafe extern "C" fn $owner(obj:*const Object) -> Repo { unsafe { rustv_git_object_owner(obj) } }
+        #[no_mangle]
+        pub unsafe extern "C" fn $dup(out:*mut *mut Object,obj:*mut Object) -> c_int {
+            unsafe { rustv_git_object_dup(out,obj) }
+        }
+    };
+}
+typed_handles!(1,rustv_git_commit_lookup,rustv_git_commit_lookup_prefix,rustv_git_commit_free,
+               rustv_git_commit_id,rustv_git_commit_owner,rustv_git_commit_dup);
+typed_handles!(2,rustv_git_tree_lookup,rustv_git_tree_lookup_prefix,rustv_git_tree_free,
+               rustv_git_tree_id,rustv_git_tree_owner,rustv_git_tree_dup);
+typed_handles!(3,rustv_git_blob_lookup,rustv_git_blob_lookup_prefix,rustv_git_blob_free,
+               rustv_git_blob_id,rustv_git_blob_owner,rustv_git_blob_dup);
+typed_handles!(4,rustv_git_tag_lookup,rustv_git_tag_lookup_prefix,rustv_git_tag_free,
+               rustv_git_tag_id,rustv_git_tag_owner,rustv_git_tag_dup);

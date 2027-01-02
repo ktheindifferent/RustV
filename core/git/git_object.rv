@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// Pack deltas have names but cannot be opened as loose objects.
+fn _git_object_loose(i32 kind) -> bool {
+    kind>=1i32 && kind<=4i32
+}
+
+// The ABI returns a borrowed NUL-terminated name, even for unknown types.
+fn _git_object_label(i32 kind) -> bytes {
+    if kind==1i32 { return b"commit\0"; }
+    if kind==2i32 { return b"tree\0"; }
+    if kind==3i32 { return b"blob\0"; }
+    if kind==4i32 { return b"tag\0"; }
+    if kind==6i32 { return b"OFS_DELTA\0"; }
+    if kind==7i32 { return b"REF_DELTA\0"; }
+    b"\0"
+}
+
+// The name must be complete. The same routine reads an unparsed header,
+// so a following space or other byte does not disqualify a match.
+fn _git_object_kind(int size, fn(int) -> int read) -> i32 {
+    if size==0 { return -1i32; }
+    let first=read(0);
+    let kind=if first==99 { 1i32 }
+        else if first==116 { if size>1 && read(1)==97 { 4i32 } else { 2i32 } }
+        else if first==98 { 3i32 }
+        else if first==79 { 6i32 }
+        else if first==82 { 7i32 }
+        else { return -1i32; };
+    let name=_git_object_label(kind);
+    let count=buf.len(name)-1;
+    if size<count { return -1i32; }
+    for i in 1..count {
+        if read(i)!=name[i] { return -1i32; }
+    }
+    kind
+}
+
+// Generate the binary key used for an abbreviated lookup. A dangling
+// high nibble must never expose the following digit to a backend.
+fn _git_object_prefix(int width, fn(int) -> int read, mut fn(int,int) -> unit write) -> unit {
+    let n=if width>40 { 40 } else { width };
+    for i in 0..20 {
+        if i*2>=n { write(i,0); }
+        else if i*2+1==n { write(i,read(i)&240); }
+        else { write(i,read(i)); }
+    }
+}
+
+// Look in the cache only for a complete ID. A shorter key must be unique
+// across every object database, including those absent from the cache.
+// The cache reports 0 for a miss, 1 for raw bytes and 2 for a parsed value.
+fn _git_object_lookup(int width, mut fn() -> i32 open, mut fn() -> i32 cached,
+                      mut fn(int) -> i32 fetch, mut fn() -> i32 parse) -> i32 {
+    if width<4 { return -5i32; }
+    let status=open();
+    if status<0i32 { return status; }
+    if width>=40 {
+        let entry=cached();
+        if entry<0i32 { return entry; }
+        if entry==2i32 { return 0i32; }
+        if entry==1i32 { return parse(); }
+    }
+    let code=fetch(if width>40 { 40 } else { width });
+    if code<0i32 { return code; }
+    parse()
+}
+
+// Increase the displayed prefix only on ambiguity. A unique forty-digit
+// name is the ID itself and needs no final database query.
+fn _git_object_abbrev(int minimum, mut fn(int) -> i32 probe) -> (i32,int) {
+    let mut width=minimum;
+    while width<40 {
+        let status=probe(width);
+        if status != -5i32 { return (status,width); }
+        width+=1;
+    }
+    (0i32,40)
+}
+
+// Resolve tags through any number of intermediate tags. An untyped
+// request stops at the first *change* of kind. Only a commit can yield
+// its tree. Keep an invalid initial request distinct from a dead end.
+fn _git_object_peel(i32 initial, i32 target, mut fn(i32) -> (i32,i32) step) -> i32 {
+    if initial==target { return 0i32; }
+    if initial!=4i32 && (initial!=1i32 || (target!=2i32 && target != -2i32)) {
+        return -12i32;
+    }
+    let mut current=initial;
+    loop {
+        if current==2i32 || current==3i32 { return -19i32; }
+        if current!=1i32 && current!=4i32 { return -12i32; }
+        let (status,kind)=step(current);
+        if status!=0i32 { return status; }
+        if kind==target || (target == -2i32 && kind!=initial) { return 0i32; }
+        current=kind;
+    }
+}
+
+// Check the field and the newline before invoking the shared ID decoder.
+// A failed read leaves the caller's cursor at the beginning of the field.
+fn _git_object_header(int size, int field, fn(int) -> int label, fn(int) -> int read) -> bool {
+    if size<41 || field>size-41 { return false; }
+    for i in 0..field {
+        if read(i)!=label(i) { return false; }
+    }
+    read(field+40)==10
+}

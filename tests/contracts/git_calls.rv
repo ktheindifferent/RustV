@@ -1777,6 +1777,192 @@ unsafe fn check_fetchhead(*mut git_repository repo) {
     }
 }
 
+// Write an object chain without touching refs. Exercise the cache and
+// database, then release the original handle before reading its duplicate.
+unsafe fn check_object_lookup(*mut git_repository repo) {
+    type Handle=*mut c_void;
+    extern "C" {
+        fn git_repository_odb(*mut Handle out,*mut git_repository repo) -> c_int;
+        fn git_odb_write(*mut Oid out,Handle db,*const u8 data,usize size,c_int kind) -> c_int;
+        fn git_odb_free(Handle db);
+        fn rustv_git_object_lookup(*mut Handle out,*mut git_repository repo,*const Oid id,c_int kind) -> c_int;
+        fn rustv_git_object_lookup_prefix(*mut Handle out,*mut git_repository repo,*const Oid id,usize n,c_int kind) -> c_int;
+        fn rustv_git_object_lookup_bypath(*mut Handle out,Handle obj,*const u8 path,c_int kind) -> c_int;
+        fn rustv_git_object_free(Handle obj);
+        fn rustv_git_object_type(Handle obj) -> c_int;
+        fn rustv_git_object_id(Handle obj) -> *const Oid;
+        fn rustv_git_object_type2string(c_int kind) -> *const u8;
+        fn rustv_git_object_string2type(*const u8 name) -> c_int;
+        fn rustv_git_object_stringn2type(*const u8 name,usize n) -> c_int;
+        fn rustv_git_object_typeisloose(c_int kind) -> c_int;
+        fn rustv_git_object__size(c_int kind) -> usize;
+        fn rustv_git_object_peel(*mut Handle out,Handle obj,c_int kind) -> c_int;
+        fn rustv_git_object_short_id(*mut StringBuf out,Handle obj) -> c_int;
+        fn rustv_git_object__is_valid(*mut git_repository repo,*const Oid id,c_int kind) -> bool;
+        fn rustv_git_object_rawcontent_is_valid(*mut c_int valid,*const u8 data,usize n,c_int kind) -> c_int;
+        fn rustv_git_object__parse_oid_header(*mut Oid id,*mut *const u8 cursor,*const u8 end,
+                                              *const u8 label,c_int format) -> c_int;
+        fn rustv_git_object__write_oid_header(*mut StringBuf buf,*const u8 label,*const Oid id) -> c_int;
+        fn rustv_git_commit_lookup(*mut Handle out,*mut git_repository repo,*const Oid id) -> c_int;
+        fn rustv_git_commit_lookup_prefix(*mut Handle out,*mut git_repository repo,*const Oid id,usize n) -> c_int;
+        fn rustv_git_commit_free(Handle obj);
+        fn rustv_git_commit_id(Handle obj) -> *const Oid;
+        fn rustv_git_commit_owner(Handle obj) -> *mut git_repository;
+        fn rustv_git_commit_dup(*mut Handle out,Handle obj) -> c_int;
+        fn rustv_git_tree_lookup(*mut Handle out,*mut git_repository repo,*const Oid id) -> c_int;
+        fn rustv_git_tree_lookup_prefix(*mut Handle out,*mut git_repository repo,*const Oid id,usize n) -> c_int;
+        fn rustv_git_tree_free(Handle obj);
+        fn rustv_git_tree_id(Handle obj) -> *const Oid;
+        fn rustv_git_tree_owner(Handle obj) -> *mut git_repository;
+        fn rustv_git_tree_dup(*mut Handle out,Handle obj) -> c_int;
+        fn rustv_git_blob_lookup(*mut Handle out,*mut git_repository repo,*const Oid id) -> c_int;
+        fn rustv_git_blob_lookup_prefix(*mut Handle out,*mut git_repository repo,*const Oid id,usize n) -> c_int;
+        fn rustv_git_blob_free(Handle obj);
+        fn rustv_git_blob_id(Handle obj) -> *const Oid;
+        fn rustv_git_blob_owner(Handle obj) -> *mut git_repository;
+        fn rustv_git_blob_dup(*mut Handle out,Handle obj) -> c_int;
+        fn rustv_git_tag_lookup(*mut Handle out,*mut git_repository repo,*const Oid id) -> c_int;
+        fn rustv_git_tag_lookup_prefix(*mut Handle out,*mut git_repository repo,*const Oid id,usize n) -> c_int;
+        fn rustv_git_tag_free(Handle obj);
+        fn rustv_git_tag_id(Handle obj) -> *const Oid;
+        fn rustv_git_tag_owner(Handle obj) -> *mut git_repository;
+        fn rustv_git_tag_dup(*mut Handle out,Handle obj) -> c_int;
+    }
+    unsafe {
+        let mut db=null_mut();
+        assert_eq!(git_repository_odb(&mut db,repo),0);
+        let mut valid=0;
+        let write=|data:&[u8],kind| {
+            let mut id=[0;20];
+            let mut ok=0;
+            assert_eq!(rustv_git_object_rawcontent_is_valid(&mut ok,data.as_ptr(),data.len(),kind),0);
+            assert_eq!(ok,1);
+            assert_eq!(git_odb_write(&mut id,db,data.as_ptr(),data.len(),kind),0);
+            id
+        };
+        let hex=|id:&Oid| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let blob=write(b"file\n",3);
+        let mut entry=b"100644 sample\0".to_vec();
+        entry.extend_from_slice(&blob);
+        let tree=write(&entry,2);
+        let who="RustV <author@example.invalid> 100 +0000";
+        let data=format!("tree {}\nauthor {who}\ncommitter {who}\n\nlookup\n",hex(&tree));
+        let commit=write(data.as_bytes(),1);
+        let tagged=|id,kind| {
+            let tag=format!("object {}\ntype {kind}\ntag label\ntagger {who}\n\nmessage\n",hex(id));
+            write(tag.as_bytes(),4)
+        };
+        let one=tagged(&commit,"commit");
+        let two=tagged(&one,"tag");
+        git_odb_free(db);
+        assert_eq!(rustv_git_object_rawcontent_is_valid(&mut valid,b".".as_ptr(),1,1),0);
+        assert_eq!(valid,0);
+        git_error_clear();
+        let mut short:StringBuf=std::mem::zeroed();
+        let mut v=null_mut();
+        assert_eq!(rustv_git_object_lookup_prefix(&mut v,repo,&commit,3,1),-5);
+        assert_eq!((*git_error_last()).klass,11);
+        git_error_clear();
+        for (id,kind) in [(commit,1),(tree,2),(blob,3),(two,4)] {
+            let key=rustv_git_object_type2string(kind);
+            let size=CStr::from_ptr(key.cast()).to_bytes().len();
+            assert_eq!(rustv_git_object_string2type(key),kind);
+            assert_eq!(rustv_git_object_stringn2type(key,size-1),-1);
+            assert_eq!(rustv_git_object_typeisloose(kind),1);
+            assert!(rustv_git_object__size(kind)>=48);
+            assert!(rustv_git_object__is_valid(repo,&id,kind));
+            assert!(!rustv_git_object__is_valid(repo,&id,5-kind));
+            git_error_clear();
+            let mut copy=null_mut();
+            let mut partial=null_mut();
+            // Use an odd number of digits, ignoring the low nibble.
+            let mut prefix=id;
+            prefix[7]^=15;
+            match kind {
+                1 => {
+                    assert_eq!(rustv_git_commit_lookup(&mut v,repo,&id),0);
+                    assert_eq!(rustv_git_commit_lookup_prefix(&mut partial,repo,&prefix,15),0);
+                    assert_eq!(*rustv_git_commit_id(partial),id);
+                    assert_eq!(rustv_git_commit_owner(v),repo);
+                    assert_eq!(rustv_git_commit_dup(&mut copy,v),0);
+                    rustv_git_commit_free(v);
+                    rustv_git_commit_free(partial);
+                }
+                2 => {
+                    assert_eq!(rustv_git_tree_lookup(&mut v,repo,&id),0);
+                    assert_eq!(rustv_git_tree_lookup_prefix(&mut partial,repo,&prefix,15),0);
+                    assert_eq!(*rustv_git_tree_id(partial),id);
+                    assert_eq!(rustv_git_tree_owner(v),repo);
+                    assert_eq!(rustv_git_tree_dup(&mut copy,v),0);
+                    rustv_git_tree_free(v);
+                    rustv_git_tree_free(partial);
+                }
+                3 => {
+                    assert_eq!(rustv_git_blob_lookup(&mut v,repo,&id),0);
+                    assert_eq!(rustv_git_blob_lookup_prefix(&mut partial,repo,&prefix,15),0);
+                    assert_eq!(*rustv_git_blob_id(partial),id);
+                    assert_eq!(rustv_git_blob_owner(v),repo);
+                    assert_eq!(rustv_git_blob_dup(&mut copy,v),0);
+                    rustv_git_blob_free(v);
+                    rustv_git_blob_free(partial);
+                }
+                _ => {
+                    assert_eq!(rustv_git_tag_lookup(&mut v,repo,&id),0);
+                    assert_eq!(rustv_git_tag_lookup_prefix(&mut partial,repo,&prefix,15),0);
+                    assert_eq!(*rustv_git_tag_id(partial),id);
+                    assert_eq!(rustv_git_tag_owner(v),repo);
+                    assert_eq!(rustv_git_tag_dup(&mut copy,v),0);
+                    rustv_git_tag_free(v);
+                    rustv_git_tag_free(partial);
+                }
+            }
+            assert_eq!(*rustv_git_object_id(copy),id);
+            assert_eq!(rustv_git_object_type(copy),kind);
+            assert_eq!(rustv_git_object_short_id(&mut short,copy),0);
+            assert!((4..=40).contains(&short.size));
+            assert_eq!(std::slice::from_raw_parts(short.data,short.size),&hex(&id).as_bytes()[..short.size]);
+            let mut bad=null_mut();
+            assert_eq!(rustv_git_object_lookup(&mut bad,repo,&id,5-kind),-3);
+            assert_eq!((*git_error_last()).klass,3);
+            git_error_clear();
+            rustv_git_object_free(copy);
+        }
+        rustv_git_buf_dispose(&mut short);
+        assert_eq!(rustv_git_object_lookup(&mut v,repo,&two,-2),0);
+        let mut out=null_mut();
+        for (kind,id) in [(-2,commit),(1,commit),(2,tree),(4,two)] {
+            assert_eq!(rustv_git_object_peel(&mut out,v,kind),0);
+            assert_eq!(*rustv_git_object_id(out),id);
+            rustv_git_object_free(out);
+        }
+        assert_eq!(rustv_git_object_peel(&mut out,v,3),-19);
+        git_error_clear();
+        let name=b"sample\0".as_ptr();
+        assert_eq!(rustv_git_object_lookup_bypath(&mut out,v,name,3),0);
+        assert_eq!(*rustv_git_object_id(out),blob);
+        let mut miss=null_mut();
+        assert_eq!(rustv_git_object_peel(&mut miss,out,1),-12);
+        git_error_clear();
+        rustv_git_object_free(out);
+        assert_eq!(rustv_git_object_lookup_bypath(&mut miss,v,name,1),-12);
+        git_error_clear();
+        rustv_git_object_free(v);
+        let mut header:StringBuf=std::mem::zeroed();
+        let label=b"tree \0".as_ptr();
+        assert_eq!(rustv_git_object__write_oid_header(&mut header,label,&tree),0);
+        assert_eq!(header.size,46);
+        let mut cursor=header.data as *const u8;
+        let end=cursor.add(header.size);
+        let mut id=[0;20];
+        assert_eq!(rustv_git_object__parse_oid_header(&mut id,&mut cursor,end.sub(1),label,1),-1);
+        assert_eq!(cursor,header.data);
+        assert_eq!(rustv_git_object__parse_oid_header(&mut id,&mut cursor,end,label,1),0);
+        assert_eq!(cursor,end);
+        assert_eq!(id,tree);
+        rustv_git_str_dispose(&mut header);
+    }
+}
+
 unsafe fn check_values(&CStr dest) {
     unsafe {
         check_proxy_options();
@@ -1817,6 +2003,7 @@ unsafe fn check_worktree(*mut git_repository repo, &CStr dest) {
         check_reflog(repo);
         check_refdb(repo);
         check_fetchhead(repo);
+        check_object_lookup(repo);
         check_history(repo);
         check_mailmap(repo,dest);
         check_ident(repo);

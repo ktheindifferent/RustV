@@ -103,6 +103,10 @@ def main():
         node += declaration(util / "net.h", "typedef struct git_net_url {", "} git_net_url;")
         node += "typedef git_fetchhead_ref FetchHead;\ntypedef git_net_url NetUrl;\n"
         source += (ROOT / "stdlib/git_driver/fetchhead.rv").read_text(encoding="utf-8")
+        node += declaration(private.with_name("cache.h"), "typedef struct {\n\tgit_oid", "} git_cached_obj;")
+        node += declaration(private.with_name("object.h"), "struct git_object {", "\n};")
+        node += "typedef git_cached_obj Cached;\ntypedef git_object Object;\n"
+        source += (ROOT / "stdlib/git_driver/object.rv").read_text(encoding="utf-8")
 
 
 

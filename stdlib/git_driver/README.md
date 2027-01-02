@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Object lookup](../../core/git/git_object.rv) searches the cache for full
+IDs and the object databases for unique prefixes. Resolving nested tags
+stops at the requested kind or at a change of kind for an untyped request.
+The [object adapter](object.rv) retains cached objects through the client's
+reference counts. Each kind still has its own parser in the pinned client.
+
 [Fetch records](../../core/git/git_fetchhead.rv) retain raw reference
 names, branch and tag labels, and the merge flag in `FETCH_HEAD`.
 The [adapter](fetchhead.rv) removes URL user information and appends
