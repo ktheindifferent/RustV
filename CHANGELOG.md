@@ -619,7 +619,7 @@
 
 - The compiler uses the standard library’s Unix open flags for bundle inputs and pinned resource directories. The bootstrap also selects the correct nonblocking flag on RTEMS and Vita.
 - Test Lab now validates shared compression code once per source function and keeps separate coverage for the native and exported entry points. This fixes rejected kernel reports when both use the same implementation.
-- On macOS the compiler’s linking test now uses a valid UTF-8 directory name. The repository fixtures check scripted Darwin metrics, desktop helpers, login records and Linux watch removal on either Unix build host.
+- The compiler and SDK tests now handle macOS filesystems that reject non-UTF-8 directory names. The repository fixtures check scripted Darwin metrics, desktop helpers, login records and Linux watch removal on either Unix build host.
 - Test Lab's catalog recognizes the resampling enlargement checks without treating the `Region` constructor as a reviewed function. Generated checks also compare larger input crops with nonzero origins against the full source for every filter.
 - The native Lantern gamepad test builds again with input method support and checks that previews stay disabled by default.
 - Classic HDF5 files can have trailing padding and the Fletcher32 byte order used by little-endian writers before 1.6.3. The reader confines all reads to the declared extent.
