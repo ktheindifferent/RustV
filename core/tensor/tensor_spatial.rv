@@ -401,10 +401,18 @@ fn _prepare3x3(list<f32> samples, int height, int width, int channels, int borde
     let stride = width*channels;
     let pitch = (width+2*border+3)*channels;
     let extra = [0.0;pitch-stride];
-    let mut padded = [0.0;border*(pitch+channels)];
+    // Reserve the finished rectangle before copying rows. Seed the
+    // first sample so list_extend keeps the allocation even when
+    // there is no leading border and the prefix is empty.
+    let mut padded = [0.0;(height+2*border)*pitch];
+    list_truncate(padded,border*(pitch+channels));
+    push(padded,samples[0]);
+    let mut start = 1;
     for row in 0..height {
-        list_extend(padded,samples[row*stride..(row+1)*stride]);
+        let end = (row+1)*stride;
+        list_extend(padded,samples[start..end]);
         list_extend(padded,extra);
+        start = end;
     }
     list_extend(padded,[0.0;border*(pitch-channels)]);
     ok(Image3x3(height+2*border-2,width+2*border-2,channels,padded,border==0))
