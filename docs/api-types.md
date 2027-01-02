@@ -1375,6 +1375,48 @@ Totals for the reachable files and directories, including the root. `bytes_used`
 
 `int files` · `int directories` · `int bytes_used` · `int allocated` · `int free` · `int bad` · `int lost`
 
+### `mov.Atom`
+
+A [movie atom](api/mov.md) with a four-byte code and the half-open file range of its payload.
+
+`bytes kind` · `int start` · `int end`
+
+### `mov.Sample`
+
+The absolute file position and size of one [picture or block of audio](api/mov.md).
+
+`int offset` · `int size`
+
+### `mov.Video`
+
+The picture format and rational frame rate of a [movie](api/mov.md).
+
+`text codec` · `int width` · `int height` · `int rate` · `int scale`
+
+### `mov.Pcm`
+
+A [movie audio format](api/mov.md) with interleaved integer samples.
+
+`int rate` · `int channels` · `int bits` · `bool big`
+
+### `mov.Movie`
+
+The formats and file ranges of the selected [movie tracks](api/mov.md).
+
+`mov.Video video` · `list<mov.Sample> frames` · `option<mov.Pcm> audio` · `list<mov.Sample> sound`
+
+### `mov.Chunk`
+
+The kind and size of one planned [movie payload](api/mov.md).
+
+`text kind` · `int size`
+
+### `mov.Envelope`
+
+The buffers to write before and after the [movie payloads](api/mov.md).
+
+`bytes header` · `bytes index`
+
 ### `avi.Video`
 
 A [video stream](api/avi.md) with a rational frame rate and an image codec. Uncompressed RGB codecs include the bit depth and row order. [YUV codecs](api/avi.md#store-yuv-packets) identify the sample arrangement.

@@ -54,6 +54,12 @@ for stage comparisons so public type aliases are emitted as in the SDK.
   `devicetree`, `multiboot`, `tar`, `psf`, `packet` and ELF symbolization.
   Verify API examples and the `tween` curves with the [build checks](verification.md).
 
+## QuickTime and MP4
+
+The [movie module](../core/mov/mov.rv) locates independent pictures and optional PCM in a single media extent. Separate atom inspection, metadata indexing and the in-memory convenience call so large files can stay on disk. Keep file access, media decoding and conversion in the caller. Preserve the sample clock and reject unsupported timeline edits and transforms.
+
+Run `python3 tools/contracts.py stdlib.mov --stage 2 --cases 256 --sdk-coverage`. The [contracts](../tests/contracts/stdlib/mov.rv) include an independent RGB fixture, wide offsets without payload allocation, malformed tables and self-contained MOV and MP4 output.
+
 ## Classic AVI
 
 The [AVI module](../core/avi/avi.rv) works on file prefixes, packet headers and payload sizes. Keep file I/O in the caller so a writer can spool encoded chunks once. The four-byte `movi` tag counts towards the list length and index offsets. The pad after odd-sized payloads counts towards the following offset and is excluded from the stored payload length. For fixed-size video streams, accept only one sample per nonempty packet; null packets remain repeats. Reject CorePNG `PNG1`, whose delta frames break the independent image contract. Write legacy PCM only for mono or stereo at 8 or 16 bits without extra precision or speaker fields.

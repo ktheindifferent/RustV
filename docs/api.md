@@ -215,6 +215,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 ### Graphics and sound
 
 - [`audio` · Play a WAV file](api/audio.md)
+- [`mov` · Read and write independent MOV and MP4 frames](api/mov.md)
 - [`avi` · Read and write AVI packets](api/avi.md)
 - [`color` · Build, compare and display palettes](api/color.md)
 - [`dsp` · Filter audio and sensor readings](api/dsp.md)

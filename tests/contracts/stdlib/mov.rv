@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std mov;
+use std bytes;
+use std compression;
+use std encoding;
+use std test;
+
+// FFmpeg testsrc with two 3 by 2 RGB frames at 2 fps. The rows
+// are each padded to ten bytes and both samples share one chunk.
+fn rgb_movie() -> result<bytes> {
+    compression.gunzip(encoding.decode64(text_join([
+        "H4sIAAAAAAAAA31RsU7DMBC9JAwIisSQoUOGDBlbiU/ogKoMIHViYjF1okS1m2CbVLCQX2Hgzxj4",
+        "i3C2k8ZtUU8+3bvz3XvxBQDCXL3XryqOAXywES53Jc0w3nFKFMbOejfCsdZqb03qf/GqahAw3hQU",
+        "Diz4Ne6BPqN5h13H+QLOmo9nrgTZIH5WG6MZnLJp7fM6/+oGVgEtyaiSGKOMSTVO9Lxm1vvmtCQI",
+        "Yk6P374w/mnWBvOCMqEBL5ho7J73NnnCQpWSLWUZNnkrXm5zrIcNN6TuZ84GIopEb4LFLtH1PVFk",
+        "zwMJtTwRFVnuPHnSz2n8I9ULw9hKJanTUwuyi50clsvHlU0v9JJ8SBGmQ8fNA2nWMc7ot1VwatNO",
+        "L+IqLzNm6G5rIuueW/tUKrPsQQ9/gZGP8LvWTr2/MzHEu4/+LuzrWFtXTn/yBz7DWbTtAgAA"
+    ],""))?,749)
+}
+
+fn test_mov_read() -> result<unit> {
+    let file = rgb_movie()?;
+    let movie = mov.parse(file,true)?;
+    test.equal(movie.video,mov.Video("rgb24",3,2,16384,8192));
+    test.equal(list_len(movie.frames),2);
+    test.equal((movie.frames[0].offset,movie.frames[1].offset,movie.frames[1].size),(36,56,20));
+    test.expect(is_none(movie.audio),"video only");
+    let media = mov.atom(file[28..36],28,749)?;
+    test.equal((media.kind,media.start,media.end),(b"mdat",36,76));
+    test.equal(mov.index(file[76..],media.start,media.end,true)?,movie);
+    let end = mov.atom(hex"000000006d646174",91,170)?;
+    test.equal((end.start,end.end),(99,170));
+    trials(|seed| {
+        test.expect(is_err(mov.parse(file[..seed%749],true)),"truncated movie");
+        let offset = seed%28;
+        test.expect(is_err(mov.index(file[76..],37+offset,76,false)),"bad lower bound");
+        test.expect(is_err(mov.index(file[76..],36,75-offset,false)),"bad upper bound");
+        ok(())
+    })
+}
+
+fn test_mov_write() -> result<unit> {
+    trials(|seed| {
+        let bits = [8,16,24,32][seed%4];
+        let channels = 1+(seed>>2)%2;
+        let pcm = mov.Pcm(44100,channels,bits,bits>8 && (seed&8)!=0);
+        let block = bits/8*channels;
+        let codec = ["mjpeg","png","argb","uyvy","yuy2","rgb24"][seed%6];
+        let video = mov.Video(codec,6,3,30000,1001);
+        let a = [7,5,72,36,36,54][seed%6];
+        let b = if seed%6<2 { 1+seed%50 } else { a };
+        let n = block*(1+seed%5);
+        let chunks = [
+            mov.Chunk("audio",n),mov.Chunk("video",a),
+            mov.Chunk("audio",3*block),mov.Chunk("audio",3*block),mov.Chunk("video",b)
+        ];
+        let wrap = mov.envelope("mov",video,some(pcm),chunks)?;
+        let base = bytes.len(wrap.header);
+        let size = a+b+n+6*block;
+        let file = bytes.join([wrap.header,bytes.zeroed(size),wrap.index],b"");
+        let movie = mov.parse(file,true)?;
+        test.equal(movie,mov.index(wrap.index,base,base+size,true)?);
+        test.equal(movie.video,video);
+        test.equal(movie.audio,some(pcm));
+        test.equal(list_len(movie.frames),2);
+        test.equal(list_len(movie.sound),3);
+        test.equal((movie.frames[0].offset,movie.frames[1].offset),(base+n,base+size-b));
+        test.equal((movie.sound[0].offset,movie.sound[2].offset),(base,base+n+a+3*block));
+        test.equal((movie.sound[0].size,movie.sound[1].size),(n,3*block));
+        let silent = mov.parse(file,false)?;
+        test.equal(silent.frames,movie.frames);
+        test.expect(is_none(silent.audio) && list_len(silent.sound)==0,"omit audio");
+        let track = mov.Video(["mjpeg","png"][seed%2],7,5,24,1);
+        let mp4 = mov.envelope("mp4",track,none(),[mov.Chunk("video",a)])?;
+        let indexed = mov.parse(bytes.join([mp4.header,bytes.zeroed(a),mp4.index],b""),true)?;
+        test.equal(indexed.video,track);
+        test.equal(indexed.frames[0].size,a);
+        ok(())
+    })
+}
+
+// Exercise co64 offsets, an extended mdat size and a version 1
+// media clock without allocating or reading any of the payload.
+fn test_mov_wide() -> result<unit> {
+    let video = mov.Video("mjpeg",2,3,4000000000,1000000000);
+    trials(|seed| {
+        let n = 17+seed%10;
+        let size = 268435456;
+        let chunks = [for i in 0..n { mov.Chunk("video",size) }];
+        let wrap = mov.envelope("mov",video,none(),chunks)?;
+        let at = bytes.len(wrap.header)-16;
+        let end = at+16+n*size;
+        let media = mov.atom(wrap.header[at..],at,end)?;
+        test.equal((media.start,media.end),(at+16,end));
+        let file = mov.index(wrap.index,media.start,end,false)?;
+        test.equal(file.video,video);
+        test.equal(list_len(file.frames),n);
+        test.equal(file.frames[n-1].offset,end-size);
+        test.expect(is_err(mov.atom(wrap.header[at..],at,end-1)),"truncated wide mdat");
+        ok(())
+    })
+}
+
+fn test_mov_rgb() -> result<unit> {
+    let video = mov.Video("rgb24",1,2,25,1);
+    let alpha = mov.Video("argb",1,2,25,1);
+    let rgba = hex"123456ffabcdef80";
+    test.equal(mov.encode_rgb(alpha,rgba)?,hex"ff12345680abcdef");
+    test.equal(mov.decode_rgb(video,hex"123456feabcdef99")?,hex"123456ffabcdefff");
+    test.expect(is_err(mov.encode_rgb(video,rgba)),"RGB24 must be opaque");
+    test.expect(is_err(mov.decode_rgb(alpha,rgba[..7])),"short ARGB");
+    test.expect(is_err(mov.encode_rgb(video,rgba[..7])),"short RGBA");
+    trials(|seed| {
+        let w = seed%31+1;
+        let h = (seed>>5)%13+1;
+        let argb = (seed&2)!=0;
+        let codec = if argb { "argb" } else { "rgb24" };
+        let v = mov.Video(codec,w,h,25,1);
+        let mut colors = bytes.zeroed(4*w*h);
+        for i in 0..w*h {
+            colors[4*i] = (seed+i)&255;
+            colors[4*i+1] = (i*17)&255;
+            colors[4*i+2] = (seed>>8)&255;
+            colors[4*i+3] = if argb { (i*7)&255 } else { 255 };
+        }
+        let data = mov.encode_rgb(v,colors)?;
+        if !argb && w%2==1 {
+            let stride = 3*w+1;
+            for y in 0..h { test.equal(data[(y+1)*stride-1],0); }
+        }
+        test.equal(mov.decode_rgb(v,data)?,colors);
+        ok(())
+    })
+}
+
+fn test_mov_limits() -> result<unit> {
+    let video = mov.Video("mjpeg",2,3,2,1);
+    let frame = mov.Chunk("video",3);
+    let pcm = some(mov.Pcm(48000,2,16,false));
+    for bad in [mov.Video("rgb24",1,1,2,1),mov.Video("uyvy",1,2,2,1),
+                mov.Video("png",0,2,2,1),mov.Video("png",1,2,0,1),mov.Video("other",2,3,2,1)] {
+        test.expect(is_err(mov.envelope("mov",bad,none(),[frame])),"invalid movie or wrong frame size");
+    }
+    for bad in [mov.Chunk("other",1),mov.Chunk("video",0),mov.Chunk("video",268435457),
+                mov.Chunk("audio",3)] {
+        test.expect(is_err(mov.envelope("mov",video,pcm,[frame,bad])),"invalid packet");
+    }
+    test.expect(is_err(mov.envelope("mov",video,pcm,[frame])),"missing audio");
+    test.expect(is_err(mov.envelope("mp4",video,pcm,[frame,mov.Chunk("audio",4)])),"PCM in MP4");
+    test.expect(is_err(mov.envelope("mp4",mov.Video("argb",1,1,2,1),none(),
+        [mov.Chunk("video",4)])),"unsupported MP4 codec");
+    test.expect(is_err(mov.envelope("avi",video,none(),[frame])),"invalid movie container");
+    for bad in [b"",hex"000000046d646174",hex"000000016d646174",hex"000000016d646174ffffffffffffffff"] {
+        test.expect(is_err(mov.atom(bad,8,100)),"invalid atom");
+    }
+    let wrap = mov.envelope("mov",video,pcm,[frame,mov.Chunk("audio",4),frame])?;
+    let start = bytes.len(wrap.header);
+    let index = wrap.index;
+    // Check the sample clock, playback matrix, whole-track duration, data
+    // reference, sample sizes, sample-to-chunk runs and media offsets.
+    for (tag,delta) in [(b"mvhd",19),(b"mvhd",40),(b"tkhd",27),(b"url ",7),
+                        (b"stts",19),(b"stsc",19),(b"stsz",18),(b"stco",15)] {
+        let some(pos) = bytes.find(index,tag) else { return err("missing table"); };
+        let mut changed = index;
+        changed[pos+delta] = changed[pos+delta]^1;
+        test.expect(is_err(mov.index(changed,start,start+10,true)),"inconsistent table");
+    }
+    trials(|seed| {
+        let mut changed = index;
+        let pos = [0,8,116][seed%3];
+        changed[pos] = 128+seed%128;
+        test.expect(is_err(mov.index(changed,start,start+10,true)),"oversized atom");
+        ok(())
+    })
+}

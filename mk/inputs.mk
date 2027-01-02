@@ -97,6 +97,7 @@ COMPILER_SOURCES += core/arduino/arduino.rv core/arduino/arduino_records.rv core
 COMPILER_SOURCES += core/firmware/firmware.rv
 COMPILER_SOURCES += core/source/source.rv
 COMPILER_SOURCES += core/modbus/modbus.rv core/modbus/modbus_gateway.rv
+COMPILER_SOURCES += core/mov/mov.rv
 COMPILER_SOURCES += core/mqtt/mqtt.rv
 COMPILER_SOURCES += core/wire/wire.rv
 COMPILER_SOURCES += core/devices/devices.rv
@@ -212,7 +213,7 @@ IMPORT_INPUTS += $(LIBRARY_CODEC) bootstrap/values/host_sha256_stream.rs
 CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff avi bigdecimal binary buffer calendar case cbor cli collections crc cron \
     crypto csv_file cuid datagrid db decimal devices devicetree diff disk docopt dotenv dsp editing elf encoding \
     env error_context fat firmware forms fs fs_stream fuzzy geo git_exchange glob graph grid hdf5 history html http http_client \
-    http_stream humanize ids initrd io iter json json_records layout log math matrix modbus mqtt mssql multiboot \
+    http_stream humanize ids initrd io iter json json_records layout log math matrix modbus mov mqtt mssql multiboot \
     multipart music mysql navigation net neural numeric object_id option packed packet parallel parquet pcm pe \
     physics plot postgres psf random random_native ranges regex resample result safetensors semver sensors seq \
     sketch source sse stats stats_table streams strokes syntax_tree tar task tensor terminal test time tokenizer \

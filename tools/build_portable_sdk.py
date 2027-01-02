@@ -35,7 +35,7 @@ CORE_MODULES = (
     "elf", "encoding", "env", "error_context", "fat", "firmware", "forms", "fs", "fs_stream",
     "fuzzy", "geo", "git_exchange", "glob", "graph", "grid", "hdf5", "history", "html", "http_client", "http_stream",
     "humanize", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "log", "math",
-    "matrix", "modbus", "mqtt", "multiboot", "multipart", "music", "mysql", "navigation", "net",
+    "matrix", "modbus", "mov", "mqtt", "multiboot", "multipart", "music", "mysql", "navigation", "net",
     "neural", "numeric", "object_id", "option", "packed", "packet", "parallel", "parquet", "pcm",
     "pe", "physics", "plot", "postgres", "psf", "random", "random_native", "ranges", "regex",
     "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse",
