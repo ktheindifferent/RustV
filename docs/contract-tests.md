@@ -62,7 +62,9 @@ build/contracts/test-lab --project build/byte-tests --driver build/rustv2 tests/
 
 The form is `test-lab --project NEW_DIRECTORY [--driver PROGRAM] [TEST OPTIONS...]`. The default driver is `build/rustv1`. Supply ordinary test arguments such as `--workspace`, `--filter`, `--virtual-time` and `--timeout-ms 30000`. Test Lab supplies `--report` itself.
 
-Open `index.html` in the new directory to search names, packages and files or show only failures and timeouts. The adjacent `results.json` is the [runner report](toolchain.md#limit-a-test-and-save-results). Point a CI test reporter at `junit.xml` in the same directory. The XML gives each case its package, file, line and duration in seconds. A failed test is a failure, a timeout is an error and a driver failure after every case passes adds a separate `rustv test` error, for example when coverage falls below a threshold.
+Open `index.html` in the new directory to search names, packages and files or show only failures and timeouts. The **JSON** and **JUnit XML** links open the adjacent files in a new tab so you can keep the current selection. The `results.json` file is the [runner report](toolchain.md#limit-a-test-and-save-results).
+
+Point a CI test reporter at `junit.xml` in the same directory. The XML gives each case its package, file, line and duration in seconds. A failed test is a failure, a timeout is an error and a driver failure after every case passes adds a separate `rustv test` error, for example when coverage falls below a threshold.
 
 Test Lab publishes all three files together after a complete run, including on test failure. Test Lab exits unsuccessfully when the driver fails. Read the terminal for assertion details. The reports exclude captured program output. Test Lab limits the entire command to one hour, each captured stream to 16 MiB and the JSON file to 16 MiB.
 
