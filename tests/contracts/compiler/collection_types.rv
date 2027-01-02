@@ -125,3 +125,89 @@ fn test_collection_delimiters() -> result<unit> {
         ok(())
     })
 }
+
+// The nested readers consume their own delimiters. Keep a trailing token
+// outside the literal and make every callback return a distinct value.
+fn test_collection_value() -> result<unit> {
+    trials(|n| {
+        let label = "K"+int_text(n);
+        let simple = |at| ok((at+1,label));
+        let words = ["<","T",">","(",")",";"];
+        let reject = |at,request| err((at,"unexpected body read"));
+        for kind in ["map","set","list"] {
+            let ok(head) = collection_head(["(",")"],0,kind,simple) else { return err(kind); };
+            let init = collection_code(head.kind,"_","_",true);
+            test.equal(collection_value(["(",")"],head,false,reject),ok((2,init)));
+        }
+        let ok(local) = collection_head(words,0,"list",simple) else { return err("local list"); };
+        test.equal(collection_value(words,local,true,reject),ok((5,"Vec::<"+label+">::new()")));
+        let tokens = ["<","T",">","[","expr","]",";"];
+        let ok(fixed) = collection_head(tokens,0,"array",simple) else { return err("fixed array"); };
+        let ok(typed) = collection_head(tokens,0,"list",simple) else { return err("typed list"); };
+        let item = |at,request| {
+            match request {
+                CollectionRead::Array(ty,size) {
+                    if is_some(size) { return err((at,"unexpected array size")); }
+                    ok((at+2,"array_"+ty))
+                }
+                CollectionRead::List { ok((at+2,"items")) }
+                _ { err((at,"unexpected item")) }
+            }
+        };
+        test.equal(collection_value(tokens,fixed,false,item),ok((6,"array_"+label)));
+        test.equal(collection_value(tokens,typed,false,item),ok((6,typed_list(label,"items"))));
+        for kind in ["set","map"] {
+            let loop_tokens = ["[","for","x","]",";"];
+            let ok(head) = collection_head(loop_tokens,0,kind,simple) else { return err(kind); };
+            let prefix = comprehension_start(head.kind,collection_code(head.kind,"_","_",false));
+            let expression = collection_value(loop_tokens,head,false,|at,request| {
+                let CollectionRead::Loop = request else { return err((at,"expected a loop")); };
+                ok((at+2,label))
+            });
+            test.equal(expression,ok((4,prefix+label+"__items }")));
+        }
+        let entries = ["[","..","a",",","b","=",">","c","]",";"];
+        let ok(map) = collection_head(entries,0,"map",simple) else { return err("map"); };
+        let mut order = list<int>();
+        let stored = collection_value(entries,map,false,|at,request| {
+            push(order,at);
+            let CollectionRead::Operand(slot) = request else { return err((at,"expected an operand")); };
+            let name = match slot {
+                LiteralSlot::Item { "key" }
+                LiteralSlot::Spread { "base" }
+                LiteralSlot::Value { label }
+                _ { return err((at,"bad map operand")); }
+            };
+            ok((at+1,name))
+        });
+        test.equal(order,[2,4,7]);
+        test.equal(stored,ok((9,"{ let mut __items: RvMap<_,_> = base; RvMap::insert(&mut __items, key, "+label+"); __items }")));
+        ok(())
+    })
+}
+
+// A loop reports the missing bracket before consuming another token.
+// For regular items the normal delimiter error points past that token.
+fn test_collection_value_errors() -> result<unit> {
+    trials(|n| {
+        let message = "nested "+int_text(n);
+        let read = |at,request| ok((at+1,message));
+        let fail = |at,request| err((at+1,message));
+        let simple = |at| ok((at+1,"T"));
+        let words = ["[","for","more"];
+        let ok(header) = collection_head(words,0,"set",simple) else { return err("set comprehension"); };
+        test.equal(collection_value(words,header,false,read),err((2,"expected ] after a set comprehension")));
+        test.equal(collection_value(words,header,false,fail),err((2,message)));
+        test.equal(collection_value([],header,false,read),err((0,"invalid collection start")));
+        let ok(set) = collection_head(["["],0,"set",simple) else { return err("set"); };
+        test.equal(collection_value(["[","e","@}"],set,false,read),
+                   err((3,"expected ] before the end of the interpolation field")));
+        test.equal(collection_value(["[","e"],set,false,read),err((2,"unexpected end of file")));
+        test.equal(collection_value(["[","e","]"],set,false,fail),err((2,message)));
+        let ok(list_head) = collection_head(["["],0,"list",simple) else { return err("list"); };
+        test.equal(collection_value(["[","]"],list_head,false,fail),err((2,message)));
+        test.equal(collection_value(["[","]"],list_head,false,|at,request| ok((at,message))),
+                   err((1,"invalid collection operand cursor")));
+        ok(())
+    })
+}

@@ -156,60 +156,65 @@ impl Parser {
         if !matches!(head.p_body, v_Empty(_)) { self.words.literals.push(start); }
 
         let kind = head.p_kind;
-        let graph = &mut self.declarations.typing.graph;
+        let incomplete = head.p_incomplete;
         let arity = if kind == Collection::v_Map { 2 } else { 1 };
+        let typing = &mut self.declarations.typing;
         if count == 0 {
-            for id in &mut ids[..arity] { *id = graph.fresh(); }
+            for id in &mut ids[..arity] { *id = typing.graph.fresh(); }
         }
-        let [key, value] = ids;
-        match head.p_body {
-            v_Fixed(wanted) => {
-                return self.fixed_array(scope, start, key, head.p_key, wanted, head.p_incomplete);
+        // The array and list readers register their own length and item types.
+        let whole = match head.p_body {
+            v_Fixed(_) | v_Typed => UNKNOWN,
+            _ => {
+                let container = match kind {
+                    Collection::v_List => "list",
+                    Collection::v_Set => "set",
+                    Collection::v_Map => "map",
+                };
+                let id = typing.collection_type(start, container, &ids[..arity]);
+                if incomplete { typing.graph.incomplete_value(start, id); }
+                id
             }
-            v_Typed => return Ok(syntax::rv_typed_list(head.p_key, self.list_items(scope, start, key)?)),
-            _ => {}
-        }
-        let container = match kind {
-            Collection::v_List => "list",
-            Collection::v_Set => "set",
-            Collection::v_Map => "map",
         };
-        let whole = self.declarations.typing.collection_type(start, container, &ids[..arity]);
-        if head.p_incomplete {
-            self.declarations.typing.graph.incomplete_value(start, whole);
+        let words = syntax::shared_tokens(self.words.all.clone());
+        let mut local = false;
+        if let (v_Empty(_), ExpressionSite::MutableInitializer { name, binding }) = (&head.p_body, site) {
+            if let Some(finish) = syntax::rv_collection_storage(
+                kind, words.clone(), name as u64, head.p_next, scope.in_callback,
+                !self.external.is_empty(), |key| scope.bindings.contains_key(&key),
+                |key| self.declarations.constructor_fields(&key).is_some(),
+            ) {
+                *binding = Binding::v_LocalList(finish);
+                local = true;
+            }
         }
-        let code = match head.p_body {
-            v_Empty(mut init) => {
-                if let ExpressionSite::MutableInitializer { name, binding } = site {
-                    if let Some(finish) = syntax::collection_storage(
-                        kind, self.words.all.clone(), name, self.words.pos, scope.in_callback,
-                        !self.external.is_empty(), |key| scope.bindings.contains_key(key),
-                        |key| self.declarations.constructor_fields(key).is_some(),
-                    ) {
-                        *binding = Binding::v_LocalList(finish as u64);
-                        init = format!("Vec::<{}>::new()", head.p_key);
-                    }
+
+        use syntax::rv_CollectionRead as Read;
+        let [item, value] = ids;
+        let mut types = Operands { whole, item, value, length: None };
+        let parsed = syntax::rv_collection_value(words, head, local, |at, request| {
+            self.words.pos = at as usize;
+            let part = match request {
+                Read::v_Array(ty, length) => self.fixed_array(scope, start, item, ty, length, incomplete),
+                Read::v_List => self.list_items(scope, start, item),
+                Read::v_Loop => {
+                    let element = if kind == Collection::v_Map {
+                        self.declarations.typing.graph.map_pair(item, value)
+                    } else { item };
+                    let mut body = String::new();
+                    self.for_loop(scope, &mut body, Some((kind, element))).map(|()| body)
                 }
-                init
-            }
-            v_Loop(mut code) => {
-                let element = if kind == Collection::v_Map {
-                    self.declarations.typing.graph.map_pair(key, value)
-                } else { key };
-                self.for_loop(scope, &mut code, Some((kind, element)))?;
-                code.push_str(&syntax::rv_comprehension_end(kind, self.at("]"))?);
-                self.expect("]")?;
-                code
-            }
-            v_Values(mut code) => {
-                code.push_str(&self.ordered_values(scope, kind, whole, key, value)?);
-                self.expect("]")?;
-                code.push_str("__items }");
-                code
-            }
-            v_Fixed(_) | v_Typed => unreachable!(),
-        };
-        self.declarations.typing.graph.remember(start, self.words.pos, whole);
+                Read::v_Operand(slot) => return self.literal_operand(scope, &mut types, at, slot),
+            };
+            let next = self.words.pos as u64;
+            part.map(|code| (next, code)).map_err(|message| (next, message))
+        });
+        let (end, code) = parsed.map_err(|(pos, message)| {
+            self.words.pos = pos as usize;
+            message
+        })?;
+        self.words.pos = end as usize;
+        if whole != UNKNOWN { self.declarations.typing.graph.remember(start, self.words.pos, whole); }
         Ok(code)
     }
 
@@ -387,18 +392,6 @@ impl Parser {
         self.expect("]")?;
         let len = types.length.unwrap_or_else(|| self.declarations.typing.graph.atom(&body.p_size));
         Ok((body.p_code, len))
-    }
-
-    fn ordered_values(
-        &mut self, scope: &Scope, kind: Collection, whole: Id, item: Id, value: Id,
-    ) -> Result<String> {
-        let mut types = Operands { whole, item, value, length: None };
-        let parsed = syntax::rv_ordered_literal(
-            syntax::RvList::from_shared(self.words.all.clone()), self.words.pos as u64,
-            kind == Collection::v_Map,
-            |at, slot| self.literal_operand(scope, &mut types, at, slot),
-        );
-        Ok(self.literal_cursor(parsed)?.p_code)
     }
 }
 

@@ -175,3 +175,45 @@ fn ordered_literal(list<text> tokens, mut int at, bool map_items,
     }
     ok(LiteralBody(at,code,""))
 }
+
+// Parse one complete constructor. Array and typed-list readers already
+// own their closing bracket. A set or map consumes it here, after the last
+// operand or the complete loop, including any filter and its block.
+enum CollectionRead { Array(text,option<text>), List, Loop, Operand(LiteralSlot) }
+
+fn collection_value(list<text> tokens, CollectionHead head, bool local,
+                    mut fn(int,CollectionRead) -> result<(int,text),(int,text)> read)
+                    -> result<(int,text),(int,text)> {
+    let at = head.next;
+    let limit = list_len(tokens);
+    if at>limit { return err((limit,"invalid collection start")); }
+    match head.body {
+        CollectionBody::Fixed(wanted) {
+            literal_step(at,limit,read(at,CollectionRead::Array(head.key,wanted)))
+        }
+        CollectionBody::Typed {
+            let (end,items) = literal_step(at,limit,read(at,CollectionRead::List))?;
+            ok((end,typed_list(head.key,items)))
+        }
+        CollectionBody::Empty(init) {
+            if local && head.kind==LiteralFamily::List {
+                return ok((at,"Vec::<"+head.key+">::new()"));
+            }
+            ok((at,init))
+        }
+        CollectionBody::Loop(prefix) {
+            let (end,body) = literal_step(at,limit,read(at,CollectionRead::Loop))?;
+            let closed = end<limit && tokens[end]=="]";
+            match comprehension_end(head.kind,closed) {
+                ok(tail) { ok((end+1,text_join([prefix,body,tail],""))) }
+                err(reason) { err((end,reason)) }
+            }
+        }
+        CollectionBody::Values(prefix) {
+            let entries = ordered_literal(tokens,at,head.kind==LiteralFamily::Map,
+                |pos,slot| read(pos,CollectionRead::Operand(slot)))?;
+            let end = collection_expect(tokens,entries.next,"]")?;
+            ok((end,text_join([prefix,entries.code,"__items }"],"")))
+        }
+    }
+}

@@ -38,6 +38,13 @@ callback returns the position after each expression. Preserve that
 cursor for malformed input and check the limit type after reading the
 expression. The seed mirrors this order in `bootstrap/syntax_seed.rs`.
 
+`collection_value` in `compiler/collection_literals.rv` finishes collection
+constructors. The array and list readers own their closing brackets.
+Maps and sets let `ordered_literal` stop before the delimiter. A loop
+reports a missing bracket without consuming it. The host retains the
+type graph and the mutable binding. Compare `python3 tests/stages/collection_literals.py`
+and `python3 tools/contracts.py compiler.collection_types compiler.literals --stage 2`.
+
 `typed_call` in `compiler/call_values.rv` reads explicit option, result and bit cast arguments. Register the constructor type before a nested expression. Allow a trailing comma only after a payload and validate the cast destination after the closing delimiter. Compare `python3 tests/stages/type_arguments.py` and `python3 tools/contracts.py compiler.typed_invocations --stage 2`. RustV also emits sorting calls and record literals. The inference graph still records source types in `bootstrap/parser.rs`. Keep stored callbacks before a limit and inline captures after it to let a limit mutate their inputs. On an arity mismatch retain the full argument list. Run `python3 tools/contracts.py compiler.call_values --stage 2` and `python3 tests/stages/inference_holes.py`.
 
 `compiler/callbacks.rv` checks named, inline and frozen callback inputs. Report the argument count before the mutation requirement on named parameters. The same file emits borrowed, relayed and native callbacks. Scan for a single use only when forwarding a read-only async parameter. The parser records a shared owner when the callback cannot move. Preserve the independent seeds in `bootstrap/parser.rs` and `bootstrap/function_values.rs`. Run `python3 tools/contracts.py compiler.callbacks`.
