@@ -446,6 +446,7 @@ embedded_modules! {
     "firmware",
     "source",
     "modbus",
+    "mov",
     "mqtt",
     "wire",
     "devices",

@@ -1,0 +1,757 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Self-contained, constant-rate QuickTime movies and ISO base media files.
+// See the QuickTime File Format specification, chapters 1 through 3.
+// All offsets are absolute. The caller retains the media payload.
+use std bytes as buf;
+use std encoding;
+
+eq struct Atom(bytes kind, int start, int end);
+eq struct Sample(int offset, int size);
+eq struct Video(text codec, int width, int height, int rate, int scale);
+eq struct Pcm(int rate, int channels, int bits, bool big);
+eq struct Movie(Video video, list<Sample> frames, option<Pcm> audio, list<Sample> sound);
+eq struct Chunk(text kind, int size);
+eq struct Envelope(bytes header, bytes index);
+
+const _U32 = 0xffffffff;
+const _LIMIT = 1048576;
+const _METADATA = 16777216;
+const _ADDRESS = 0x7fffffffffffffff;
+
+// Fixed-width reads follow a check of the enclosing record or table.
+fn _u16(bytes data, int at) -> int {
+    (byte_at(data,at)<<8) | byte_at(data,at+1)
+}
+
+fn _u32(bytes data, int at) -> int {
+    (byte_at(data,at)<<24) | (byte_at(data,at+1)<<16) |
+        (byte_at(data,at+2)<<8) | byte_at(data,at+3)
+}
+
+fn _u64(bytes data, int at) -> int {
+    (_u32(data,at)<<32) | _u32(data,at+4)
+}
+
+// The lead can come from a small file read (at=0) or from a full
+// metadata buffer (at=offset). A zero size extends to the file end.
+fn _atom(bytes data, int at, int offset, int limit, bool outer) -> result<Atom> {
+    let n = buf.len(data);
+    if limit>_ADDRESS || offset>limit || limit-offset<8 || at>n || n-at<8 {
+        return err("truncated movie atom header");
+    }
+    let mut size = _u32(data,at);
+    let mut prefix = 8;
+    if size==1 {
+        if n-at<16 || limit-offset<16 { return err("short extended movie atom"); }
+        prefix = 16;
+        size = _u64(data,at+8);
+    } else if size==0 && outer {
+        size = limit-offset;
+    }
+    if size<prefix || size>limit-offset { return err("movie atom exceeds its parent"); }
+    ok(Atom(data[at+4..at+8],offset+prefix,offset+size))
+}
+
+// Inspect one top-level atom without reading its payload.
+fn atom(bytes lead, int offset, int limit) -> result<Atom> {
+    _atom(lead,0,offset,limit,true)
+}
+
+// Only recognized containers are opened, at a fixed nesting depth.
+fn _children(bytes data, mut int at, int end) -> result<list<Atom>> {
+    let mut out = list<Atom>();
+    while at<end {
+        if list_len(out)>=4096 { return err("too many movie atoms"); }
+        let entry = _atom(data,at,at,end,false)?;
+        push(out,entry);
+        at = entry.end;
+    }
+    ok(out)
+}
+
+fn _find(list<Atom> entries, bytes kind) -> result<option<Atom>> {
+    let mut found = none::<Atom>();
+    for item in entries {
+        if item.kind==kind {
+            if is_some(found) { return err("duplicate movie atom"); }
+            found = some(item);
+        }
+    }
+    ok(found)
+}
+
+fn _need(list<Atom> entries, bytes kind) -> result<Atom> {
+    let some(item) = _find(entries,kind)? else { return err("missing movie atom"); };
+    ok(item)
+}
+
+fn _inside(bytes data, list<Atom> entries, bytes kind) -> result<list<Atom>> {
+    let item = _need(entries,kind)?;
+    _children(data,item.start,item.end)
+}
+
+// A full atom begins with a version and three flag bytes.
+fn _full(bytes data, Atom item, int minimum) -> result<int> {
+    if item.end-item.start<minimum || _u32(data,item.start)!=0 {
+        return err("invalid movie table header");
+    }
+    ok(item.start+4)
+}
+
+fn _video(Video v) -> result<int> {
+    if v.width==0 || v.width>65535 || v.height==0 || v.height>65535 ||
+            v.width*v.height>67108864 || v.rate==0 || v.rate>_U32 ||
+            v.scale==0 || v.scale>_U32 || v.rate*1000<v.scale || v.scale*1000<v.rate {
+        return err("invalid movie dimensions or frame rate");
+    }
+    if v.codec=="mjpeg" || v.codec=="png" { return ok(0); }
+    // QuickTime pads 24-bit RGB rows to a two-byte boundary.
+    if v.codec=="rgb24" { return ok((3*v.width+v.width%2)*v.height); }
+    if v.codec=="argb" { return ok(4*v.width*v.height); }
+    if (v.codec=="uyvy" || v.codec=="yuy2") && v.width%2==0 {
+        return ok(2*v.width*v.height);
+    }
+    err("unsupported movie video format")
+}
+
+// Raw QuickTime rows run top to bottom. RGB rows with odd width add
+// one padding byte. ARGB stores the opacity of each pixel first.
+fn decode_rgb(Video video, bytes data) -> result<bytes> {
+    let size = _video(video)?;
+    if (video.codec!="argb" && video.codec!="rgb24") || buf.len(data)!=size {
+        return err("expected one complete movie RGB frame");
+    }
+    let mut rgba = buf.zeroed(video.width*video.height*4);
+    if video.codec=="argb" {
+        for i in 0..video.width*video.height {
+            let p = i*4;
+            rgba[p] = data[p+1];
+            rgba[p+1] = data[p+2];
+            rgba[p+2] = data[p+3];
+            rgba[p+3] = data[p];
+        }
+    } else {
+        let stride = size/video.height;
+        for y in 0..video.height {
+            let line = y*stride;
+            let base = y*video.width*4;
+            for x in 0..video.width {
+                let src = line+3*x;
+                let dst = base+4*x;
+                rgba[dst] = data[src];
+                rgba[dst+1] = data[src+1];
+                rgba[dst+2] = data[src+2];
+                rgba[dst+3] = 255;
+            }
+        }
+    }
+    ok(rgba)
+}
+
+// Never discard an alpha channel when writing RGB24.
+fn encode_rgb(Video video, bytes rgba) -> result<bytes> {
+    let size = _video(video)?;
+    if (video.codec!="argb" && video.codec!="rgb24") || buf.len(rgba)!=video.width*video.height*4 {
+        return err("expected one RGBA frame for movie RGB output");
+    }
+    let mut data = buf.zeroed(size);
+    if video.codec=="argb" {
+        for i in 0..video.width*video.height {
+            let p = i*4;
+            data[p] = rgba[p+3];
+            data[p+1] = rgba[p];
+            data[p+2] = rgba[p+1];
+            data[p+3] = rgba[p+2];
+        }
+    } else {
+        let stride = size/video.height;
+        for y in 0..video.height {
+            let line = y*stride;
+            let base = y*video.width*4;
+            for x in 0..video.width {
+                let src = base+4*x;
+                if rgba[src+3]!=255 { return err("movie RGB24 requires opaque pixels"); }
+                let dst = line+3*x;
+                data[dst] = rgba[src];
+                data[dst+1] = rgba[src+1];
+                data[dst+2] = rgba[src+2];
+            }
+        }
+    }
+    ok(data)
+}
+
+fn _pcm(Pcm audio) -> result<int> {
+    if audio.rate==0 || audio.rate>65535 || audio.channels==0 || audio.channels>2 ||
+            !list_contains([8,16,24,32],audio.bits) || (audio.bits==8 && audio.big) {
+        return err("expected mono or stereo integer movie PCM");
+    }
+    ok(audio.channels*(audio.bits/8))
+}
+
+fn _identity() -> bytes {
+    hex"000100000000000000000000000000000001000000000000000000000000000040000000"
+}
+
+struct _Clock(int rate, int duration);
+struct _Ticks(int floor, int ceil);
+
+// Both movie and media headers use these fields. Version 1 widens the
+// two timestamps and the duration, keeping the time scale at 32 bits.
+fn _clock(bytes data, Atom item, bool movie) -> result<_Clock> {
+    let p = item.start;
+    let size = item.end-p;
+    if size<24 { return err("truncated movie clock"); }
+    let version = _u32(data,p);
+    if version!=0 && version!=0x01000000 { return err("unsupported movie clock"); }
+    let extra = if version==0 { 0 } else { 12 };
+    let need = if movie { 100 } else { 24 };
+    if size<need+extra { return err("truncated movie time fields"); }
+    let rate = _u32(data,p+if version==0 { 12 } else { 20 });
+    let duration = if version==0 { _u32(data,p+16) } else { _u64(data,p+24) };
+    if rate==0 || duration==0 { return err("empty movie clock"); }
+    if movie && (_u32(data,p+20+extra)!=65536 || data[p+36+extra..p+72+extra]!=_identity()) {
+        return err("movie speed or matrix requires rendering");
+    }
+    ok(_Clock(rate,duration))
+}
+
+// A writer may round a fractional tick either way. Require an exact
+// match for whole ticks. Divide first to avoid overflowing a long track.
+fn _ticks(int duration, int from, int to) -> result<_Ticks> {
+    let whole = duration/from;
+    if whole>_U32/to { return err("movie timeline too long"); }
+    let part = (duration%from)*to;
+    let ticks = whole*to+(part+from-1)/from;
+    if ticks>_U32 { return err("movie timeline too long"); }
+    ok(_Ticks(whole*to+part/from,ticks))
+}
+
+// MPEG-4 elementary stream descriptors use one to four base-128 length
+// bytes. Read only the decoder's registered object type. The generic
+// mp4v tag on its own does not identify an independent picture.
+fn _descriptor(bytes data, int pos, int end, int tag) -> result<(int,int)> {
+    if pos>=end || byte_at(data,pos)!=tag { return err("missing MPEG-4 descriptor"); }
+    let mut size = 0;
+    for i in 1..5 {
+        let at = pos+i;
+        if at>=end { return err("short MPEG-4 descriptor"); }
+        let octet = byte_at(data,at);
+        size = (size<<7) | (octet&127);
+        if octet<128 {
+            let first = at+1;
+            if size>end-first { return err("MPEG-4 descriptor outside parent"); }
+            return ok((first,first+size));
+        }
+    }
+    err("excessive MPEG-4 descriptor length")
+}
+
+fn _mp4_picture(bytes data, Atom esds) -> result<text> {
+    let start = _full(data,esds,6)?;
+    let (es,end) = _descriptor(data,start,esds.end,3)?;
+    if end-es<3 || (byte_at(data,es+2)&224)!=0 { return err("unsupported MPEG-4 stream"); }
+    let (config,stop) = _descriptor(data,es+3,end,4)?;
+    if stop-config<13 || byte_at(data,config+1)!=17 { return err("expected visual decoder settings"); }
+    let id = byte_at(data,config);
+    if id==0x6c { return ok("mjpeg"); }
+    if id==0x6d { return ok("png"); }
+    err("expected an independent JPEG or PNG stream")
+}
+
+// Require a single file-local data reference and one sample description.
+// The media payload is never interpreted as a file name or URL.
+fn _description(bytes data, list<Atom> media, list<Atom> tables) -> result<Atom> {
+    let info = _inside(data,media,b"dinf")?;
+    let refs = _need(info,b"dref")?;
+    let pos = _full(data,refs,20)?;
+    let address = _atom(data,pos+4,pos+4,refs.end,false)?;
+    if _u32(data,pos)!=1 || address.end!=refs.end || address.end-address.start!=4 ||
+            (address.kind!=b"url " && address.kind!=b"alis") || _u32(data,address.start)!=1 {
+        return err("expected one self-contained movie data reference");
+    }
+    let entries = _need(tables,b"stsd")?;
+    let first = _full(data,entries,24)?;
+    let entry = _atom(data,first+4,first+4,entries.end,false)?;
+    if _u32(data,first)!=1 || entry.end!=entries.end || entry.end-entry.start<8 ||
+            _u16(data,entry.start+6)!=1 {
+        return err("expected one local sample description");
+    }
+    ok(entry)
+}
+
+fn _video_entry(bytes data, Atom entry, int rate, int scale) -> result<Video> {
+    let p = entry.start;
+    if entry.end-p<78 || _u16(data,p+40)!=1 { return err("invalid movie image description"); }
+    let width = _u16(data,p+24);
+    let height = _u16(data,p+26);
+    let depth = _u16(data,p+74);
+    let tags = _children(data,p+78,entry.end)?;
+    // Some raw video writers explicitly describe the whole frame.
+    if let some(crop) = _find(tags,b"clap")? {
+        let pos = crop.start;
+        if crop.end-pos!=32 || _u32(data,pos+4)==0 || _u32(data,pos+12)==0 ||
+                _u32(data,pos)!=width*_u32(data,pos+4) ||
+                _u32(data,pos+8)!=height*_u32(data,pos+12) ||
+                _u32(data,pos+16)!=0 || _u32(data,pos+24)!=0 ||
+                _u32(data,pos+20)==0 || _u32(data,pos+28)==0 {
+            return err("movie requires cropping");
+        }
+    }
+    if is_some(_find(tags,b"sinf")?) {
+        return err("unsupported movie picture transform");
+    }
+    if let some(field) = _find(tags,b"fiel")? {
+        if field.end-field.start!=2 || byte_at(data,field.start)!=1 { return err("interlaced movie samples"); }
+    }
+    if let some(aspect) = _find(tags,b"pasp")? {
+        if aspect.end-aspect.start!=8 || _u32(data,aspect.start)==0 ||
+                _u32(data,aspect.start)!=_u32(data,aspect.start+4) {
+            return err("expected square movie pixels");
+        }
+    }
+    let t = entry.kind;
+    let codec = if t==b"jpeg" { "mjpeg" }
+        else if t==b"png " { "png" }
+        else if t==b"raw " && depth==24 { "rgb24" }
+        else if t==b"raw " && depth==32 { "argb" }
+        else if t==b"2vuy" { "uyvy" }
+        else if t==b"yuvs" { "yuy2" }
+        else if t==b"mp4v" { _mp4_picture(data,_need(tags,b"esds")?)? }
+        else { return err("unsupported movie picture codec"); };
+    ok(Video(codec,width,height,rate,scale))
+}
+
+fn _audio_entry(bytes data, Atom entry, int rate, int scale) -> result<Pcm> {
+    let p = entry.start;
+    if entry.end-p<28 || _u32(data,p+20)!=0 ||
+            _u32(data,p+24)!=(rate<<16) || scale!=1 {
+        return err("invalid movie PCM description");
+    }
+    let channels = _u16(data,p+16);
+    let bits = _u16(data,p+18);
+    let version = _u16(data,p+8);
+    if version==1 && (entry.kind==b"in24" || entry.kind==b"in32") {
+        // The expanded format carries its real width in the packet fields.
+        let width = if entry.kind==b"in24" { 3 } else { 4 };
+        if entry.end-p<44 || bits!=16 || _u32(data,p+28)!=1 ||
+                _u32(data,p+32)!=width || _u32(data,p+36)!=width*channels {
+            return err("invalid wide movie PCM");
+        }
+        let tags = _children(data,p+44,entry.end)?;
+        let wave = _inside(data,tags,b"wave")?;
+        let format = _need(wave,b"frma")?;
+        let order = _need(wave,b"enda")?;
+        if format.end-format.start!=4 || data[format.start..format.end]!=entry.kind ||
+                order.end-order.start!=2 || _u16(data,order.start)>1 {
+            return err("invalid movie PCM byte order");
+        }
+        return ok(Pcm(rate,channels,8*width,_u16(data,order.start)==0));
+    }
+    if version!=0 { return err("unsupported movie sound description"); }
+    if (entry.kind==b"raw " && bits==8) ||
+            ((entry.kind==b"sowt" || entry.kind==b"twos") && bits==16) {
+        return ok(Pcm(rate,channels,bits,entry.kind==b"twos"));
+    }
+    err("unsupported movie audio codec")
+}
+
+// Accept a single normal-speed edit spanning the entire track. An
+// offset, repeated segment or gap requires a different presentation clock.
+fn _timeline(bytes data, list<Atom> track, _Ticks ticks, int width, int height) -> result<unit> {
+    let tkhd = _need(track,b"tkhd")?;
+    let p = tkhd.start;
+    if tkhd.end-p<84 || byte_at(data,p)>1 || (_u32(data,p)&1)==0 {
+        return err("invalid or disabled movie track");
+    }
+    let extra = if byte_at(data,p)==0 { 0 } else { 12 };
+    if tkhd.end-p<84+extra || data[p+40+extra..p+76+extra]!=_identity() ||
+            _u32(data,p+76+extra)!=(width<<16) || _u32(data,p+80+extra)!=(height<<16) {
+        return err("expected an untransformed movie track");
+    }
+    let duration = if extra==0 { _u32(data,p+20) } else { _u64(data,p+28) };
+    if duration==0 || (duration!=ticks.ceil && duration!=ticks.floor) {
+        return err("movie track duration differs from sample timing");
+    }
+    if let some(edits) = _find(track,b"edts")? {
+        let edit = _need(_children(data,edits.start,edits.end)?,b"elst")?;
+        let begin = edit.start;
+        let length = edit.end-begin;
+        if length<20 || _u32(data,begin+4)!=1 || _u32(data,edit.end-4)!=65536 {
+            return err("unsupported movie edits");
+        }
+        let version = _u32(data,begin);
+        let whole = if version==0 && length==20 {
+            _u32(data,begin+8)==duration && _u32(data,begin+12)==0
+        } else if version==0x01000000 && length==28 {
+            _u64(data,begin+8)==duration && _u64(data,begin+16)==0
+        } else { false };
+        if !whole { return err("expected a whole-track movie edit"); }
+    }
+    ok(())
+}
+
+struct _Table(int at, int count);
+struct _Range(int first, int end);
+
+fn _rows(bytes data, Atom table, int width) -> result<_Table> {
+    let at = _full(data,table,8)?;
+    let count = _u32(data,at);
+    if count==0 || count>_LIMIT || table.end-at-4!=width*count {
+        return err("invalid movie table length");
+    }
+    ok(_Table(at+4,count))
+}
+
+fn _timing(bytes data, list<Atom> tables, _Clock clock, bool video) -> result<(int,int)> {
+    let times = _rows(data,_need(tables,b"stts")?,8)?;
+    let count = _u32(data,times.at);
+    let step = _u32(data,times.at+4);
+    if times.count!=1 || step==0 || count==0 || count*step!=clock.duration ||
+            (video && count>_LIMIT) || is_some(_find(tables,b"ctts")?) ||
+            is_some(_find(tables,b"stz2")?) || is_some(_find(tables,b"senc")?) ||
+            is_some(_find(tables,b"stps")?) {
+        return err("expected constant-rate independent movie samples");
+    }
+    if let some(sync) = _find(tables,b"stss")? {
+        let rows = _rows(data,sync,4)?;
+        if rows.count!=count { return err("movie has dependent samples"); }
+        for i in 0..count {
+            if _u32(data,rows.at+4*i)!=i+1 { return err("invalid movie sync sample"); }
+        }
+    }
+    ok((count,step))
+}
+
+// Each stsc entry describes a run of chunks. Keep PCM in contiguous
+// chunks so one hour of sound needs no per-sample allocations.
+fn _samples(bytes data, list<Atom> tables, _Range media, int count,
+            int fixed, bool video) -> result<list<Sample>> {
+    let sizes = _need(tables,b"stsz")?;
+    let first = _full(data,sizes,12)?;
+    let common = _u32(data,first);
+    let extra = if common==0 { count*4 } else { 0 };
+    if _u32(data,first+4)!=count || sizes.end-first-8!=extra ||
+            (!video && common!=fixed) || (fixed!=0 && common!=0 && common!=fixed) {
+        return err("inconsistent movie sample sizes");
+    }
+    let map = _rows(data,_need(tables,b"stsc")?,12)?;
+    let narrow = _find(tables,b"stco")?;
+    let wide = _find(tables,b"co64")?;
+    if is_some(narrow)==is_some(wide) { return err("expected one movie offset table"); }
+    let width = if is_some(wide) { 8 } else { 4 };
+    let offsets = if let some(table) = narrow { _rows(data,table,width)? }
+        else { _rows(data,_need(tables,b"co64")?,width)? };
+    let mut previous = media.first;
+    let mut seen = 0;
+    let mut chunk = 0;
+    let mut samples = list<Sample>();
+    for i in 0..map.count {
+        let pos = map.at+12*i;
+        let per = _u32(data,pos+4);
+        let stop = if i+1==map.count { offsets.count+1 } else { _u32(data,pos+12) };
+        if _u32(data,pos)!=chunk+1 || stop<=chunk+1 || stop>offsets.count+1 ||
+                _u32(data,pos+8)!=1 || per==0 || per>(count-seen)/(stop-1-chunk) {
+            return err("invalid movie sample-to-chunk run");
+        }
+        while chunk<stop-1 {
+            let here = offsets.at+width*chunk;
+            let mut offset = if width==4 { _u32(data,here) } else { _u64(data,here) };
+            if offset<previous || offset>=media.end {
+                return err("movie chunk out of order or outside media data");
+            }
+            if video {
+                for k in 0..per {
+                    let n = if common!=0 { common } else { _u32(data,first+8+4*(seen+k)) };
+                    if n==0 || n>268435456 || n>media.end-offset || (fixed!=0 && n!=fixed) {
+                        return err("invalid movie frame size");
+                    }
+                    push(samples,Sample(offset,n));
+                    offset += n;
+                }
+            } else {
+                let n = per*fixed;
+                if n>media.end-offset { return err("truncated movie PCM chunk"); }
+                push(samples,Sample(offset,n));
+                offset += n;
+            }
+            previous = offset;
+            seen += per;
+            chunk += 1;
+        }
+    }
+    if seen!=count { return err("movie sample count mismatch"); }
+    ok(samples)
+}
+
+fn _separate(list<Sample> frames, list<Sample> audio) -> result<unit> {
+    let mut i = 0;
+    for part in audio {
+        while i<list_len(frames) && frames[i].offset+frames[i].size<=part.offset { i += 1; }
+        if i<list_len(frames) && frames[i].offset<part.offset+part.size {
+            return err("overlapping movie tracks");
+        }
+    }
+    ok(())
+}
+
+// Parse one complete moov atom and the half-open payload bounds of
+// one mdat. No image or audio bytes need to be present in metadata.
+fn index(bytes metadata, int first, int end, bool sound) -> result<Movie> {
+    let n = buf.len(metadata);
+    if n>_METADATA || first<8 || first>=end || end>_ADDRESS {
+        return err("invalid movie data extent");
+    }
+    let root = _atom(metadata,0,0,n,false)?;
+    if root.kind!=b"moov" || root.end!=n { return err("expected one complete moov atom"); }
+    let movie = _children(metadata,root.start,n)?;
+    if is_some(_find(movie,b"mvex")?) { return err("fragmented movies require a fragment reader"); }
+    let timeline = _clock(metadata,_need(movie,b"mvhd")?,true)?;
+    let media = _Range(first,end);
+    let mut picture = none::<Video>();
+    let mut pcm = none::<Pcm>();
+    let mut frames = list<Sample>();
+    let mut spans = list<Sample>();
+    let mut tracks = 0;
+    for item in movie {
+        if item.kind!=b"trak" { continue; }
+        tracks += 1;
+        if tracks>32 { return err("too many movie tracks"); }
+        let track = _children(metadata,item.start,item.end)?;
+        let mdia = _inside(metadata,track,b"mdia")?;
+        let handler = _need(mdia,b"hdlr")?;
+        let id = _full(metadata,handler,24)?;
+        let tag = metadata[id+4..id+8];
+        let video = tag==b"vide";
+        if !video && (tag!=b"soun" || !sound) { continue; }
+        let clock = _clock(metadata,_need(mdia,b"mdhd")?,false)?;
+        let ticks = _ticks(clock.duration,clock.rate,timeline.rate)?;
+        if ticks.floor>timeline.duration { return err("track exceeds movie duration"); }
+        let info = _inside(metadata,mdia,b"minf")?;
+        let tables = _inside(metadata,info,b"stbl")?;
+        let entry = _description(metadata,info,tables)?;
+        let (count,step) = _timing(metadata,tables,clock,video)?;
+        if video {
+            if is_some(picture) { return err("multiple movie image tracks"); }
+            let v = _video_entry(metadata,entry,clock.rate,step)?;
+            let fixed = _video(v)?;
+            _timeline(metadata,track,ticks,v.width,v.height)?;
+            frames = _samples(metadata,tables,media,count,fixed,true)?;
+            picture = some(v);
+        } else {
+            if is_some(pcm) { return err("multiple movie audio tracks"); }
+            let a = _audio_entry(metadata,entry,clock.rate,step)?;
+            let block = _pcm(a)?;
+            _timeline(metadata,track,ticks,0,0)?;
+            spans = _samples(metadata,tables,media,count,block,false)?;
+            pcm = some(a);
+        }
+    }
+    let some(video) = picture else { return err("missing movie image track"); };
+    _separate(frames,spans)?;
+    ok(Movie(video,frames,pcm,spans))
+}
+
+// Locate metadata before or after the media payload in a complete file.
+fn parse(bytes file, bool sound) -> result<Movie> {
+    let n = buf.len(file);
+    let mut at = 0;
+    let mut count = 0;
+    let mut header = none::<bytes>();
+    let mut media = none::<_Range>();
+    while at<n {
+        let box_info = _atom(file,at,at,n,true)?;
+        count += 1;
+        if count>4096 || box_info.kind==b"moof" { return err("unsupported movie structure"); }
+        if box_info.kind==b"moov" {
+            if is_some(header) || box_info.end-at>_METADATA { return err("duplicate or excessive moov atom"); }
+            header = some(file[at..box_info.end]);
+        } else if box_info.kind==b"mdat" {
+            if is_some(media) { return err("expected one mdat atom"); }
+            media = some(_Range(box_info.start,box_info.end));
+        }
+        at = box_info.end;
+    }
+    let some(data) = header else { return err("missing moov atom"); };
+    let some(span) = media else { return err("missing mdat atom"); };
+    index(data,span.first,span.end,sound)
+}
+
+// Build a movie around independent images. The caller writes the header,
+// the unchanged sample bytes in the requested order and then the index.
+fn _box(bytes kind, list<bytes> parts) -> result<bytes> {
+    let mut size = 8;
+    for part in parts { size += buf.len(part); }
+    if size>_METADATA { return err("movie metadata exceeds 16 MiB"); }
+    let mut all = [encoding.uint_be(size,4)?,kind];
+    list_extend(all,parts);
+    ok(buf.join(all,b""))
+}
+
+// Encode a whole table into one buffer, including leading zero words.
+fn _words(list<int> values) -> result<bytes> {
+    if list_len(values)>_METADATA/4 { return err("movie table too large"); }
+    let mut data = buf.zeroed(list_len(values)*4);
+    for i,v in values {
+        if v>_U32 { return err("movie field exceeds 32 bits"); }
+        data[4*i] = v>>24;
+        data[4*i+1] = (v>>16)&255;
+        data[4*i+2] = (v>>8)&255;
+        data[4*i+3] = v&255;
+    }
+    ok(data)
+}
+
+fn _visual(Video v, bool mp4) -> result<bytes> {
+    let mut tag = if v.codec=="mjpeg" { b"jpeg" }
+        else if v.codec=="png" { b"png " }
+        else if v.codec=="uyvy" { b"2vuy" }
+        else if v.codec=="yuy2" { b"yuvs" }
+        else { b"raw " };
+    let mut config = b"";
+    if mp4 {
+        if v.codec!="mjpeg" && v.codec!="png" { return err("MP4 requires JPEG or PNG frames"); }
+        tag = b"mp4v";
+        let object_type = if v.codec=="mjpeg" { hex"6c" } else { hex"6d" };
+        // One ES (ID 1), a visual decoder configuration and the predefined
+        // MP4 synchronization layer. Neither codec needs a private header.
+        config = _box(b"esds",[hex"000000000315000100040d",object_type,
+            hex"110000000000000000000000060102"])?;
+    }
+    let depth = if v.codec=="argb" { 32 } else { 24 };
+    _box(tag,[hex"0000000000000001",buf.zeroed(16),
+        encoding.uint_be(v.width,2)?,encoding.uint_be(v.height,2)?,
+        hex"0048000000480000000000000001",buf.zeroed(32),encoding.uint_be(depth,2)?,hex"ffff",config])
+}
+
+fn _sound(Pcm a) -> result<bytes> {
+    let width = a.bits/8;
+    let tag = if a.bits==8 { b"raw " }
+        else if a.bits==24 { b"in24" }
+        else if a.bits==32 { b"in32" }
+        else if a.big { b"twos" } else { b"sowt" };
+    let version = if width>2 { hex"00010000" } else { hex"00000000" };
+    let bits = if width==1 { 8 } else { 16 };
+    let mut extra = b"";
+    if width>2 {
+        let order = if a.big { hex"0000" } else { hex"0001" };
+        let wave = _box(b"wave",[_box(b"frma",[tag])?,_box(b"enda",[order])?,hex"0000000800000000"])?;
+        extra = buf.concat(_words([1,width,width*a.channels,2])?,wave);
+    }
+    _box(tag,[hex"0000000000000001",version,
+        _words([0,(a.channels<<16)|bits,0,a.rate<<16])?,extra])
+}
+
+struct _Output(bytes entry, int width, int height, int rate, int scale, int block);
+
+// Each stored video chunk contains a single image. Audio samples span
+// exactly one interleaved sample frame and may share a chunk.
+fn _tables(_Output spec, list<Sample> chunks, int base) -> result<(bytes,int)> {
+    let n = list_len(chunks);
+    if n==0 { return err("empty movie track"); }
+    let wide = base+chunks[n-1].offset>_U32;
+    let mut offsets = list<int>();
+    let mut sizes = list<int>();
+    let mut runs = list<int>();
+    let mut last = 0;
+    let mut total = 0;
+    for i,part in chunks {
+        let pos = base+part.offset;
+        if wide { push(offsets,pos>>32); }
+        push(offsets,pos&_U32);
+        let count = if spec.block==0 { 1 } else { part.size/spec.block };
+        if spec.block==0 { push(sizes,part.size); }
+        if count!=last {
+            push(runs,i+1);
+            push(runs,count);
+            push(runs,1);
+            last = count;
+        }
+        total += count;
+    }
+    if total>_U32 { return err("too many movie samples"); }
+    let stsd = _box(b"stsd",[hex"0000000000000001",spec.entry])?;
+    let stts = _box(b"stts",[_words([0,1,total,spec.scale])?])?;
+    let stsc = _box(b"stsc",[_words([0,list_len(runs)/3])?,_words(runs)?])?;
+    let stsz = _box(b"stsz",[_words([0,spec.block,total])?,_words(sizes)?])?;
+    let tag = if wide { b"co64" } else { b"stco" };
+    let stco = _box(tag,[_words([0,n])?,_words(offsets)?])?;
+    ok((_box(b"stbl",[stsd,stts,stsc,stsz,stco])?,total*spec.scale))
+}
+
+fn _track(_Output spec, list<Sample> chunks, int base, bool mp4) -> result<(bytes,int)> {
+    let (tables,duration) = _tables(spec,chunks,base)?;
+    let length = _ticks(duration,spec.rate,1000)?;
+    let ticks = length.ceil;
+    let video = spec.block==0;
+    let number = if video { 1 } else { 2 };
+    let volume = if video { 0 } else { 0x01000000 };
+    let header = _box(b"tkhd",[_words([3,0,0,number,0,ticks,0,0,0,volume])?,
+        _identity(),_words([spec.width<<16,spec.height<<16])?])?;
+    let fields = if duration<=_U32 {
+        _words([0,0,0,spec.rate,duration])?
+    } else {
+        _words([0x01000000,0,0,0,0,spec.rate,duration>>32,duration&_U32])?
+    };
+    let language = if mp4 { hex"55c40000" } else { hex"7fff0000" };
+    let mdhd = _box(b"mdhd",[fields,language])?;
+    let component = if mp4 { buf.zeroed(4) } else { b"mhlr" };
+    let kind = if video { b"vide" } else { b"soun" };
+    let handler = _box(b"hdlr",[buf.zeroed(4),component,kind,buf.zeroed(13)])?;
+    let medium = if video {
+        _box(b"vmhd",[_words([1,0,0])?])?
+    } else {
+        _box(b"smhd",[buf.zeroed(8)])?
+    };
+    let local = _box(b"url ",[hex"00000001"])?;
+    let dref = _box(b"dref",[hex"0000000000000001",local])?;
+    let info = _box(b"minf",[medium,_box(b"dinf",[dref])?,tables])?;
+    let media = _box(b"mdia",[mdhd,handler,info])?;
+    ok((_box(b"trak",[header,media])?,ticks))
+}
+
+// Construct a self-contained MOV or a video-only MP4. Payloads do not
+// include any prefix, padding, length word or outer container header.
+fn envelope(text format, Video video, option<Pcm> audio, list<Chunk> chunks) -> result<Envelope> {
+    let mp4 = format=="mp4";
+    if !mp4 && format!="mov" { return err("expected mov or mp4"); }
+    if mp4 && is_some(audio) { return err("movie PCM requires mov output"); }
+    let fixed = _video(video)?;
+    let block = if let some(a) = audio { _pcm(a)? } else { 0 };
+    if list_len(chunks)>_LIMIT { return err("too many movie chunks"); }
+    let mut frames = list<Sample>();
+    let mut spans = list<Sample>();
+    let mut size = 0;
+    for part in chunks {
+        if part.size==0 || part.size>_U32 { return err("invalid movie chunk size"); }
+        if part.kind=="video" {
+            if part.size>268435456 || (fixed>0 && part.size!=fixed) {
+                return err("invalid movie picture length");
+            }
+            push(frames,Sample(size,part.size));
+        } else if part.kind=="audio" && block!=0 && part.size%block==0 {
+            push(spans,Sample(size,part.size));
+        } else { return err("unexpected movie chunk or partial PCM sample"); }
+        size += part.size;
+    }
+    let brands = if mp4 { _box(b"ftyp",[b"isom",hex"00000200",b"isomiso2mp41"])? }
+        else { _box(b"ftyp",[b"qt  ",hex"00000200",b"qt  "])? };
+    let lead = if size+8<=_U32 { buf.concat(encoding.uint_be(size+8,4)?,b"mdat") }
+        else { buf.join([hex"00000001",b"mdat",encoding.uint_be(size+16,8)?],b"") };
+    let header = buf.concat(brands,lead);
+    let base = buf.len(header);
+    let spec = _Output(_visual(video,mp4)?,video.width,video.height,video.rate,video.scale,0);
+    let (images,ticks) = _track(spec,frames,base,mp4)?;
+    let mut extent = ticks;
+    let mut sounds = b"";
+    if let some(a) = audio {
+        let pcm = _Output(_sound(a)?,0,0,a.rate,1,block);
+        let (track,length) = _track(pcm,spans,base,mp4)?;
+        sounds = track;
+        if length>extent { extent = length; }
+    }
+    let next = if is_some(audio) { 3 } else { 2 };
+    let mvhd = _box(b"mvhd",[_words([0,0,0,1000,extent,65536,0x01000000,0,0])?,
+        _identity(),buf.zeroed(24),encoding.uint_be(next,4)?])?;
+    ok(Envelope(header,_box(b"moov",[mvhd,images,sounds])?))
+}

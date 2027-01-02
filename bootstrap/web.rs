@@ -22,7 +22,7 @@ pub(super) const MODULES: &[&str] = &[
     "csv", "datagrid", "decimal", "devices", "devicetree", "diff", "disk", "dsp", "editing", "elf",
     "encoding", "error", "fat", "firmware", "forms", "fuzzy", "geo", "graph", "grid", "hash",
     "hdf5", "history", "html", "http_stream", "humanize", "initrd", "io", "iter", "json", "layout", "math",
-    "matrix", "modbus", "mqtt", "multiboot", "multipart", "music", "navigation", "neural",
+    "matrix", "modbus", "mov", "mqtt", "multiboot", "multipart", "music", "navigation", "neural",
     "numeric", "option", "packed", "packet", "pcm", "pe", "physics", "plot", "psf", "random",
     "ranges", "raster", "resample", "result", "safetensors", "sdl", "semver", "sensors", "seq",
     "sketch", "source", "sse", "stats", "storage", "strokes", "tar", "tensor", "text", "tokenizer",

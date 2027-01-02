@@ -357,8 +357,17 @@ use std encoding;
 use std net;
 use std task;
 
+// Configure a fixed origin for a browser client. The local RustV
+// client below sends no Origin header.
+fn accept_client(net.Listener room, option<text> origin) -> result<option<net.WebSocket>> {
+    if let some(value) = origin {
+        return net.ws_accept_origin(room, 5000, value);
+    }
+    net.ws_accept(room, 5000)
+}
+
 fn reply(net.Listener room) -> result<unit> {
-    let some(peer) = net.ws_accept(room, 5000)? else { return err("No connection"); };
+    let some(peer) = accept_client(room, none())? else { return err("No connection"); };
     let some(request) = net.ws_receive(peer, 5000)? else { return err("No request"); };
     if request.kind != "text" { return err("Expected a greeting"); }
     net.ws_binary(peer, encoding.bytes(f"Hello, {request.text}"), 5000)?;

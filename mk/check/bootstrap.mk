@@ -354,6 +354,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/source.rs build/source-stage2.rs
 	build/rustv2 emit-module --sdk-module modbus core/modbus/modbus.rv core/modbus/modbus_gateway.rv -o build/modbus-stage2.rs
 	cmp build/modbus.rs build/modbus-stage2.rs
+	build/rustv2 emit-module --sdk-module mov core/mov/mov.rv -o build/mov-stage2.rs
+	cmp build/mov.rs build/mov-stage2.rs
 	build/rustv2 emit-module --sdk-module mqtt core/mqtt/mqtt.rv -o build/mqtt-stage2.rs
 	cmp build/mqtt.rs build/mqtt-stage2.rs
 	build/rustv2 emit-module --sdk-module wire core/wire/wire.rv -o build/wire-stage2.rs
