@@ -390,7 +390,8 @@ def main():
             "tensor.unfold3x3_rows_f32", "tensor.kernel3x3_matrix_f32", "tensor.add_bias_f32",
             "tensor.channel_spline_f32", "tensor.channel_spline_backward_f32"} <= set(functions["tensor"]["rustv"])
     assert {"vision.rgb_f32", "vision.rgba_f32",
-            "vision.upsample_rgb_rows_f32"} <= set(functions["vision"]["rustv"])
+            "vision.upsample_rgb_rows_f32", "vision.yuv_sizes", "vision.yuv_rgba",
+            "vision.rgba_yuv444"} <= set(functions["vision"]["rustv"])
     assert len(functions["cli"]["rustv"]) == 57 and not functions["cli"]["other"]
     assert {"cli.parse", "cli.parse_args", "cli.report"} <= set(functions["cli"]["rustv"])
     assert {"cli.command", "cli.subcommand", "cli.flag", "cli.visible_alias", "cli.manpage", "cli.completion"} <= set(functions["cli"]["rustv"])

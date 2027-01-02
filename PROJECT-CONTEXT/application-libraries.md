@@ -59,6 +59,8 @@ art is part of the source. Its RVAT export is also the game fixture.
 
 ## Vision
 
+`vision.Yuv`, `yuv_sizes`, `yuv_rgba` and `rgba_yuv444` share BT.601 conversion for frame readers and writers. Keep container tags, I/O, row padding and stream timing in the caller. The row loop in `core/vision/vision.rv` handles tightly packed blocks, validates low-aligned wide codes and converts directly to RGBA8. Preserve F32 evaluation order at 8 bits so existing streams keep their colors. The `test_vision_video_*` contracts cover equivalent plane orders and bit depths, ceiling division for partial blocks, alpha, both ranges and malformed sizes.
+
 `core/vision/vision.rv` accepts tightly packed RGBA bytes so model input, feature resizing, mask processing and box association can also run in synchronous imports. The public [vision guide](../docs/api/vision.md) uses NHWC like `tensor.conv2d`. Keep integer resize placement with each frame. Recomputing a single ideal scale loses the rounding on the second dimension. An area filter shrinks the smaller output axis first when the other axis grows. Clip inverse taps to the visible crop before iterating to avoid expanding a long thin image into a giant square.
 
 Run `python3 tools/contracts.py stdlib.vision stdlib.tensor --stage 2 --cases 256`. [Vision tests](../tests/contracts/stdlib/vision.rv) cover area conservation, byte-level compositing, half-pixel centers, extreme aspect ratios, NMS ordering, target reuse, and region connectivity. Numeric spot checks used [PyTorch bilinear](https://docs.pytorch.org/docs/stable/generated/torch.nn.functional.interpolate.html) with corner alignment and antialiasing disabled, separate overlap weights for area sampling and SciPy region labeling. Those external checks are supplementary.

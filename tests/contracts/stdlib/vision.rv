@@ -669,3 +669,118 @@ fn test_vision_f32_rows() -> result<unit> {
         ok(())
     })
 }
+
+fn video_words(bytes samples, int bits) -> bytes {
+    let mut data = buf.zeroed(2*buf.len(samples));
+    for i in 0..buf.len(samples) {
+        let value = samples[i]<<(bits-8);
+        data[2*i] = value&255;
+        data[2*i+1] = value>>8;
+    }
+    data
+}
+
+// Independently generated BT.601 values for black, white, red, green,
+// blue and a mixed color. Check both clipping and chroma plane order.
+fn test_vision_video_colors() -> result<unit> {
+    let rgb = hex"00000000ffffff33ff00000000ff00ff0000ff702878dcff";
+    let limited = [hex"10eb5191296c",hex"80805a36f0b8",hex"8080f0226e56"];
+    let full = [hex"00ff4c961d6b",hex"8080552cffbf",hex"8080ff156b50"];
+    test.equal(v.rgba_yuv444(rgb,false)?,limited);
+    test.equal(v.rgba_yuv444(rgb,true)?,full);
+    test.equal(v.yuv_rgba(v.Yuv(3,2,"444",8,false),limited)?,
+        hex"000000fffffffffffe0000ff00ff01ff0000ffff2877dcff");
+    test.equal(v.yuv_rgba(v.Yuv(3,2,"444",8,true),full)?,
+        hex"000000fffffffffffe0000ff00ff01ff0000feff2878dbff");
+    test.equal(v.yuv_rgba(v.Yuv(2,1,"mono",10,true),[hex"0000ff03"])?,
+        hex"000000ffffffffff");
+    test.equal(v.yuv_rgba(v.Yuv(2,1,"444alpha",8,false),
+        [hex"10eb",hex"8080",hex"8080",hex"001f"])?,hex"00000000ffffff1f");
+    trials(|seed| {
+        let w = 1+draw(seed,0)%9;
+        let h = 1+draw(seed,1)%5;
+        let mut rgba = buf.zeroed(w*h*4);
+        for i in 0..buf.len(rgba) { rgba[i] = draw(seed,2+i)&255; }
+        let range = (seed&1)==1;
+        let planes = v.rgba_yuv444(rgba,range)?;
+        let frame = v.Yuv(w,h,"444",8,range);
+        test.equal(v.yuv_sizes(frame)?,[w*h,w*h,w*h]);
+        let got = v.yuv_rgba(frame,planes)?;
+        for i in 0..buf.len(got) {
+            if i%4==3 { test.equal(got[i],255); }
+            else { test.expect(math.abs_diff(got[i],rgba[i])<=2,"RGB round trip"); }
+        }
+        ok(())
+    })
+}
+
+fn test_vision_video_layouts() -> result<unit> {
+    let y = hex"107f81eb";
+    let u = hex"5af0";
+    let v0 = hex"f06e";
+    let expected = v.yuv_rgba(v.Yuv(4,1,"422",8,false),[y,u,v0])?;
+    test.equal(v.yuv_rgba(v.Yuv(4,1,"yuy2",8,false),[hex"105a7ff081f0eb6e"])?,expected);
+    test.equal(v.yuv_rgba(v.Yuv(4,1,"yvyu",8,false),[hex"10f07f5a816eebf0"])?,expected);
+    test.equal(v.yuv_rgba(v.Yuv(4,1,"uyvy",8,false),[hex"5a10f07ff0816eeb"])?,expected);
+    trials(|seed| {
+        let w = 1+draw(seed,0)%15;
+        let h = 1+draw(seed,1)%7;
+        let bits = [9,10,12,14,16][seed%5];
+        let kind = ["mono","444","422","420","411"][(seed/5)%5];
+        let stride = if kind=="411" { 4 } else if kind=="444" || kind=="mono" { 1 } else { 2 };
+        let rows = if kind=="420" { (h+1)/2 } else { h };
+        let count = rows*((w+stride-1)/stride);
+        let mut luma = buf.zeroed(w*h);
+        let mut cb = buf.zeroed(count);
+        let mut cr = buf.zeroed(count);
+        for i in 0..w*h { luma[i] = draw(seed,2+i)&255; }
+        for i in 0..count {
+            cb[i] = draw(seed,140+i)&255;
+            cr[i] = draw(seed,280+i)&255;
+        }
+        let input = if kind=="mono" { [luma] } else { [luma,cb,cr] };
+        let reference = v.yuv_rgba(v.Yuv(w,h,kind,8,false),input)?;
+        let wide = v.Yuv(w,h,kind,bits,false);
+        let words = [for samples in input { video_words(samples,bits) }];
+        test.equal(v.yuv_sizes(wide)?,[for plane in words { buf.len(plane) }]);
+        test.equal(v.yuv_rgba(wide,words)?,reference);
+        if kind=="420" {
+            for layout in ["nv12","nv21"] {
+                let mut pairs = buf.zeroed(2*count);
+                let slot = if layout=="nv12" { 0 } else { 1 };
+                for i in 0..count {
+                    pairs[2*i+slot] = cb[i];
+                    pairs[2*i+1-slot] = cr[i];
+                }
+                test.equal(v.yuv_rgba(v.Yuv(w,h,layout,8,false),[luma,pairs])?,reference);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_vision_video_limits() -> result<unit> {
+    for bad in [v.Yuv(0,1,"420",8,false),v.Yuv(3,1,"yuy2",8,false),v.Yuv(1,1,"rgb",8,false),
+                v.Yuv(1,1,"nv12",10,false),v.Yuv(~0,2,"444",8,true),v.Yuv(8192,8193,"420",8,true)] {
+        test.expect(is_err(v.yuv_sizes(bad)),"invalid plane dimensions, layout or depth");
+    }
+    test.expect(is_err(v.rgba_yuv444(b"",false)),"empty frame");
+    test.expect(is_err(v.yuv_rgba(v.Yuv(1,1,"mono",10,false),[hex"0004"])),"invalid luma");
+    test.expect(is_err(v.yuv_rgba(v.Yuv(1,1,"420",12,false),[hex"1000",hex"ff0f",hex"0010"])),"invalid chroma");
+    trials(|seed| {
+        let w = 1+draw(seed,0)%13;
+        let h = 1+draw(seed,1)%8;
+        let layout = ["mono","444alpha","411","420","nv21"][seed%5];
+        let frame = v.Yuv(w,h,layout,8,true);
+        let sizes = v.yuv_sizes(frame)?;
+        let mut parts = [for n in sizes { buf.zeroed(n) }];
+        let index = draw(seed,2)%list_len(sizes);
+        parts[index] = buf.zeroed(sizes[index]-1);
+        test.expect(is_err(v.yuv_rgba(frame,parts)),"truncated plane");
+        parts[index] = buf.zeroed(sizes[index]+1);
+        test.expect(is_err(v.yuv_rgba(frame,parts)),"trailing sample");
+        test.expect(is_err(v.yuv_rgba(frame,[])),"missing planes");
+        test.expect(is_err(v.rgba_yuv444(buf.zeroed(4*w*h+1),false)),"incomplete RGBA");
+        ok(())
+    })
+}

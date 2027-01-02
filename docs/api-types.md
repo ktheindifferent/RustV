@@ -1691,6 +1691,10 @@ Packing limits `int width` and `int height`, per-side margins `int padding` and 
 
 A checked pixel buffer and frame index from [packing](api/atlas.md#pack-and-draw) or [loading a sheet](api/atlas.md#save-and-load-a-sheet). Use the module functions to read its size, pixels and named frames.
 
+### `vision.Yuv`
+
+A [video frame layout](api/vision.md#convert-video-planes) with `int width`, `int height`, `text layout`, `int bits` per sample and `bool full` for full-range codes. Use `vision.yuv_sizes` to validate the description and get the byte counts in plane order.
+
 ### `vision.Fit`
 
 `Stretch` resizes independently on both axes. `Contain` pads the shorter dimension and `Cover` crops the longer one to preserve proportions.

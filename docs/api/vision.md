@@ -54,6 +54,59 @@ Multiply by the standard deviation and add the mean. This reverses normalization
 
 Select one image by its zero-based index in an NHWC batch. Choose the order used to prepare it. The output contains opaque RGBA bytes. Channel values outside zero through one are clamped. Values halfway between two bytes round up. To show the result, pass the column count, row count and these bytes to `image_rgba`.
 
+## Convert video planes
+
+The two pixels below share their chroma. A limited-range 10-bit black has luma 64 and a white has luma 940. Both chroma samples are neutral at 512.
+
+```rustv playground
+use std vision;
+use std encoding;
+
+fn main() -> result<unit> {
+    let frame = vision.Yuv(2,1,"420",10,false);
+    let sizes = vision.yuv_sizes(frame)?;
+    print(f"{sizes[0]} bytes of luma");
+    let rgba = vision.yuv_rgba(frame,[hex"4000ac03",hex"0002",hex"0002"])?;
+    let planes = vision.rgba_yuv444(rgba,false)?;
+    print(encoding.hex(planes[0]));
+    ok(())
+}
+```
+
+```text
+4 bytes of luma
+10eb
+```
+
+### `vision.Yuv`
+
+Describe a frame by its width and height in pixels, layout, bits per sample and range. Set `full` to `true` for full range and `false` for limited range. Use `vision.yuv_sizes` to validate these settings before reading the planes.
+
+### `vision.yuv_sizes`
+
+Validate a [frame description](../api-types.md#visionyuv) and return the exact byte count for each plane. Supply positive dimensions through 65,536 on either axis and at most 67,108,864 pixels. Planes have tightly packed top-down rows. Round partial chroma blocks up on each axis. Remove any row padding added by the container before passing the planes to the converter.
+
+| Layout | Plane order | Chroma block |
+| --- | --- | --- |
+| `"mono"` | Y | none |
+| `"444"` | Y, Cb, Cr | 1 × 1 |
+| `"422"` | Y, Cb, Cr | 2 × 1 |
+| `"420"` | Y, Cb, Cr | 2 × 2 |
+| `"411"` | Y, Cb, Cr | 4 × 1 |
+| `"444alpha"` | Y, Cb, Cr, straight alpha | 1 × 1 |
+| `"nv12"`, `"nv21"` | Y, then interleaved Cb Cr or Cr Cb | 2 × 2 |
+| `"yuy2"`, `"uyvy"`, `"yvyu"` | One plane of Y0 Cb Y1 Cr, Cb Y0 Cr Y1 or Y0 Cr Y1 Cb | 2 × 1 |
+
+The first five layouts accept 8, 9, 10, 12, 14 or 16 bits. Supply one byte at 8 bits and a little-endian word with unused high bits zero for wider samples. The remaining layouts use 8 bits. Packed 4:2:2 needs an even width. See the [YUV format diagrams](https://learn.microsoft.com/en-us/windows/win32/medfound/recommended-8-bit-yuv-formats-for-video-rendering) for examples of sample order.
+
+### `vision.yuv_rgba`
+
+Convert the supplied planes to straight RGBA8. Each pixel uses the chroma of its own block. The BT.601 conversion uses 16–235 luma and 16–240 chroma scaled by the bit depth for limited range. Set `full` to use the entire code range. Chroma centers on the midpoint code in either case. Monochrome has neutral chroma. Output is opaque unless a straight alpha plane is present. RGB values round to the nearest byte and clip at the endpoints. Missing or extra planes, short or long planes and samples that exceed the declared bit depth fail.
+
+### `vision.rgba_yuv444`
+
+Convert one nonempty straight RGBA8 frame of up to 67,108,864 pixels to three 8-bit planes in Y, Cb, Cr order. Pass `false` for limited range or `true` for full range. This function ignores alpha. Composite transparent content first if a specific background is required. The matrix conversion and rounding can change RGB samples on a round trip.
+
 ## Enlarge F32 image bands
 
 Use a flat channel-last list between the image codec and a model with single-precision filters. Split the low-resolution rows into adjacent intervals to bound output storage. Keep the entire input available so taps can read across interval boundaries.

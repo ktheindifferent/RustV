@@ -2,6 +2,8 @@
 
 Prepare images and locate objects. Import with `use std vision;`.
 
+Convert [video planes](../../docs/api/vision.md#convert-video-planes) to straight RGBA8 before using the image or tensor operations. Size a frame with `yuv_sizes` and use `rgba_yuv444` to write separate 8-bit Y, Cb and Cr planes.
+
 [API guide](../../docs/api/vision.md) · [module index](../../docs/api/README.md)
 
 | Task | Start with |
