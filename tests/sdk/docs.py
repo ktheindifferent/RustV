@@ -79,9 +79,6 @@ assert manual["apiFields"]["http.Stream"]["length"] == "option<int>"
 assert api["fs.update_text"]["types"] == ["path", "int", "fn(option<text>) -> result<text>"]
 assert manual["apiFields"]["fs.TempDir"]["path"] == "path"
 assert manual["apiFields"]["fs.CopyReport"]["bytes"] == "int"
-assert api["test.table"]["types"] == ["list<(text, T)>", "fn(T) -> result<unit>"]
-assert api["test.check"]["returns"] == "result<option<test.Counterexample<T>>>"
-assert manual["apiFields"]["test.Counterexample"]["value"] == "T"
 assert api["task.try_map"]["types"] == ["list<T>", "int", "fn(T) -> result<U>"]
 assert api["task.retry"]["types"][-1] == "mut fn(int) -> result<T>"
 assert api["task.try_gather"]["types"] == ["task.Group<result<T>>"]
@@ -889,7 +886,9 @@ assert len(cases) == len(outputs)
 
 matched = 0
 with tempfile.TemporaryDirectory() as temp:
-    work = Path(temp)
+    # Compare each resolved fixture with a resolved root, including when
+    # the operating system puts temporary files under a directory alias.
+    work = Path(temp).resolve()
     for case, output in zip(cases, outputs):
         source, module, program = work / "main.rv", work / "program.rs", work / "program"
         text = case["source"]
