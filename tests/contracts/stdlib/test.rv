@@ -319,7 +319,10 @@ fn test_sample_inputs() -> result<unit> {
         test.fuzz_bytes(data, n, |v| { push(seen, v); ok(()) })?;
         test.equal(seen, [for edit in edits { edit.data }]);
         test.fails(test.fuzz_bytes(data, n, |v| err("stop")), f"insert at byte {edits[0].at} failed (stop)");
-        test.fails(test.byte_mutations(bytes.zeroed(4097), n), "4096");
+        let oversized = bytes.zeroed(4097);
+        test.fails(test.byte_mutations(oversized, n), "4096");
+        test.fails(test.fuzz_bytes(oversized, n, |v| { push(seen, v); ok(()) }), "4096");
+        test.equal(list_len(seen), list_len(edits));
         ok(())
     })
 }
@@ -386,15 +389,34 @@ fn test_command_capture() -> result<unit> {
     waiting.timeout_ms = 50;
     test.fails(test.run(waiting), "timed out after 50 ms");
     trials(|n| {
-        let mut invalid = test.command(program, [int_text(n)]);
+        // A single argument and two separate words can have the same
+        // spelling when joined. Preserve the caller's argument boundaries.
+        let value = literal + " " + int_text(n);
+        let mut invalid = test.command(program, [value]);
+        let split = test.command(program, [literal, int_text(n)]);
+        test.equal(invalid.arguments, [value]);
+        test.not_equal(invalid.arguments, split.arguments);
+        let missing = fs.join(folder.path, "missing program " + int_text(n));
+        let mut launch = test.command(missing, []);
+        launch.environment = map["RUSTV_SAMPLE" => value];
+        test.fails(test.run(launch), "cannot start command");
+        test.equal(env.get("RUSTV_SAMPLE"), before);
+        // Exercise validation on every draw without launching one child
+        // per input. Both endpoints must pass the first check.
         invalid.timeout_ms = if n % 2 == 0 { 0 } else { 86400001 };
-        test.fails(test.run(invalid), "command timeout");
-        invalid.timeout_ms = 1;
+        let err(reason) = test.run(invalid) else { return err("accepted an invalid deadline"); };
+        test.contains(reason, "command timeout of 1 to 86400000 ms");
+        invalid.timeout_ms = if n % 2 == 0 { 1 } else { 86400000 };
         invalid.max_output = 16777217 + n % 256;
         test.fails(test.run(invalid), "16 MiB");
-        invalid.max_output = 1;
+        invalid.max_output = if n % 2 == 0 { 0 } else { 16777216 };
         let mut bad = map<text, text>();
-        put(bad, "invalid=" + int_text(n), "unused");
+        match n % 4 {
+            0 { put(bad, "", value); }
+            1 { put(bad, "invalid=" + int_text(n), value); }
+            2 { put(bad, "invalid\0" + int_text(n), value); }
+            _ { put(bad, "RUSTV_SAMPLE", value + "\0"); }
+        }
         invalid.environment = bad;
         test.fails(test.run(invalid), "invalid command environment");
         ok(())

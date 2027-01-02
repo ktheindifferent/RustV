@@ -314,7 +314,7 @@
 ### Changed
 
 - `rustv test` selects the test before creating its async runtime task, reducing the memory needed to compile large suites. Benchmarks continue to use one runtime for all iterations.
-- `make check-test-suite` runs RustV checks for discovery, assertion locations, properties, workspace reports, line and branch coverage, benchmark history and clock replay across all three compiler stages. These checks replace five Python drivers in `make check-bootstrap` and `make check-standard`.
+- `make check-test-suite` runs RustV checks for discovery, assertion locations, properties, workspace reports, line and branch coverage, benchmark history and clock replay across all three compiler stages. These checks replace five Python drivers in `make check-bootstrap` and `make check-standard`. Generated command tests check argument boundaries, launch errors and both ends of the timeout and output limits.
 - [Bilinear RGB enlargement](docs/api/raster.md) reuses neighboring linear-light samples across each output row. The `bilinear-srgb-fast` mode retains its byte rounding at every scale.
 - [F32 image filters](docs/api/tensor.md#apply-f32-filters-to-image-rows) append output in small blocks. Channel means use local accumulators and channel splines can reuse widened slopes. The operations retain the previous F32 rounding order and storage limits.
 - The [streaming checksums](docs/api/hash.md) used by PNG, ZIP and gzip process four bytes at a time for CRC-32 and borrow each block once for Adler-32. Their contract check retains fixed zlib vectors and exercises generated update splits.

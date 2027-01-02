@@ -1293,6 +1293,18 @@ process. Include that policy in `TEST_CHECKS` in `mk/library.mk` and
 stages and `python3 tools/contracts.py stdlib.test language.mutations --stage 2`
 for generated checks, bounded child output and snapshots.
 
+In `tests/contracts/stdlib/test.rv` keep the large child I/O and timeout
+examples outside the trial loop. Each draw checks command boundaries,
+environment validation and an absent executable. This exercises the host
+call without starting a child per draw. Check both the reviewed module
+and the individual references with a fresh report.
+
+```sh
+python3 tools/contracts.py stdlib.test stdlib.clock_virtual --stage 2 --sdk-coverage --cases 64 --timeout 2400 --report build/test-trials.json
+build/contracts/test-lab --verify-inputs --focused build/test-trials.json
+build/contracts/test-lab --verify-checks stdlib.test build/test-trials.json
+```
+
 `core/test/test_assertions.rv` checks equality by reference and only requests
 scalar diagnostics after a mismatch. `stdlib/modules/test/adapter.rv` raises the
 panic at the instrumented call. Keep test sites out of ordinary emitted
