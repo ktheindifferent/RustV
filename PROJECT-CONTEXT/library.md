@@ -60,6 +60,8 @@ The [AVI module](../core/avi/avi.rv) works on file prefixes, packet headers and 
 
 For uncompressed `BI_RGB`, derive the required packet size from the DWORD-aligned stride. FFmpeg can omit the pad bytes in `biSizeImage` while including them in every packet. The signed bitmap height selects row order. The main AVI header always carries the positive height. Emit `00db` in both movie and index for `bitmap` chunks and recognize `00dc` from other writers. BGRX padding never supplies alpha.
 
+For 8-bit YUV and gray, `_yuv_formats` gives the supported FourCCs, lowercase codec strings and nominal bit counts. Both height signs mean top-down rows. `_frame_size` counts tight samples, including partial chroma blocks. Allow a nominal rounded `biSizeImage` for compatibility with FFmpeg but validate the actual packet length against the plane sizes. Treat only the final RIFF byte as padding. Keep color conversion and matrix selection in the caller. See `test_avi_yuv_packets` for odd dimensions, the optional negative height and the sample field checks.
+
 Run `python3 tools/contracts.py stdlib.avi --stage 2 --cases 256 --sdk-coverage`. The [contracts](../tests/contracts/stdlib/avi.rv) include a two-frame FFmpeg fixture with audio first and check the index against explicit bytes.
 
 ## Application runtime

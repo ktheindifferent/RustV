@@ -44,6 +44,26 @@ fn _part(bytes data, int pos, int limit) -> result<_Part> {
     ok(_Part(data[pos..pos+4],start,end,next))
 }
 
+// Supported tight YUV packets. The final field is the nominal bit
+// count in the bitmap header, before rounding partial chroma blocks.
+fn _yuv_formats() -> list<(bytes,text,int)> {
+    [(b"YUY2","yuy2",16),(b"UYVY","uyvy",16),(b"YVYU","yvyu",16),
+     (b"I420","i420",12),(b"IYUV","iyuv",12),(b"YV12","yv12",12),
+     (b"NV12","nv12",12),(b"NV21","nv21",12),(b"Y42B","y42b",16),
+     (b"Y41B","y41b",12),(b"Y800","y800",8),(b"GREY","grey",8)]
+}
+
+// Resolve the format tag before interpreting a signed height.
+fn _yuv_codec(bytes id, int bits) -> result<text> {
+    for (tag,name,depth) in _yuv_formats() {
+        if id==tag {
+            if bits!=depth { return err("inconsistent AVI YUV bit count"); }
+            return ok(name);
+        }
+    }
+    err("unsupported AVI video codec")
+}
+
 // Check the dimensions and time base before choosing the compression tag.
 fn _video(Video v) -> result<bytes> {
     if v.width==0 || v.width>32767 || v.height==0 || v.height>32767 {
@@ -56,7 +76,15 @@ fn _video(Video v) -> result<bytes> {
     if v.codec=="mjpeg" { return ok(b"MJPG"); }
     if v.codec=="png" { return ok(b"MPNG"); }
     if _dib_width(v.codec)!=0 { return ok(b"DIB "); }
-    err("expected MJPEG, PNG or an uncompressed RGB bitmap")
+    for (id,name,_) in _yuv_formats() {
+        if name==v.codec {
+            if (name=="yuy2" || name=="uyvy" || name=="yvyu") && v.width%2!=0 {
+                return err("packed AVI 4:2:2 needs an even width");
+            }
+            return ok(id);
+        }
+    }
+    err("expected MJPEG, PNG or an uncompressed RGB or YUV bitmap")
 }
 
 // BI_RGB stores blue first with an unused high byte at 32 bits.
@@ -75,6 +103,21 @@ fn _top_down(Video v) -> bool {
 // independently padded to a four-byte boundary.
 fn _dib_stride(Video v) -> int {
     ((v.width*_dib_width(v.codec)+3)/4)*4
+}
+
+// For recognized video formats, zero means a variable-sized packet.
+// Every fixed size excludes RIFF padding after the packet.
+fn _frame_size(Video v) -> int {
+    let name = v.codec;
+    let w = v.width;
+    let h = v.height;
+    if name=="png" || name=="mjpeg" { return 0; }
+    if _dib_width(name)!=0 { return _dib_stride(v)*h; }
+    if name=="grey" || name=="y800" { return w*h; }
+    if name=="yuy2" || name=="uyvy" || name=="yvyu" { return 2*w*h; }
+    if name=="y42b" { return w*h+2*((w+1)/2)*h; }
+    if name=="y41b" { return w*h+2*((w+3)/4)*h; }
+    w*h+2*((w+1)/2)*((h+1)/2)
 }
 
 fn _dib_layout(Video v) -> result<(int,int)> {
@@ -212,15 +255,21 @@ fn _image(_Track track) -> result<Video> {
         "mjpeg"
     } else if id==b"MPNG" || id==b"png " {
         "png"
-    } else { return err("unsupported AVI video codec"); };
+    } else {
+        let name = _yuv_codec(id,_num(data,14,2)?)?;
+        // Uncompressed YUV always starts at the top.
+        if height>0x7fffffff { height = 0x100000000-height; }
+        name
+    };
     let v = Video(codec,_num(data,4,4)?,height,track.rate,track.scale);
     let _ = _video(v)?;
-    if _dib_width(codec)!=0 {
-        let length = _dib_stride(v)*v.height;
+    let length = _frame_size(v);
+    if length!=0 {
         let declared = _num(data,20,4)?;
-        // Some muxers omit padding in biSizeImage. The packet itself
-        // must still include all padding, even on the last row.
-        if declared!=0 && declared!=length && declared!=v.width*v.height*_dib_width(codec) {
+        // Some muxers use a nominal bit count that omits DIB padding
+        // or partial chroma blocks. Check the packet size separately.
+        let nominal = (v.width*v.height*_num(data,14,2)?+7)/8;
+        if declared!=0 && declared!=length && declared!=nominal {
             return err("inconsistent AVI bitmap size");
         }
         if track.sample_size!=0 && track.sample_size!=length {
@@ -296,7 +345,8 @@ fn _streams(bytes data, _Part hdrl, int start, int end) -> result<Header> {
             _num(main,36,4)? !=v.height || (_num(main,12,4)?&32)!=0 {
         return err("inconsistent or index-dependent AVI header");
     }
-    if _dib_width(v.codec)!=0 { video_sample_size = _dib_stride(v)*v.height; }
+    let fixed = _frame_size(v);
+    if fixed!=0 { video_sample_size = fixed; }
     let total = _num(main,16,4)?;
     if frames>0 && total>0 && total!=frames { return err("conflicting AVI frame counts"); }
     if frames==0 { frames = total; }
@@ -416,7 +466,7 @@ fn _stream(bytes tag, bytes handler, int scale, int rate, int length,
     _chunk(b"LIST",buf.join([b"strl",_chunk(b"strh",header)?,_chunk(b"strf",format)?],b""))
 }
 
-// Build the compressed video stream and bitmap format chunks.
+// Build the video stream and bitmap format chunks.
 fn _bitmap(Video v, bytes id, int frames, int largest) -> result<bytes> {
     let step = _dib_width(v.codec);
     if step!=0 {
@@ -426,9 +476,16 @@ fn _bitmap(Video v, bytes id, int frames, int largest) -> result<bytes> {
             _words([0,size,0,0,0,0])?],b"");
         return _stream(b"vids",id,v.scale,v.rate,frames,size,0,v.width,v.height,format);
     }
-    let bpp = if v.codec=="png" { 32 } else { 24 };
+    let mut bpp = if v.codec=="png" { 32 } else { 24 };
+    let mut size = v.width*v.height*(bpp/8);
+    if v.codec!="png" && v.codec!="mjpeg" {
+        for (tag,_,depth) in _yuv_formats() {
+            if id==tag { bpp = depth; }
+        }
+        size = _frame_size(v);
+    }
     let format = buf.join([_words([40,v.width,v.height])?,_short(1)?,_short(bpp)?,id,
-        _words([v.width*v.height*(bpp/8),0,0,0,0])?],b"");
+        _words([size,0,0,0,0])?],b"");
     _stream(b"vids",id,v.scale,v.rate,frames,largest,0,v.width,v.height,format)
 }
 
@@ -457,7 +514,7 @@ fn _wave(Pcm audio, int length, int largest) -> result<bytes> {
 // the entire movie.
 fn envelope(Video video, option<Pcm> audio, list<Chunk> chunks) -> result<Envelope> {
     let handler = _video(video)?;
-    let bitmap_size = _dib_stride(video)*video.height;
+    let bitmap_size = _frame_size(video);
     let total = list_len(chunks);
     if total==0 || total>_MAX_PACKETS { return err("invalid AVI packet count"); }
     let mut align = 0;
