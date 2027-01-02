@@ -15,6 +15,8 @@
 
 ### Added
 
+- [Review and update Windows directory thumbnails](stdlib/windows/directory/README.md#review-a-directory-thumbnail) by GUID. The separate binary read keeps images out of contact pages. Updates compare the reviewed snapshot and verify the stored bytes.
+
 - [Exercise native Android screens](stdlib/android/app/README.md#check-screens-on-android) with RustV test scripts on a selected device. The host validates commands before installation. An isolated test APK records effects and the driver requests removal after the run.
 - Build Android 11+ applications from [RustV screens and actions](stdlib/android/app/README.md). Developer SDKs include the relocatable source kit, Android view host and a sample application. The builder supports ARM64 and x86-64, optional signing and 16 KB page alignment. The kit and built APK include the GPL, runtime exception and credits.
 - Use [hosted payments](stdlib/service_clients/payments/README.md) with `use sdk payments;` in the optional host SDK. Start Stripe Checkout sessions, create and capture PayPal orders, issue Strike Lightning invoices and quotes, check payment status, verify provider notifications and link Ko-fi profiles. Rebuild with `make sdk-service-clients`.
