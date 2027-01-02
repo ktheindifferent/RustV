@@ -2549,13 +2549,17 @@ fn test_git_index_extensions() -> result<unit> {
     test.expect(!_index_undo(undo,0,bytes.len(undo)-1,false),"truncated undo ID");
     test.expect(!_index_undo(names,0,bytes.len(names)-1,true),"truncated name");
     test.expect(is_err(_index_extensions(hex"6c696e6b00000000",0,8)),"ignored mandatory link");
-    test.equal(_index_field(b"8\0",0,2,8,0,100),none::<(int,int)>());
-    test.equal(_index_field(b"99\0",0,3,10,0,98),none::<(int,int)>());
+    let octal=b"8\0";
+    let decimal=b"99\0";
+    test.equal(_git_index_number(0,2,8,0,100,|i| octal[i]),none::<(int,int)>());
+    test.equal(_git_index_number(0,3,10,0,98,|i| decimal[i]),none::<(int,int)>());
+    test.equal(_git_index_number(1,3,10,0,9,|i| decimal[i]),some((9,3)));
+    test.equal(_git_index_number(1,2,10,0,9,|i| decimal[i]),none::<(int,int)>());
     trials(|n| {
         let number = n%100000;
         let field = encoding.bytes(int_text(number)+" ");
         let size = bytes.len(field);
-        test.equal(_index_field(field,0,size,10,32,number),some((number,size)));
+        test.equal(_git_index_number(0,size,10,32,number,|i| field[i]),some((number,size)));
         let kind = [b"TREE",b"REUC",b"NAME",b"ZZZZ"][n%4];
         let data = [tree,undo,names,field][n%4];
         let block = bytes.join([kind,encoding.uint_be(bytes.len(data),4)?,data],b"");
