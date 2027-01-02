@@ -5,15 +5,19 @@ use super::{
     fixes::{self, Edit},
     index::{Document, Index},
     project::Project,
-    protocol::quote,
     Result,
 };
 #[cfg(not(rv_scanner))]
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+#[cfg(not(rv_scanner))]
+use super::protocol::quote;
+#[cfg(not(rv_scanner))]
 use std::path::Path;
 
+#[cfg(not(rv_scanner))]
 const LINT: &str = "usage: rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]";
+#[cfg(not(rv_scanner))]
 const FIX: &str = "usage: rustv fix [--check | --dry-run] [PROJECT | SOURCE...]";
 
 #[cfg(rv_scanner)]
@@ -67,14 +71,16 @@ fn flow_warnings(words: &[String]) -> Vec<(usize, u8)> {
 }
 
 pub(super) struct Warning {
+    #[cfg(not(rv_scanner))]
     pub pos: usize,
+    #[cfg(not(rv_scanner))]
     pub code: String,
     pub message: String,
     pub edit: Option<Edit>,
 }
 
+#[cfg(not(rv_scanner))]
 impl Warning {
-    #[cfg(not(rv_scanner))]
     fn new(pos: usize, code: &'static str, message: impl Into<String>) -> Self {
         Self {
             pos,
@@ -84,7 +90,6 @@ impl Warning {
         }
     }
 
-    #[cfg(not(rv_scanner))]
     fn with(mut self, edit: Edit) -> Self {
         self.edit = Some(edit);
         self
@@ -297,7 +302,7 @@ pub(super) fn warnings(index: &Index, doc: &Document, discarded: &[usize]) -> Ve
 }
 
 #[cfg(rv_scanner)]
-pub(super) fn warnings(index: &Index, doc: &Document, discarded: &[usize]) -> Vec<Warning> {
+fn results(index: &Index, doc: &Document, discarded: &[usize]) -> RvList<scanner::rv_LintWarning> {
     let definitions = doc.definitions.iter().map(|def| scanner::rv_LintDefinition {
         p_index: def.index as u64,
         p_limit: def.limit as u64,
@@ -322,9 +327,12 @@ pub(super) fn warnings(index: &Index, doc: &Document, discarded: &[usize]) -> Ve
         |at| doc.text.as_bytes().get(at as usize).map_or(256, |&b| b as u64),
     );
     let tokens = discarded.iter().filter_map(|&offset| doc.token(offset).map(|i| i as u64)).collect();
-    scanner::rv_lint_results(warnings, RvList::new(tokens)).into_vec().into_iter().map(|issue| Warning {
-        pos: issue.p_pos as usize,
-        code: issue.p_code,
+    scanner::rv_lint_results(warnings, RvList::new(tokens))
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn warnings(index: &Index, doc: &Document, discarded: &[usize]) -> Vec<Warning> {
+    results(index, doc, discarded).into_vec().into_iter().map(|issue| Warning {
         message: issue.p_message,
         edit: issue.p_edit.map(|edit| Edit::new(
             edit.p_first as usize..edit.p_end as usize, edit.p_replacement,
@@ -332,6 +340,7 @@ pub(super) fn warnings(index: &Index, doc: &Document, discarded: &[usize]) -> Ve
     }).collect()
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn run(args: &[OsString], fix: bool) -> Result<()> {
     let usage = if fix { FIX } else { LINT };
     let (mut json, mut deny, mut check, mut dry) = (false, false, false, false);
@@ -377,4 +386,35 @@ pub(super) fn run(args: &[OsString], fix: bool) -> Result<()> {
         return Err("lint warnings denied".into());
     }
     Ok(())
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn run(args: &[OsString], fix: bool) -> Result<()> {
+    scanner::rv_lint_command(fix, args.len() as u64,
+        |i| args[i as usize].to_str().map(str::to_owned),
+        |options| {
+            let paths: Vec<_> = options.p_paths.into_vec().into_iter()
+                .map(|i| args[i as usize].clone()).collect();
+            let project = Project::load(&paths, true)?;
+            if fix {
+                fixes::run(project, options.p_check, options.p_dry)?;
+                return Ok(RvList::new(Vec::new()));
+            }
+            let discarded = project.analyze_results(true)?;
+            let mut messages = vec![];
+            for path in &project.index.owned {
+                let doc = &project.index.files[path];
+                let offsets = discarded.get(path).map(Vec::as_slice).unwrap_or_default();
+                let issues = results(&project.index, doc, offsets);
+                messages.extend(scanner::rv_lint_messages(
+                    path.to_string_lossy().into_owned(), issues, options.p_json, |i| {
+                        let (line, column) = doc.lines.human(&doc.text, doc.offset(i as usize));
+                        (line as u64, column as u64)
+                    },
+                ).into_vec());
+            }
+            Ok(RvList::new(messages))
+        },
+        |message| println!("{message}"),
+    )
 }

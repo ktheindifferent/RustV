@@ -55,6 +55,7 @@ fn main() {
 }
 '''.replace("\n", "\r\n").encode("utf-8")
     baseline = None
+    reports = None
     for driver in STAGES:
         main.write_bytes(source)
         module.write_text('''module values;
@@ -63,7 +64,21 @@ pub fn number() -> int { let mut n = 5; n }
 ''', encoding="utf-8")
         extra.write_text("fn test_sample() { let mut note = 42; }\n")
         before = {file: file.read_bytes() for file in (main, module, extra, library)}
-        entries = json.loads(run("lint", project, "--json"))
+        text = run("lint", project)
+        report = run("lint", "--json", project, "--json")
+        if reports is None:
+            reports = text, report
+        assert reports == (text, report), driver
+        assert text.endswith("13 warning(s)\n")
+        assert run("lint", project, "--deny-warnings", "--json", error="warnings denied") == report
+        for command in ("lint", "fix"):
+            assert run(command, "-h", "--bad").startswith(f"usage: rustv {command} ")
+            run(command, "--bad", "-h", error=f"usage: rustv {command} ")
+        run("lint", "--check", project, error="usage: rustv lint ")
+        run("fix", "--json", project, error="usage: rustv fix ")
+        run("fix", "--check", project, "--dry-run", error="usage: rustv fix ")
+        run("fix", "--dry-run", project, "--check", error="usage: rustv fix ")
+        entries = json.loads(report)
         kinds = [issue["code"] for issue in entries if Path(issue["path"]) == main]
         assert kinds == ["unused-import", "unused-import", "unused-binding", "boolean-comparison",
                          "unreachable", "constant-condition", "self-assignment", "repeated-condition",

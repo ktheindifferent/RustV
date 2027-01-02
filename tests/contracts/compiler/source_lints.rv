@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text as utf8;
 
 fn lint_test_span(int i) -> LintSpan { LintSpan(i*4,i*4+2,true) }
 
@@ -88,6 +89,83 @@ fn test_compiler_source_lints() -> result<unit> {
         test.equal(source_lints(file,defs,|i| false,|s,i| i==4 && s==name,lint_test_span,|i| 256),
                    [LintWarning(2,unused,"unused import math",some(LintEdit(0,14,""))),
                     LintWarning(0,"unused-function","unused private function hidden",none())]);
+        ok(())
+    })
+}
+
+fn test_lint_command() -> result<unit> {
+    let check=|fix,words| lint_options(fix,list_len(words),|i| some(words[i]),"usage");
+    for arg in ["-h","--help"] {
+        test.equal(check(false,[arg,"-z"]),ok(none()));
+        test.equal(check(true,[arg,"--json"]),ok(none()));
+        test.equal(check(true,["-z",arg]),err("usage"));
+    }
+    for args in [["--check","--dry-run"],["--dry-run","--check"],["--json"],["--deny-warnings"],["-"]] {
+        test.equal(check(true,args),err("usage"));
+    }
+    for arg in ["--check","--dry-run","--other","--"] {
+        test.equal(check(false,[arg]),err("usage"));
+    }
+    let mut log=list<text>();
+    let mut calls=0;
+    test.equal(lint_command(true,1,|i| some("-h"),|opts| {
+        calls+=1;
+        ok([])
+    },|line| { push(log,line); }),ok(()));
+    test.equal(calls,0);
+    test.equal(log,["usage: rustv fix [--check | --dry-run] [PROJECT | SOURCE...]"]);
+    test.equal(lint_command(false,0,|i| none(),|opts| err("bad project"),
+        |line| { push(log,line); }),err("bad project"));
+    test.equal(list_len(log),1);
+    trials(|n| {
+        let json=n%2==0;
+        let deny=n%4<2;
+        let count=n%7;
+        let mut args=["first.rv","--locked","opaque","last.rv"];
+        if json { push(args,"--json"); }
+        if deny { push(args,"--deny-warnings"); }
+        let mut lines=list<text>();
+        let mut records=list<text>();
+        for i in 0..count { push(records,int_text(n%1000+i)); }
+        let mut observed=list<LintOptions>();
+        let result=lint_command(false,list_len(args),|i| if i==2 { none() } else { some(args[i]) },
+            |o| { push(observed,o); ok(records) },|line| { push(lines,line); });
+        test.equal(observed,[LintOptions(json,deny,false,false,[0,1,2,3])]);
+        if deny && count>0 { test.equal(result,err("lint warnings denied")); }
+        else { test.equal(result,ok(())); }
+        if json { test.equal(lines,["["+text_join(records,",")+"]"]); }
+        else {
+            push(records,int_text(count)+" warning(s)");
+            test.equal(lines,records);
+        }
+        let mode=if json { "--dry-run" } else { "--check" };
+        test.equal(lint_command(true,3,|i| if i==1 { some("") } else { some(mode) },
+            |o| { push(observed,o); ok(["ignored"]) },|line| { push(lines,line); }),ok(()));
+        test.equal(observed[1],LintOptions(false,false,!json,json,[1]));
+        test.equal(list_len(lines),if json { 1 } else { count+1 });
+        ok(())
+    })
+}
+
+fn test_lint_messages() -> result<unit> {
+    let items=[LintWarning(1,"unused","remove \"a\"",some(LintEdit(0,1,""))),
+               LintWarning(2,"other","line\nnext",none())];
+    let locate=|i| (i+1,2*i);
+    test.equal(lint_messages("src/x.rv",items,false,locate),[
+        "src/x.rv:2:2: warning[unused]: remove \"a\" (rustv fix)",
+        "src/x.rv:3:4: warning[other]: line\nnext"]);
+    test.equal(lint_messages("α\\x",items,true,locate),[
+        "{\"path\":\"α\\\\x\",\"line\":2,\"column\":2,\"code\":\"unused\",\"message\":\"remove \\\"a\\\"\",\"fixable\":true}",
+        "{\"path\":\"α\\\\x\",\"line\":3,\"column\":4,\"code\":\"other\",\"message\":\"line\\nnext\",\"fixable\":false}"]);
+    trials(|sample| {
+        let n=sample%1000000;
+        let path="src/"+int_text(n)+".rv";
+        let warnings=[LintWarning(n,"check","message",none())];
+        let row=path+":"+int_text(n+1)+":"+int_text(2*n)+": warning[check]: message";
+        test.equal(lint_messages(path,warnings,false,locate),[row]);
+        let json=lint_messages(path,warnings,true,locate);
+        test.equal(list_len(json),1);
+        test.expect(utf8.ends_with(json[0],",\"fixable\":false}"),"unfixable");
         ok(())
     })
 }

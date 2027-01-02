@@ -144,3 +144,67 @@ fn source_lints(list<text> words, list<LintDefinition> definitions, fn(int) -> b
     }
     issues
 }
+
+// Carry argument positions across the host boundary. An argument that
+// cannot be decoded as UTF-8 is still a valid native path.
+eq struct LintOptions(bool json, bool deny, bool check, bool dry, list<int> paths);
+
+fn lint_options(bool fix, int size, fn(int) -> option<text> read, text usage) -> result<option<LintOptions>> {
+    let mut json=false;
+    let mut deny=false;
+    let mut check=false;
+    let mut dry=false;
+    let mut paths=list<int>();
+    for i in 0..size {
+        let some(arg)=read(i) else { push(paths,i); continue; };
+        if arg=="--help" || arg=="-h" { return ok(none()); }
+        if !fix && arg=="--json" { json=true; }
+        else if !fix && arg=="--deny-warnings" { deny=true; }
+        else if fix && !check && arg=="--dry-run" { dry=true; }
+        else if fix && !dry && arg=="--check" { check=true; }
+        else if arg!="--locked" && text_byte_at(arg,0)==45 { return err(usage); }
+        else { push(paths,i); }
+    }
+    ok(some(LintOptions(json,deny,check,dry,paths)))
+}
+
+// Document offsets stay in the host's line index. Render both formats
+// from the exact same warnings and preserve their source order.
+fn lint_messages(text path, list<LintWarning> issues, bool json,
+                 fn(int) -> (int,int) locate) -> list<text> {
+    let mut lines=list<text>();
+    for issue in issues {
+        let (line,column)=locate(issue.pos);
+        let edit=is_some(issue.edit);
+        if json {
+            let flag=if edit { "true" } else { "false" };
+            push(lines,"{\"path\":"+editor_quote(path)+",\"line\":"+int_text(line)+
+                ",\"column\":"+int_text(column)+",\"code\":"+editor_quote(issue.code)+
+                ",\"message\":"+editor_quote(issue.message)+",\"fixable\":"+flag+"}");
+        } else {
+            let help=if edit { " (rustv fix)" } else { "" };
+            push(lines,path+":"+int_text(line)+":"+int_text(column)+": warning["+
+                issue.code+"]: "+issue.message+help);
+        }
+    }
+    lines
+}
+
+// A failed analysis never prints a partial report. Denying warnings
+// fails only after the complete report has reached the caller.
+fn lint_command(bool fix, int size, fn(int) -> option<text> read,
+                mut fn(LintOptions) -> result<list<text>> execute, mut fn(text) -> unit emit) -> result<unit> {
+    let usage=if fix { "usage: rustv fix [--check | --dry-run] [PROJECT | SOURCE...]" }
+        else { "usage: rustv lint [--json] [--deny-warnings] [PROJECT | SOURCE...]" };
+    let some(options)=lint_options(fix,size,read,usage)? else { emit(usage); return ok(()); };
+    let messages=execute(options)?;
+    if fix { return ok(()); }
+    let count=list_len(messages);
+    if options.json { emit("["+text_join(messages,",")+"]"); }
+    else {
+        for message in messages { emit(message); }
+        emit(int_text(count)+" warning(s)");
+    }
+    if options.deny && count!=0 { return err("lint warnings denied"); }
+    ok(())
+}
