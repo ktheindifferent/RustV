@@ -22,6 +22,9 @@ SUPPORT = ("checks.rv", "example.rv", "build.rv")
 SHARED = frozenset(("lib.rv", "build.rv", "checks.rv"))
 ANDROID_CLIENT = ("android.rv", "jni.rv", "frame.rv")
 ANDROID_SUPPORT = ("jvm_checks.rv",)
+ANDROID_APP = ("app/bridge.rv", "app/ui.rv", "app/example/main.rv", "app/test/steps.rv",
+               "app/example/checks/navigation.rv")
+APP_TEST = "tests/android/app/BridgeCheck.java"
 ANDROID_TRUST = ("trust.rv",)
 ANDROID_POLICY = "core/http/trust_peer.rv"
 ANDROID_TEST = "tests/contracts/android_trust.rv"
@@ -31,13 +34,13 @@ ANDROID_TESTS = {"stdlib/android/android.rv/check_response_fields", "stdlib/andr
 
 
 def source_path(file):
-    if file in ANDROID_CLIENT + ANDROID_SUPPORT + ANDROID_TRUST:
+    if file in ANDROID_CLIENT + ANDROID_SUPPORT + ANDROID_TRUST + ANDROID_APP:
         return "stdlib/android/" + file
     return "stdlib/" + ("platform_http/" if file in SHARED else "windows/") + file
 
 
 SOURCES = frozenset(map(source_path, CLIENT + SUPPORT))
-ANDROID_SOURCES = frozenset(map(source_path, ANDROID_CLIENT + ANDROID_SUPPORT + ANDROID_TRUST))
+ANDROID_SOURCES = frozenset(map(source_path, ANDROID_CLIENT + ANDROID_SUPPORT + ANDROID_TRUST + ANDROID_APP))
 TRIALS = "tests/contracts/winhttp_trials.rv"
 SIMULATION = "tests/contracts/winhttp_simulation.rv"
 BACKEND = "tests/contracts/winhttp_backend.rv"
@@ -50,8 +53,11 @@ def functions(root, files):
             for name in coverage.definitions(root / source_path(file), include_tests=True)}
 
 
-def fingerprint(root=ROOT):
+def fingerprint(root=ROOT, *, android=False):
     files = lantern_package.platform_http_inputs(root)
+    if android:
+        files.update((f"app/{name}", path) for name, path in lantern_package.android_app_inputs(root).items())
+        files[APP_TEST] = root / APP_TEST
     for path in (TRIALS, SIMULATION, BACKEND, source_path("trust.rv"), ANDROID_POLICY, ANDROID_TEST, *ANDROID_JAVA):
         files[path] = root / path
     digest = hashlib.sha256()
@@ -230,6 +236,64 @@ def android_trust(root, work, driver, backend, jvm, inputs, lower, run):
     return hits, first
 
 
+def android_app(root, work, driver, backend, jvm, lower, run):
+    """Check the app kit on the host JVM and verify its navigation script."""
+    source = work / "app-source"
+    lantern_package.android_app_sources(source, stage=True, root=root)
+    output = work / "app"
+    output.mkdir()
+
+    def names(*files):
+        return {name: f"stdlib/android/app/{file}/{name}" for file in files
+                for name in coverage.definitions(source / file)}
+
+    def controller(target, *files):
+        run(driver, "emit-sync", "--inline", *(source / file for file in files), "-o", target)
+        return coverage.instrument(target.read_text(encoding="utf-8"), names(*files), probe)
+
+    # The shared frame is measured by the HTTP client. Only count app
+    # bridge methods in this library. Exercise real Java calls and drops.
+    for file in ("lib", "frame"):
+        (output / f"{file}.rs").write_bytes(lower(source / f"{file}.rv"))
+    bridge = lower(source / "bridge.rv").decode("utf-8")
+    (output / "bridge.rs").write_text(
+        coverage.instrument_native(bridge, names("bridge.rv"), probe), encoding="utf-8")
+    module = output / "controller.rs"
+    module.write_text(controller(module, "ui.rv", "example/main.rv"), encoding="utf-8")
+    run(backend, "--edition=2024", "--crate-name", "rustv_app", "--crate-type=cdylib",
+        "-Coverflow-checks=yes", output / "lib.rs", "-o", output / "librustv_app.so")
+    tools = jvm.parents[1] / "bin"
+    run(tools / "javac", "--release", "11", "-encoding", "UTF-8", "-d", output,
+        source / "java/org/rustv/android/Bridge.java", root / APP_TEST)
+    result = run(tools / "java", "-Xcheck:jni", "-cp", output, f"-Djava.library.path={output}",
+                 "org.rustv.android.BridgeCheck")
+    hits = events(result.stderr)[0]
+
+    # Compile the actual script and helper sources with the selected
+    # stage. Additional UI assertions cover controls outside the example.
+    steps = output / "steps.rs"
+    module = controller(steps, "ui.rv", "test/steps.rv", "example/checks/navigation.rv")
+    steps.write_text('#![allow(dead_code, unused_imports, unused_parens)]\n' + module + r'''
+fn main() {
+    rv_main();
+    rv_send_event("greet".into(), "A\tB".into());
+    assert_eq!(rv_android_section("Path".into()), "section\t\tPath\t\n");
+    assert_eq!(rv_android_metric("Steps".into(), "9".into()), "metric\t\tSteps\t9\n");
+    assert_eq!(rv_android_code("1\n2".into()), "code\t\t1%0A2\t\n");
+    assert_eq!(rv_android_row("go".into(), "Next".into(), "%".into()), "row\tgo\tNext\t%25\n");
+    assert_eq!(rv_android_progress("Wait".into()), "progress\t\tWait\t\n");
+}
+''', encoding="utf-8")
+    run(backend, "--edition=2024", "-Coverflow-checks=yes", steps, "-o", output / "steps")
+    result = run(output / "steps")
+    commands = [line for line in result.stdout.split(b"\n") if line]
+    if (len(commands) != 14 or commands[2] != "input\t\tJun 🌿\t".encode()
+            or commands[-2:] != [b"effect\tfinish\t\t", b"send\tgreet\tA%09B\t"]):
+        raise ValueError("unexpected Android example navigation commands")
+    hits.update(events(result.stderr)[0])
+    return hits
+
+
 def execute(args, work, inputs, root):
     driver = ROOT / "build" / f"rustv{args.stage}"
     backend = shutil.which(args.backend)
@@ -242,7 +306,7 @@ def execute(args, work, inputs, root):
     env = coverage.worker_environment(os.environ)
     kit = work / "source"
     output = work / "generated"
-    before = fingerprint(root)
+    before = fingerprint(root, android=jvm)
     lantern_package.platform_http_sources(kit, stage=True, root=root)
 
     def run(*command):
@@ -318,7 +382,8 @@ def execute(args, work, inputs, root):
         trusted, initial = android_trust(root, work, driver, backend, vm, inputs, lower, run)
         hits.update(trusted)
         first.update(initial)
-    if before != fingerprint(root):
+        hits.update(android_app(root, work, driver, backend, vm, lower, run))
+    if before != fingerprint(root, android=jvm):
         raise ValueError("HTTP client sources changed during the checks")
     return dict(mode=mode, stage=args.stage, source_id=before, hits=sorted(hits), first_inputs=first)
 
@@ -328,8 +393,8 @@ def catalog(root, android=False):
         names = functions(root, ANDROID_CLIENT + ANDROID_TRUST)
         if not ANDROID_TESTS <= names:
             raise ValueError("Android fixed test inventory changed")
-        return dict(source_id=fingerprint(root), client=sorted(names - ANDROID_TESTS),
-                    support=sorted(functions(root, ANDROID_SUPPORT) | ANDROID_TESTS))
+        return dict(source_id=fingerprint(root, android=True), client=sorted(names - ANDROID_TESTS),
+                    support=sorted(functions(root, ANDROID_SUPPORT + ANDROID_APP) | ANDROID_TESTS))
     return dict(source_id=fingerprint(root), client=sorted(functions(root, CLIENT)),
                 support=sorted(functions(root, SUPPORT)))
 

@@ -841,6 +841,11 @@ each report passed to `--verify-release`.
 
 A host simulation covers the portable Windows client. A Win64 executable
 also exercises the Windows implementation. The JNI run uses a host JVM.
+It also exercises the Android app bridge, screen helpers and example
+navigation commands. Regenerate older Android reports with
+`make check-android-http-contracts` before a full check. Use the
+[device tests](../stdlib/android/app/README.md#check-screens-on-android)
+to check rendered controls on Android.
 Check Android lifecycle and trust on a device separately. The results
 describe the inputs and code paths exercised. They cannot establish
 safety for inputs outside the checked domains.

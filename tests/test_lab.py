@@ -1363,7 +1363,7 @@ def verify_full_trial_gate(work, source, page):
                   sources=dict(total=4, executed=4, trial_executed=4, missing=[],
                                examples_only=[], shared=[], unassigned=[]))
 
-    def render(lines, outcomes, accept):
+    def render(lines, outcomes, accept, error=b"Inconsistent full check result"):
         item.update(example_lines=[9] if lines < 2 else [],
                     example_outcomes=[dict(line=8, block=0, arm=1)] if outcomes < 2 else [])
         for counts in (item, coverage):
@@ -1374,7 +1374,7 @@ def verify_full_trial_gate(work, source, page):
         if accept:
             assert result.returncode == 0, result.stderr
             return page.read_text(encoding="utf-8")
-        assert result.returncode and b"Inconsistent full check result" in result.stderr, result
+        assert result.returncode and error in result.stderr, result
         assert page.read_bytes() == before
 
     assert "earlier full check" in render(1, 1, True)
@@ -1423,6 +1423,16 @@ def verify_full_trial_gate(work, source, page):
                            trials=1, replay="0", from_input=None, from_draw=None, count=1,
                            hits=[client, support], first_inputs={client: "0"})
     assert "Full check passed" in render(2, 2, True)
+    # The app kit has a deeper path than the transport. Preserve the
+    # original reports and reject unlisted directories and empty names.
+    action = "stdlib/android/app/example/checks/navigation.rv/main"
+    mobile["support"].append(action)
+    mobile["proof"]["hits"].append(action)
+    assert "Full check passed" in render(2, 2, True)
+    for wrong in ("stdlib/android/app/other.rv/input", action+"/extra", action[:-4]):
+        mobile["support"][-1] = wrong
+        mobile["proof"]["hits"][-1] = wrong
+        render(2, 2, False, b"Invalid Android JNI function name")
     del report["android_http"]
     # Both failures can occur with every test passing. Navigation is
     # derived from validated counts, even if diagnostic text changes.

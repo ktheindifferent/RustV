@@ -542,6 +542,7 @@ def snapshot(destination, source=ROOT):
     support.extend(path for path in lantern_package.platform_http_inputs(source).values()
                    if path.suffix not in (".rv", ".bin"))
     support.extend(path for path in lantern_package.android_app_inputs(source).values() if path.suffix != ".rv")
+    support.append(source / contract_winhttp.APP_TEST)
     support.extend(contract_services.inputs(source))
     support.extend(contract_compute.inputs(source))
     support.extend(contract_winldap.inputs(source))

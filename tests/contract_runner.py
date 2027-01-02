@@ -138,6 +138,9 @@ assert {key.rsplit("/", 1)[0] for key in android["client"] + android["support"]}
 assert contract_winhttp.ANDROID_SOURCES <= report["file_ids"].keys()
 assert set(contract_winhttp.ANDROID_JAVA) <= report["file_ids"].keys()
 assert "stdlib/android/trust.rv/Frame.verify" in android["client"]
+assert {"stdlib/android/app/bridge.rv/Frame.input", "stdlib/android/app/example/main.rv/android_event",
+        "stdlib/android/app/ui.rv/android_field", "stdlib/android/app/test/steps.rv/tap_text",
+        "stdlib/android/app/example/checks/navigation.rv/main"} <= set(android["support"])
 assert not contract_winhttp.ANDROID_SOURCES & contract_winhttp.SOURCES
 last = str(contracts.MAX_INT)
 observed = {name: last for name in kit["client"]}

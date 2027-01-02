@@ -632,6 +632,14 @@ builds. `tests/sdk/reproducible.py` checks this with loader paths cleared.
 
 ## Android applications
 
+The Android JNI contract also measures the application kit. It stages
+the bridge and controller, runs `BridgeCheck` on a host JVM and checks
+the example navigation script with the selected compiler. The shared
+frame keeps its HTTP probes. Keep the app support files, Android
+fingerprint and Test Lab paths in sync. Run `make check-android-http-contracts`
+and `python3 tests/test_lab.py`. Host checks leave APK and device behavior
+to the separate application tests.
+
 `stdlib/android/app` builds ordinary `android_event(text, text)`
 controllers with `emit-sync --inline` and lowers the native JNI adapter
 separately. The adapter reuses `stdlib/android/frame.rv` and promotes the
