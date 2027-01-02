@@ -49,6 +49,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.color_input": ("color",),
     "stdlib.compression": ("hash", "compression"),
     "stdlib.csv_records": ("csv",),
+    "stdlib.db_schema": ("db",),
     "stdlib.filesystem": ("fs",),
     "stdlib.finite": ("bytes", "devices", "firmware", "forms", "http", "layout", "math", "modbus", "tensor", "ui"),
     "stdlib.fs_bounds": ("fs",),
@@ -223,7 +224,7 @@ TARGET_SOURCES = {
     "stdlib.library_archive": ("library_archive",),
     # The engine recipe runs before the SDK exists. Its direct trials
     # exercise the same source as the native build adapter.
-    "stdlib.git_build": ("git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_runtime", "git_index_map", "git_options", "git_values", "git_backend", "git_divergence", "git_utility", "git_reflog"),
+    "stdlib.git_build": ("git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_runtime", "git_index_map", "git_options", "git_values", "git_backend", "git_divergence", "git_utility", "git_reflog", "git_refdb", "git_fetchhead"),
     "stdlib.aws_lc_build": ("aws_lc_build", "aws_lc_errors"),
     "stdlib.input_cursor": ("input_cursor",),
     "stdlib.record_derive": ("record_derive",),

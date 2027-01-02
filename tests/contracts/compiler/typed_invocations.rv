@@ -49,3 +49,91 @@ fn test_compiler_typed_invocations() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_typed_payloads() -> result<unit> {
+    let path = typed_input("rv_format",["String"],false)?;
+    let mut reads = list<(int,PayloadRead)>();
+    let target = typed_call(["."],0,path,|i,plan| {
+        push(reads,(i,plan)); err((i,"unexpected argument"))
+    });
+    test.equal(target,ok(TypedCall::Path("::<String>")));
+    test.equal(list_len(reads),0);
+    trials(|n| {
+        let value = "value"+int_text(n);
+        let trailing = n%2==1;
+        let mut tokens = ["call","(","g","(",value,")"];
+        if trailing { push(tokens,","); }
+        push(tokens,")");
+        let end = list_len(tokens);
+        push(tokens,"?");
+        let expr = "g("+value+")";
+        for name in ["some","ok","err","bit_cast"] {
+            let cast = name=="bit_cast";
+            let optional = name=="some";
+            let explicit = !cast && !optional && n%4>=2;
+            let mut types = ["u64"];
+            if explicit { push(types,"E"); }
+            let input = typed_input("rv_"+name,types,cast)?;
+            let mut steps = list<(int,PayloadRead)>();
+            let result = typed_call(tokens,1,input,|i,plan| {
+                push(steps,(i,plan));
+                ok((i+4,expr))
+            });
+            let plan = if cast { PayloadRead::Cast }
+                else if optional { PayloadRead::Constructor("option",false,some(0)) }
+                else { PayloadRead::Constructor("result",!explicit,some(if name=="err" { 1 } else { 0 })) };
+            test.equal(steps,[(2,plan)]);
+            let mut text_out = "";
+            if cast { text_out = "u64::from_ne_bytes(("+expr+").to_ne_bytes())"; }
+            else if optional { text_out = "Option::<u64>::Some("+expr+")"; }
+            else {
+                let error_type = if explicit { "E" } else { "String" };
+                let variant = if name=="ok" { "Ok" } else { "Err" };
+                text_out = "Result::<u64,"+error_type+">::"+variant+"("+expr+")";
+            }
+            test.equal(result,ok(TypedCall::Expression(end,text_out)));
+        }
+        let empty = typed_input("rv_none",[value],false)?;
+        let mut visits = list<(int,PayloadRead)>();
+        let parsed = typed_call(["(",")","."],0,empty,|i,plan| {
+            push(visits,(i,plan)); ok((i,""))
+        });
+        test.equal(visits,[(1,PayloadRead::Constructor("option",false,none()))]);
+        test.equal(parsed,ok(TypedCall::Expression(2,"Option::<"+value+">::None")));
+        ok(())
+    })
+}
+
+fn test_compiler_typed_payload_errors() -> result<unit> {
+    let empty = typed_input("rv_none",["u8"],false)?;
+    test.equal(typed_call(["(",",",")"],0,empty,|at,_| ok((at,""))),
+               err((2,"expected ), got ,")));
+    let invalid = typed_input("rv_bit_cast",["String"],true)?;
+    test.equal(typed_call(["(","x",",",")"],0,invalid,|at,_| ok((at+1,"x"))),
+               err((4,"bit_cast needs a concrete integer or float destination")));
+    for name in ["bit_cast","some","ok","err"] {
+        let input = typed_input("rv_"+name,["u64"],name=="bit_cast")?;
+        test.equal(typed_call([],0,input,|at,_| err((at,"read"))),err((0,"unexpected end of file")));
+        test.equal(typed_call(["."],0,input,|at,_| err((at,"read"))),err((1,"expected (, got .")));
+        test.equal(typed_call(["(","x"],0,input,|at,_| err((at+1,"inner"))),err((2,"inner")));
+        test.equal(typed_call(["(","x"],0,input,|at,_| ok((at+1,"x"))),err((2,"unexpected end of file")));
+        test.equal(typed_call(["(","x",",","y",")"],0,input,|at,_| ok((at+1,"x"))),
+                   err((3,"expected ), got ,")));
+        test.equal(typed_call(["(","x","@}"],0,input,|at,_| ok((at+1,"x"))),
+                   err((3,"expected ) before the end of the interpolation field")));
+    }
+    trials(|n| {
+        let start=n%11;
+        let mut words=["outer";start];
+        push(words,"(");
+        let width=1+(n>>6)%13;
+        for i in 0..width { push(words,"x"); }
+        let last=start+1+width;
+        let bad="stop"+int_text(n);
+        push(words,bad);
+        let expected=err::<TypedCall,(int,text)>((last+1,"expected ), got "+bad));
+        test.equal(typed_call(words,start,invalid,|at,_| ok((at+width,"value"))),expected);
+        test.equal(typed_call(words,start,invalid,|at,_| err((at+width,bad))),err((last,bad)));
+        ok(())
+    })
+}

@@ -182,16 +182,19 @@ def compiler_inputs():
         ["make", "-npRr", "-f", "Makefile", "-f", "-", "compiler-inputs"],
         cwd=ROOT, env=ENV, text=True, input="compiler-inputs:\n\t@:\n").splitlines()
 
-    def requires(name, expected):
+    def requires(name, expected, excluded=()):
         prefix = "build/" + name + ":"
         listed = {word for line in database if line.startswith(prefix + " ")
                   for word in line.split()[1:]}
         assert expected <= listed, (name, sorted(expected - listed))
+        assert listed.isdisjoint(excluded), (name, sorted(listed.intersection(excluded)))
 
     requires("rustv-linux-driver", source_files("compiler.rs"))
     seed = {"bootstrap/package_scope.rs", "bootstrap/library.rs", "compiler/escapes.rv"}
-    requires("rustv0", seed)
-    staged = {"bootstrap/closure_bindings.rs", "bootstrap/trace_binding.rs"}
+    database_tool = {"bootstrap/database.rs"} | {
+        p.relative_to(ROOT).as_posix() for p in (ROOT / "tools/project").glob("db_*.rv")}
+    requires("rustv0", seed, excluded=database_tool)
+    staged = {"bootstrap/closure_bindings.rs", "bootstrap/trace_binding.rs"} | database_tool
     for name in ("rustv1", "rustv2", "rustv-frontend.wasm"):
         requires(name, seed | staged)
 
@@ -231,6 +234,10 @@ def source_inputs():
         callbacks = {"host_canvas", "host_engine"}
 
         def record(name, sources, *options):
+            if name == "db":
+                assert options == ("emit-module", "--sdk-module", "db")
+                assert sources == [ROOT / f"core/database/{stem}.rv"
+                                   for stem in ("db", "db_schema", "db_schema_order")]
             if name == "pki_names":
                 assert options == ("emit-sync", "--inline")
                 assert sources == [ROOT / "core/net/pki_names.rv", ROOT / "core/url/url_address.rv"]
@@ -360,7 +367,7 @@ def source_inputs():
                 assert options == ("project", "lower")
                 assert sources == [ROOT / ("tools/aws_lc_build.rv" if name.endswith("_build")
                                            else "stdlib/aws_lc_driver/lib.rv")]
-            if name in ("git_stream", "git_vector", "git_lines", "git_filters", "git_oid", "git_buffers", "git_strings", "git_calendar", "git_signatures", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_lifetime", "git_index_map", "git_options", "git_values", "git_backend", "git_divergence", "git_utility", "git_reflog"):
+            if name in ("git_stream", "git_vector", "git_lines", "git_filters", "git_oid", "git_buffers", "git_strings", "git_calendar", "git_signatures", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_lifetime", "git_index_map", "git_options", "git_values", "git_backend", "git_divergence", "git_utility", "git_reflog", "git_refdb", "git_fetchhead"):
                 assert sources == [ROOT / f"stdlib/git_driver/{name[4:]}.rv"]
                 assert options == ("project", "lower")
             if name == "git_http":
@@ -445,7 +452,7 @@ def source_inputs():
         assert {"shared_dispatch", "shared_signals", "shared_stream", "tokio", "shared_engine",
                 "shared_runtime", "shared_task", "shared_budget", "shared_time", "shared_sync",
                 "shared_io", "shared_fs", "shared_select"} <= generated
-        assert {"rustv_git", "git_build", "rustv_git_build", "git_zlib", "git_stream", "git_vector", "git_lines", "git_filters", "git_oid", "git_buffers", "git_strings", "git_calendar", "git_signatures", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_lifetime", "git_index_map", "git_options", "git_values", "git_backend", "git_divergence", "git_utility", "git_reflog", "git_http"} <= generated
+        assert {"rustv_git", "git_build", "rustv_git_build", "git_zlib", "git_stream", "git_vector", "git_lines", "git_filters", "git_oid", "git_buffers", "git_strings", "git_calendar", "git_signatures", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_lifetime", "git_index_map", "git_options", "git_values", "git_backend", "git_divergence", "git_utility", "git_reflog", "git_refdb", "git_fetchhead", "git_http"} <= generated
         assert {"tls_session", "rustv_tls", "session_responder", "session_initiator"} <= generated
         assert {p.stem for p in (ROOT / "stdlib/tls_sessions").glob("session_*.rv")} <= generated
         assert {"cert_policy", "rustls-webpki", "certificate_algorithms", "certificate_paths"} <= generated

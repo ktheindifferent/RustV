@@ -238,6 +238,52 @@ fn catalog_target(int size, bool modules_only, fn(int) -> int byte) -> option<(i
     some((start, end, end+5))
 }
 
+// Check ordinary and SDK calls before building a diagnostic. An enum
+// constructor belongs to the declaration checker even if the enum shares
+// a catalog name. A successful lookup needs neither labels nor suggestions.
+fn catalog_call(bool package, bool variant, int count, fn() -> option<int> arity,
+                fn() -> (text,text) labels, mut fn(bool) -> option<text> suggest) -> result<unit> {
+    if variant { return ok(()); }
+    if let some(expected) = arity() {
+        if count==expected { return ok(()); }
+        let (owner,name)=labels();
+        return err(argument_issue(expected,count,false,|| {
+            if package { owner+"."+name } else { catalog_call_name(owner,name) }
+        }));
+    }
+    let (owner,name)=labels();
+    if !package && owner=="core" {
+        return err(spelling_message("function",name,suggest(true)));
+    }
+    let kind=if package { CatalogName::Package } else { CatalogName::Operation };
+    err(catalog_missing(kind,owner,name,suggest(false)))
+}
+
+// Only the declared type list fixes an order for explicit arguments.
+// Ignore all later fields, including nested commas in callback types.
+fn catalog_explicit(int size, fn(int) -> int byte) -> option<int> {
+    let end=catalog_prefix(size,byte);
+    if end==0 { return none(); }
+    let mut count=1;
+    for i in 1..end-2 {
+        if byte(i)==44 { count+=1; }
+    }
+    some(count)
+}
+
+// Host callbacks and the task scheduler have their own calling convention.
+// Ask the signature cache for a writable slot only for a module operation.
+fn catalog_action(int size, fn(int) -> int byte, fn(int,int,int) -> option<int> lookup) -> option<int> {
+    if size<20 || byte(6)!=109 { return none(); }
+    let (first,end,start)=catalog_target(size,false,byte)?;
+    if first!=15 { return none(); }
+    if end>=19 && byte(15)==116 && byte(16)==97 && byte(17)==115 && byte(18)==107 &&
+       byte(19)==58 && byte(20)==58 {
+        return none();
+    }
+    lookup(first,end,start)
+}
+
 // A row starts with module and name. The remaining tab-separated
 // columns belong to that catalog and may include empty fields.
 fn catalog_columns(int size, fn(int) -> int byte) -> option<(int,int)> {

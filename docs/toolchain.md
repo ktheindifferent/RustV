@@ -248,6 +248,10 @@ New projects include Git exclusions for `.env` and `.env.*` with an exception fo
 
 Applications opt in with `use std dotenv;`, `dotenv.load(path(".env"))?` and `dotenv.lookup(settings, "DATABASE_URL")`. The compiler never sources the file and the editor never executes values. Keep credentials in server-side applications and out of browser bundles.
 
+### Manage project migrations
+
+Generate native RustV changes with `rustv db new create_users email:string:unique`. Run `rustv db check` to validate them offline. Set `DB_ADAPTER` and the connection settings, then use `rustv db migrate --dry-run` to preview and `rustv db migrate` to apply. See [project database migrations](databases.md#migrate-a-project-database) for status, rollback and server settings.
+
 ### Connect a local assistant
 
 Configure a client that supports the Model Context Protocol over standard input and output. Point `--project` at the root containing `RustV.toml`, `main.rv` or `lib.rv`. With no explicit selection, the command uses the current RustV project when available. Use `--no-project` to offer only language and SDK help.
@@ -1670,7 +1674,7 @@ Run `make check-interop` for an executable test of successful and failed URL par
 
 ## Precompiled SDK packages
 
-For LDAP authentication, bcrypt, HS256 JWT, SAML or SMTP, build the [optional host service clients](../stdlib/service_clients/README.md). Run `make sdk-service-clients`. Use the OpenSSL command line for the independent integration tests. The packages use the existing SDK dependencies and install into `build/clients-sdk`. No extra Cargo download is needed.
+For LDAP authentication, bcrypt, HS256 JWT, SAML, SMTP or [hosted payments](../stdlib/service_clients/payments/README.md), build the [optional host service clients](../stdlib/service_clients/README.md). Run `make sdk-service-clients`. Use the OpenSSL command line for the independent integration tests. The packages use the existing SDK dependencies and install into `build/clients-sdk`. No extra Cargo download is needed.
 
 You can check code using the documented SDK packages before
 installing them. Run `rustv check --fast` for call and argument checks or

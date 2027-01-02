@@ -149,11 +149,6 @@ pub(super) fn check_bit_cast(target: &str, source: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(rv_scanner)]
-pub(super) fn bit_cast_expression(target: &str, value: String) -> Result<String> {
-    super::scanner::rv_bit_cast_expression(target.into(), value)
-}
-
 #[cfg(not(rv_scanner))]
 pub(super) fn bit_cast_expression(target: &str, value: String) -> Result<String> {
     let name = if target == "u64" { "int" } else { target };

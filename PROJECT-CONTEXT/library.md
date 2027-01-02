@@ -485,6 +485,15 @@ checksum counts eight spaces. The stream ends with two zero blocks.
 The writer hands the host a list of buffers so the caller's file bytes
 can pass directly to the compressor. A failed member must invalidate the
 shared output even if validation failed before the first write.
+Keep member names portable across extraction hosts: reject drive prefixes
+everywhere and reject backslashes on non-Windows hosts. Windows input
+backslashes are converted to archive slashes before validation; link targets
+retain their existing policy. `core/tar/tar.rv` applies the same member-name
+boundary to both parsing and encoding, and rejects NUL in PAX names,
+links, users and groups so a native file API cannot truncate returned
+text. Check
+`tests/contracts/stdlib/platform.rv`, `tests/contracts/stdlib/tar.rv`,
+`tests/stages/tar.py` and `tests/stages/archive_writer.py` after changes.
 `tests/stages/archive_writer.py` uses the independent zstd executable and
 Python tar reader. The full SDK supplies this module.
 
@@ -1184,6 +1193,15 @@ for compiler and editor metadata. The optional exports are included by
 by the compiler and Test Lab. `check --for installed` also checks for each
 local artifact. Keep `collect()` for the default manual and playground.
 
+[Hosted payments](../stdlib/service_clients/payments/README.md) use fixed
+provider authorities and integer minor units. Keep the optional package out
+of the default and portable SDKs. The [peer](../tests/sdk/service_payments.py)
+builds a private copy with local authorities for wire checks. The installed
+package checks webhook fixtures from a separate HMAC writer. Include the
+package in `tools/contract_services.py`, the service inventory test and
+the complete client kit list in `tools/compute_clients.rv`. Run
+`make check-service-clients` without provider credentials.
+
 ### Bundled packages
 
 Place workspace packages under `stdlib/packages/NAME`. Keep the directory,
@@ -1520,6 +1538,8 @@ so that build has no Winsock polling module. In
 
 The native, compiled web and playground paths share `core/raster/raster.rv`. Borrow RGBA buffers only for the duration of an edit. Convert native words to `0xRRGGBBAA` before channel arithmetic. Clip overlay offsets before negating or adding to them. Crop tests use subtraction after checking each origin. Quarter turns transpose in 32-pixel tiles and preserve the raw channel bytes. Run `python3 tools/contracts.py stdlib.raster` to check transparent pixels, integer limits and aliases. Blur and pixelation sum color times alpha before dividing, so transparent pixels cannot tint a visible neighbor. The RustV blur stores one accumulator per column. Bound the radius by the larger dimension before adding to a coordinate. Identity operations return the immutable source after validating its dimensions. Run `python3 tests/stages/raster_filters.py` for independent reference calculations, including narrow images and radii wider than the image.
 
+For `raster.resize` with `bilinear-srgb-fast`, the integer enlargement guarantees that the right horizontal tap advances by zero or one column. Keep the two decoded neighbors on each source row until the tap moves. When both taps clamp to the last pixel, reuse the right neighbor on both sides. Preserve the order of the four F32 products and additions so rounding matches the separate `std vision` stages.
+
 In `core/raster/raster_resize.rv`, map nearest pixel centers with `((2 * x + 1) * w) / (2 * width)` on each axis. The side limit of 16,384 keeps the numerator below 2^29. Rounding a float scale can move a center across a cell boundary. Replay `python3 tools/contracts.py stdlib.raster --replay 7` for the 26-to-11 tie and `--replay 0` for the 16,383-to-16,384 strip. Weighted filters compute the vertical pass first. Reuse one RGBA float row, one vertical window and a horizontal weight table. Round after the horizontal pass, using straight color channels even for transparent pixels. Thumbnails never enlarge the source and use 64-bit channel sums. Update `RASTER_SOURCES` and `tools/build_portable_sdk.py` together. `core/raster/raster_format.rv` detects image signatures and selects the codec. Explicit SVG decoding shares the same entry point across targets. Check the decompressed size before parsing a drawing. `core/raster/raster_qoi.rv` checks the header and the minimum stream size before allocating pixels. Reject runs that exceed the remaining output and require the eight-byte marker immediately after the last pixel. Run `python3 tools/contracts.py stdlib.raster` to exercise RGB, RGBA, runs, truncation and format selection.
 
 `core/runtime/texture_ppm.rv` decodes ASCII P3 channels directly into the prefix of the source file. A P6 image consumes one separator or CRLF after the maximum. Treat all subsequent bytes as data, including whitespace and hashes. The web and native runtimes generate `texture_pixels.rs` from this source and `core/runtime/texture_channels.rv`. Keep whole-frame RGBA imports and cropped updates on one checked row layout. Validate ranges and lengths before calling `Arc::make_mut`. Omitted alpha means 255, including untouched pixels when an edit materializes a plane. Run `make check-bootstrap-fixtures`.
@@ -1545,6 +1565,13 @@ Use `native.map_words` and `native.combine_words` in `texture_channels.rv` to co
 `core/raster/raster_gif.rv` handles GIF. Honor interlacing and codes split across sub-blocks. The writer uses exact colors when they fit. Weighted median cuts use 5-bit bins and full-precision sums. Reset the 12-bit dictionary when full. Run `python3 tools/contracts.py stdlib.raster_gif`.
 
 `core/raster/jpeg/raster_jpeg.rv` handles JPEG. Use [T.81](https://www.w3.org/Graphics/JPEG/itu-t81.pdf) Annexes B, C, F and G for marker and scan order. The first scan of each component snapshots its quantizer. Progressive decoding transforms blocks in ascending address order to reuse coefficient storage. The writer uses Annex K tables. Run `python3 tools/contracts.py stdlib.raster_jpeg`.
+
+An explicit `raster.decode_as(packet,"mjpeg")` can read baseline AVI frames
+without DHT. Install the encoder's Annex K definitions from
+`raster_jpeg_tables.rv` once at the first scan only if no table appeared.
+Keep automatic detection, TIFF, thumbnail and plain JPEG reads strict.
+Run `python3 tools/contracts.py stdlib.raster_jpeg --stage 2 --cases 256`
+to compare abbreviated packets, complete packets and partial table errors.
 
 `core/raster/tiff/raster_tiff.rv` handles TIFF. The reader checks block arrays before drawing. TIFF shares zlib validation with PNG and LZW expansion with GIF. Pass RGB components directly for JPEG strips marked as RGB. The optional graphics lock still needs `jpeg-decoder` 0.3.2. Run `python3 tools/contracts.py stdlib.raster_tiff`.
 
@@ -1635,11 +1662,24 @@ The source manifest resolves the primary RustV file by its unique stem
 through `sdk_packages.core_source`. Keep the helper order in `mk/library.mk`,
 `mk/check/bootstrap.mk` and `tools/build_portable_sdk.py` aligned. PostgreSQL
 and MySQL each compile `db_client.rv` and `db_text_protocol.rv` privately.
-SQL Server uses the same socket and deadline helpers but supplies its own
-transaction loop in `tds_session.rv`. List its sources in
+SQL Server shares the socket, deadline and transaction result checks. It
+tracks the server's transaction descriptor in `tds_session.rv`. List its sources in
 `tools/package_native_sdk.py` too. The REST interface depends on full
 `std http`, so `std mssql` is excluded from the portable profiles.
 See [the driver limits](../docs/databases.md).
+
+[`db_schema.rv`](../core/database/db_schema.rv) and
+[`db_schema_order.rv`](../core/database/db_schema_order.rv) ship with `std db`.
+The first renders typed definitions and inverses. The second follows only
+facts established by the selected files, including referenced key identities
+and persistent constraint names after renames. Render both directions before
+a write. Changing generated names, types or whitespace can change a recorded
+rollback hash. Check compatibility with applied files before doing so.
+The three server drivers share affected-row guards in `db_client.rv`.
+The SQLite package uses a separate `_sql_revision` authorizer in
+`sqlite_policy.rv` so ordinary `sqlite_store.migrate` stays creation-only.
+Check `python3 tools/contracts.py stdlib.db_schema stdlib.sqlite stdlib.sdk_records`
+and [the runner tests](../tests/stages/database/README.md).
 
 The HTTPS server uses the same handlers and message limits as plain HTTP.
 `net.ServerTls` shares an immutable configuration through one replaceable
@@ -1980,6 +2020,8 @@ The companion uses `unicode.normalize(value,"NFC")` for the adapter hook.
 
 Both native clients compile `core/http/http_client.rv`. Keep this source separate from the full server in `core/http/http.rv`. Send `json.encode_record` output so field order and single-precision numbers survive. `http.read_json` decodes only the unread text. Run `python3 tests/stages/http_client.py` to exercise the wire format and a partially consumed stream.
 
+`http.get_text` uses the same bounded response path as other GET calls with a fixed 16 MiB cap. Keep the cap on `_follow` so declared lengths fail during header admission and chunked or close-delimited bodies fail as they cross it. `tests/contracts/stdlib/http_fetch.rv::test_fetch_text_limit` sends only an oversized Content-Length header; `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 1` checks the public call without allocating a large body. Callers needing a larger limit can use `http.get_public_bytes` and decode its result.
+
 In `stdlib/modules/http/http_connection.rv`, move one 16 KiB heap buffer
 from the header exchange to the body reader. Copy only the received bytes
 into the decoder checkpoint. Return only the socket to the idle pool.
@@ -1989,7 +2031,7 @@ An inline buffer enlarges every future that owns the pending read.
 
 `python3 tests/library/net.py` checks each example in `docs/api/net.md` by heading. With OpenSSL installed, two trusted loopback clients check the TLS server on either side of its identity reload. Keep this separate from the untrusted WebSocket fixture. `check_tls_client` builds the client certificate example and checks the argument hint and three 65,536-byte file limits. With OpenSSL it also configures a one-day test identity for `sql.example.org` without connecting to the host.
 
-`stdlib/modules/net/net.rv` owns native sockets. Cloned handles share a RustV `task.Slot` holding the live endpoint. The first successful close clears it and signals the cancellation token to wake outstanding waits. Writes on a byte stream close on failure or timeout, since partial writes cannot be rolled back. `core/net/websocket_upgrade.rv` handles the [RFC 6455 handshake](https://www.rfc-editor.org/rfc/rfc6455#section-4) and reuses the RustV SHA-1 and Base64 code. `core/net/websocket_frame.rv` validates the direction, opcode and lengths before reading the body, enforces a 4 MiB aggregate limit and decodes UTF-8 after reassembly. `core/net/websocket_io.rv` resumes queued writes before a new packet, including a cancelled pong. `net_websocket.rv` stores each write offset before suspending again. On upgrade, `_ws_headers` checks queued bytes before waiting on the transport. `handshake_end` scans from three bytes before the prior length and the reader drains only the completed header. A completed peer close is delivered even if the reply fails. `tests/library/websocket_peer.py` exchanges raw frames with both roles through `tests/library/net.py`. TLS clients use the SDK's TLS provider and WebPKI roots. The plain server example is for loopback. Run `python3 tests/library/net.py` for local transport, WebSocket and guide coverage.
+`stdlib/modules/net/net.rv` owns native sockets. Cloned handles share a RustV `task.Slot` holding the live endpoint. The first successful close clears it and signals the cancellation token to wake outstanding waits. Writes on a byte stream close on failure or timeout, since partial writes cannot be rolled back. `core/net/websocket_upgrade.rv` handles the [RFC 6455 handshake](https://www.rfc-editor.org/rfc/rfc6455#section-4) and reuses the RustV SHA-1 and Base64 code. The two accept functions in `core/net/net_socket.rv` select the policy for the shared handshake under one listener deadline. The default `net.ws_accept` rejects every `Origin` header because browser pages can connect to local WebSocket listeners. `net.ws_accept_origin` requires one syntactically valid HTTP(S) Origin matching the caller's exact allowed value. The native adapter passes this policy through `core/net/net_socket.rv` before sending the upgrade reply. See `tests/contracts/stdlib/websocket.rv` for direct and live rejection checks. `core/net/websocket_frame.rv` validates the direction, opcode and lengths before reading the body, enforces a 4 MiB aggregate limit and decodes UTF-8 after reassembly. `core/net/websocket_io.rv` resumes queued writes before a new packet, including a cancelled pong. `net_websocket.rv` stores each write offset before suspending again. On upgrade, `_ws_headers` checks queued bytes before waiting on the transport. `handshake_end` scans from three bytes before the prior length and the reader drains only the completed header. A completed peer close is delivered even if the reply fails. `tests/library/websocket_peer.py` exchanges raw frames with both roles through `tests/library/net.py`. TLS clients use the SDK's TLS provider and WebPKI roots. The plain server example is for loopback. Run `python3 tools/contracts.py stdlib.websocket --stage 2` and `python3 tests/library/net.py` for protocol, local transport and guide coverage.
 
 `tests/contracts/stdlib/websocket.rv` calls the production upgrade,
 header and message functions directly. Keep the `native.View` and

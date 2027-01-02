@@ -1,6 +1,6 @@
 # Optional service clients
 
-These five host packages provide blocking calls for applications that use directory services, password hashes, JSON Web Tokens, SAML or SMTP. They return RustV results with short errors. Leave credentials, trust files and endpoint selection under the control of the host application. Treat configuration, signed messages, tokens and the returned profile data as sensitive.
+These six host packages provide blocking calls for applications that use directory services, password hashes, JSON Web Tokens, SAML, SMTP or hosted payments. They return RustV results with short errors. Leave credentials, trust files and endpoint selection under the control of the host application. Treat configuration, signed messages, tokens and the returned profile data as sensitive.
 
 ## Build the host SDK
 
@@ -12,7 +12,7 @@ make check-service-clients
 build/clients-sdk/rustv1 build --sdk-only path/to/application -o application
 ```
 
-All five packages build from the regular host SDK with no additional Cargo downloads. The loopback tests use the OpenSSL command line and Python's standard library as an independent peer. The separate host SDK lives in `build/clients-sdk`. Use the same Rust toolchain for SDK and application builds. Applications only need the imports they use. Build with `--sdk-only` to reject application Cargo imports. The prebuilt release kits do not include these clients.
+All six packages build from the regular host SDK with no additional Cargo downloads. The loopback tests use the OpenSSL command line and Python's standard library as an independent peer. The separate host SDK lives in `build/clients-sdk`. Use the same Rust toolchain for SDK and application builds. Applications only need the imports they use. Build with `--sdk-only` to reject application Cargo imports. The prebuilt release kits do not include these clients.
 
 The packages are synchronous. Run network and expensive password operations on a worker where blocking would delay other tasks. The [client tests](../../tests/programs/service_clients/clients.rv) exercise every call. The [protocol tests](../../tests/sdk/service_clients.py) use temporary certificates, local processes and loopback sockets.
 
@@ -20,6 +20,13 @@ The packages are synchronous. Run network and expensive password operations on a
 SDK. It leaves the installed packages unchanged and writes the verified
 list of functions to `build/service-clients/coverage.json`. Supply that
 file to `tools/contracts.py --service-report` when checking both SDKs.
+
+## Hosted payments
+
+Use [`sdk payments`](payments/README.md) for Stripe Checkout, PayPal Orders,
+Strike Lightning invoices and Ko-fi notifications. Keep keys on the server
+and record amounts as integer minor units. Verify payments against saved
+orders before shipping or issuing a receipt.
 
 ## Password verification
 

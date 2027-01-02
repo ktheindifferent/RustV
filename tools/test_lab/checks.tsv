@@ -62,6 +62,18 @@ Security	stdlib.db	test_db_binding	db.insert_row db.select_by db.update_by db.de
 Input	stdlib.db	test_db_identifier_alphabet	db.identifier	Check all 128 ASCII bytes in the first and second identifier positions
 Limits	stdlib.db	test_db_budgets	db.local db.placeholder db.statement	Enforce byte, parameter, port and timeout bounds
 Integrity	stdlib.db	test_db_results	db.cell db.scalar	Distinguish missing, ambiguous, malformed and null cells
+Input	compiler.database_commands	test_database_command	compiler.database_command compiler.database_name compiler.database_version	Reject conflicting commands, malformed versions and ambiguous migration names
+Integrity	compiler.database_commands	test_database_generator	compiler.database_command	Generate escaped RustV definitions with typed defaults, indexes and relationships
+Limits	compiler.database_commands	test_database_field_limits	compiler._database_default compiler._database_field compiler._database_fields compiler._database_list compiler._database_starter	Check literal precision, formatting boundaries, automatic columns and foreign key indexes in generated migrations
+Integrity	stdlib.db_schema	test_schema_dialects	db.add_column db.bigint db.binary db.boolean db.create_table db.date db.datetime db.decimal db.default_bool db.default_decimal db.default_int db.default_text db.id db.integer db.long_text db.nullable db.references db.revert_all db.rollback_sql db.schema_plan db.schema_sql db.string db.table db.timestamps db.unique_index db.varchar	Render portable definitions and verify the rollback order and named constraints for all four dialects
+Input	stdlib.db_schema	test_schema_validation	db.index db.schema_plan db.schema_sql db.varchar db.default_text db.default_decimal db.reversible	Reject unsafe names, malformed defaults, invalid inverse definitions and oversized batches
+Limits	stdlib.db_schema	test_schema_innodb_limits	db.schema_plan db.schema_plans db.schema_sql db.index db.unique_index db.references	Check the InnoDB column, key byte and supporting index limits before the first implicitly committed statement
+Integrity	stdlib.db_schema	test_schema_history_order	db.add_columns db.add_index db.drop_table db.remove_column db.remove_index db.rename_column db.rename_table db.reversible db.revert db.schema_plans	Track renamed, referenced and indexed fields across migrations and validate inverses against known definitions
+Limits	stdlib.decimal	test_decimal_fit	decimal.fit	Reject scale loss and precision overflow before rendering an exact decimal default
+Integrity	stdlib.postgres	test_postgres_checked_transaction	postgres.execute_checked_transaction postgres.execute_transaction	Refuse unexpected transaction states, command tags and affected row counts on an open session
+Integrity	stdlib.mysql	test_mysql_checked_transaction	mysql.execute_checked_transaction mysql.execute_transaction	Keep a checked transaction on the current session and disconnect before commit after a row count mismatch
+Integrity	stdlib.mssql	test_mssql_checked_transaction	mssql.execute_checked_transaction mssql.execute_transaction	Check the TDS transaction descriptor and require disconnection before commit on a row count mismatch
+Integrity	stdlib.sdk_records	test_package_revisions	sqlite.read_snapshot sqlite_store.create_revision sqlite_store.revise	Commit SQLite schema changes, row guards and a generation together while rejecting unrelated SQL
 Security	stdlib.postgres	test_postgres_authentication	postgres.connect	Reject invalid challenges and an unverified server signature
 Security	stdlib.postgres	test_postgres_session	postgres.connect postgres.execute	Prevent login downgrades and suppress untrusted error text
 Input	stdlib.postgres	test_postgres_row_bounds	postgres.data_row postgres.columns	Reject truncated rows, invalid UTF-8 and mismatched column metadata
@@ -541,6 +553,8 @@ Limits	compiler.tables	test_compiler_table_numbers	compiler.native_table compile
 Input	compiler.tables	test_compiler_table_cursor	compiler.native_table compiler.table_expected	Report missing delimiters and truncated native tables at the precise consumed position
 Limits	compiler.tables	test_compiler_table_width_limits	compiler.integer_bound compiler.table_expected	Reject widths outside 1 through 64 and stop diagnostic cursors at the largest representable index
 Input	compiler.tables	test_compiler_table_decimal_separators	compiler.float_literal compiler.float_separators compiler.native_table compiler.table_decimal	Permit underscores only between digits, including in exponents, and reject them beside multibyte characters
+Integrity	compiler.subscripts	test_compiler_subscript_bounds	compiler.subscript_bounds	Read scalar indices and inclusive or open slice bounds in source order
+Integrity	compiler.subscripts	test_compiler_subscript_projections	compiler.subscript_fields	Read fields of borrowed elements up to a method or explicit type arguments
 Integrity	compiler.subscripts	test_compiler_subscript_borrows	compiler.projects_field compiler.subscript_value	Preserve list snapshots across computed indices and exclude methods from direct field projection
 Integrity	compiler.subscripts	test_compiler_subscript_fields	compiler.finish_projection	Only borrow the original binding and copy the final non-scalar field
 Integrity	compiler.subscripts	test_compiler_slice_bounds	compiler.subscript_end compiler.subscript_slice	Require an upper bound for inclusive slices and retain read order when using a text view
@@ -592,6 +606,8 @@ Input	compiler.catalog	test_catalog_arity_and_suggestions	compiler.catalog_arity
 Integrity	compiler.catalog	test_catalog_types	compiler.catalog_types compiler.catalog_layout compiler.catalog_slot_lists	Join SDK signatures and field shapes with bounds, callback arities and mutable actions.
 Integrity	compiler.catalog	test_catalog_callback_positions	compiler.catalog_callbacks	Read each parameter once in order and keep its callback position, arity and write flag
 Limits	compiler.catalog	test_catalog_callback_bounds	compiler.catalog_callbacks compiler.catalog_constructor compiler.catalog_reference	Skip callback scans for constructors even at maximum size and distinguish constructor and missing function diagnostics
+Input	compiler.catalog	test_catalog_invocation	compiler.catalog_call	Validate SDK and standard calls without computing labels or consulting local suggestions on success
+Limits	compiler.catalog	test_catalog_call_columns	compiler.catalog_explicit compiler.catalog_action	Read only declared parameters and consult writable callback slots only on RustV module calls
 Limits	compiler.catalog	test_catalog_targets	compiler.catalog_target	Check the target byte range and stop each truncated lookup before it reads the next byte
 Limits	compiler.catalog	test_catalog_rows	compiler.catalog_columns compiler.catalog_pivot	Keep column offsets and pivot ranges inside their row and skip blank or commented lines
 Limits	compiler.catalog	test_catalog_search	compiler.catalog_search	Require a shrinking search interval and bounded comparisons on both successful and unsuccessful searches
@@ -2923,6 +2939,8 @@ Integrity	compiler.closure_headers	test_compiler_closure_headers	compiler.closur
 Integrity	compiler.group_values	test_compiler_group_values	compiler.group_value compiler.fixed_argument_end	Distinguish a grouped value from a tuple, preserving nested expressions, trailing commas and error locations.
 Integrity	compiler.binary_terms	test_compiler_binary_terms	compiler.binary_link compiler.binary_terms compiler.binary_finish	Preserve operand positions, conditional flow, type reductions and runtime sites in single and chained operations.
 Integrity	compiler.named_invocations	test_compiler_named_invocations	compiler.named_invocation compiler.callback_invocation compiler.intrinsic_cast	Respect binding precedence, stateful callback arguments and declarations that shadow bit_cast.
+Input	compiler.typed_invocations	test_compiler_typed_payloads	compiler.typed_call	Read an explicit constructor or cast once and leave associated calls for path resolution
+Limits	compiler.typed_invocations	test_compiler_typed_payload_errors	compiler.typed_call	Keep expression errors, delimiters and invalid cast destinations at their parsed cursors
 Integrity	compiler.typed_invocations	test_compiler_typed_invocations	compiler.typed_input compiler.typed_arguments compiler.typed_target	Keep explicit constructors, associated calls, qualified arity diagnostics and stored generics in declaration order.
 Integrity	compiler.attempt_values	test_compiler_attempt_values	compiler.attempt_expression compiler.propagate_operand compiler.defer_statement	Select the nearest try, preserve foreign error conversion and skip empty deferred actions.
 Integrity	compiler.call_entries	test_compiler_call_entries	compiler.special_call compiler.resolved_inputs compiler.resolved_entry compiler.finish_invocation	Respect shadowed calls, read loops by reference and trace only the selected entry.
@@ -3139,6 +3157,7 @@ Integrity	compiler.benchmark_reports	test_benchmark_history	compiler.timing_hist
 Integrity	compiler.benchmark_reports	test_bench_report	compiler.timing_settings compiler.timing_samples compiler.timing_decode compiler.timing_encode	Preserve sample order and reject invalid or duplicate benchmark cases
 Integrity	stdlib.compression	test_xz_interchange	compression.xz compression.unxz	Read independent XZ streams, check integrity fields and apply one output budget to concatenated streams
 Limits	stdlib.compression	test_xz_round_trip	compression.xz compression.unxz	Exercise LZMA2 coding and stored chunks at size boundaries and reject damaged input
+Integrity	stdlib.raster_jpeg	test_mjpeg_packets	raster.decode_as raster.decode raster.encode_jpeg	Compare complete JPEG and abbreviated MJPEG frames, preserving explicit table and truncation errors
 Integrity	stdlib.raster_jpeg	test_jpeg_quality	raster.encode_jpeg raster.encode raster.decode	Compare explicit JPEG quality with the default and check quantization and quality bounds
 Limits	stdlib.tensor	test_tensor_f32_row_boundaries	tensor.valid_image3x3_f32 tensor.conv3x3_rows_f32 tensor.channel_mean_f32 tensor.channel_spline_f32	Match whole and split filters, means and spline bits around output block and coefficient cache limits
 Integrity	stdlib.tensor	test_tensor_f32_rows	tensor.conv3x3_rows_f32 tensor.kernel3x3_f32 tensor.image3x3_f32 tensor.conv2d	Match three filter layouts and split row jobs with general convolution
@@ -3167,3 +3186,5 @@ Integrity	compiler.match_program	test_match_program_series	compiler.pattern_seri
 Integrity	compiler.module_output	test_module_roots	compiler.module_roots	Retain text for exported runtimes and scan direct and Lantern dependencies before loading bodies
 Integrity	compiler.module_output	test_module_registry	compiler.module_plan	Restore transitive text imports and emit aliases and modules in registry order
 Input	compiler.module_output	test_module_consumer	compiler.module_plan	Check the shared consumer before touching the SDK or inserting any bodies
+Input	stdlib.websocket	test_websocket_origin_accept	net.ws_accept_origin net.ws_accept	Require an explicit matching Origin for browser handshakes on loopback
+Limits	stdlib.http_fetch	test_fetch_text_limit	http.get_text	Check the text response limit on a loopback server

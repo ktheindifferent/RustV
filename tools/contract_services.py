@@ -13,7 +13,7 @@ import tempfile
 import contract_coverage as coverage
 
 ROOT = Path(__file__).resolve().parents[1]
-CLIENTS = ("directory_auth", "jwt_hs256", "mail_smtp", "password_bcrypt", "saml_sp")
+CLIENTS = ("directory_auth", "jwt_hs256", "mail_smtp", "password_bcrypt", "payments", "saml_sp")
 # Additional source files must still fail the main inventory until measured.
 SOURCES = frozenset(f"stdlib/service_clients/{name}/lib.rv" for name in CLIENTS) | {
     "stdlib/service_clients/saml_sp/xml.rv",
@@ -35,7 +35,8 @@ def inputs(root):
     yield from (root / "stdlib/certificate_checks").glob("*.rv")
     yield from (root / "stdlib/tls_provider").glob("*.rv")
     yield from (root / "tests/programs/service_clients").glob("*.rv")
-    for file in ("tests/sdk/service_clients.py", "tests/sdk/service_provider.py", "tools/build_service_clients.py",
+    for file in ("tests/sdk/service_clients.py", "tests/sdk/service_provider.py", "tests/sdk/service_payments.py",
+                 "tools/build_service_clients.py",
                  "tools/contract_services.py", "tools/contract_coverage.py", "bootstrap/native_package.rs"):
         yield root / file
 

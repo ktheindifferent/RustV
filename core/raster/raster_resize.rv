@@ -152,6 +152,14 @@ fn _light_byte(f32 sample) -> int {
     (0x800000 | (bits & 0x7fffff)) >> (150 - (bits >> 23))
 }
 
+// Look up a new neighbor only when the sampling window advances.
+fn _light_rgb(native.View data, native.F32View lut, int pixel) -> array<f32,3> {
+    let at = 4*pixel;
+    array[native.f32_get(lut, native.u8(data,at)),
+          native.f32_get(lut, native.u8(data,at+1)),
+          native.f32_get(lut, native.u8(data,at+2))]
+}
+
 // Enlarge an opaque picture in approximate linear light. RGB only, so
 // check every alpha byte before allocating the enlarged image.
 fn _light_zoom(image source, int width, int height, int w, int h) -> result<image> {
@@ -176,22 +184,35 @@ fn _light_zoom(image source, int width, int height, int w, int h) -> result<imag
             let lut = native.f32_view(table);
             for y in 0..height {
                 let row = _light_tap(y, old_h, factor, step, start);
+                let top = row.low * old_w;
+                let bottom = row.high * old_w;
+                let mut a = _light_rgb(data, lut, top);
+                let mut b = a;
+                let mut d = _light_rgb(data, lut, bottom);
+                let mut e = d;
+                let mut right = 0;
                 for x in 0..width {
                     let col = columns[x];
-                    let a = 4 * (row.low*old_w + col.low);
-                    let b = 4 * (row.low*old_w + col.high);
-                    let d = 4 * (row.high*old_w + col.low);
-                    let e = 4 * (row.high*old_w + col.high);
+                    // Enlargement advances by at most one column. The
+                    // right neighbors become the next left neighbors.
+                    if col.high != right {
+                        a = b;
+                        d = e;
+                        right = col.high;
+                        b = _light_rgb(data, lut, top+right);
+                        e = _light_rgb(data, lut, bottom+right);
+                    } else if col.low == right {
+                        // Both taps clamp to the same edge pixel.
+                        a = b;
+                        d = e;
+                    }
                     let w0 = row.weight * col.weight;
                     let w1 = row.weight * (1.0-col.weight);
                     let w2 = (1.0-row.weight) * col.weight;
                     let w3 = (1.0-row.weight) * (1.0-col.weight);
                     let mut word = 0;
                     for c in 0..3 {
-                        let v = w0 * native.f32_get(lut, native.u8(data, a + c)) +
-                                w1 * native.f32_get(lut, native.u8(data, b + c)) +
-                                w2 * native.f32_get(lut, native.u8(data, d + c)) +
-                                w3 * native.f32_get(lut, native.u8(data, e + c));
+                        let v = w0*a[c] + w1*b[c] + w2*d[c] + w3*e[c];
                         word = (word << 8) | _light_byte(v);
                     }
                     native.put_u32(out, (y*width+x)*4, _word((word << 8) | 255));

@@ -203,7 +203,7 @@ ADAPTER_SIGNATURES = {
     "test.advance", "test.event",
     "http.client", "http.read_bytes", "http.read_text", "http.read_chunk", "http.close",
     "http.listen", "http.serve",
-    "net.ws_connect", "net.ws_accept",
+    "net.ws_connect", "net.ws_accept", "net.ws_accept_origin",
     "net.listener_close", "net.tcp_accept", "net.tcp_close", "net.udp_close",
     "crypto.verify_hmac_sha256",
     "task.deadline", "task.is_cancelled", "task.cancel", "task.cancellation", "task.child", "task.wait_cancelled",
@@ -297,6 +297,9 @@ def rustv_sources():
     """A target-specific part can add declarations to a public module."""
     for module in RUSTV_MODULES:
         yield module, sdk_packages.core_source(module)
+    yield "db", sdk_packages.core_source("db_schema")
+    for driver in ("mysql", "postgres", "mssql"):
+        yield driver, sdk_packages.core_source("db_client")
     for driver in ("mysql", "postgres"):
         yield driver, sdk_packages.core_source("db_text_protocol")
     yield "mysql", sdk_packages.core_source("mysql_rows")

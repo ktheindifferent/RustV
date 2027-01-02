@@ -98,7 +98,7 @@ def main():
     assert {"lfs.sync", "lfs.sync_https"} <= set(functions["lfs"]["rustv"])
     assert {"lfs.checkout_step", "lfs.checkout_step_https", "lfs.checkout_step_ssh"} <= set(functions["lfs"]["rustv"])
     readers = {path.stem for path in (docs_api.ROOT / "core/git").glob("*.rv")}
-    assert contracts.COMPANIONS["stdlib.git_build"] == ("utf8_decode", "git_delta", "git_runs", "git_filters", "git_oid", "civil_calendar", "git_date_words", "git_wildmatch", "git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_runtime", "git_index_map", "git_options", "git_values", "git_backend", "git_divergence", "git_utility", "git_reflog")
+    assert contracts.COMPANIONS["stdlib.git_build"] == ("utf8_decode", "git_delta", "git_runs", "git_filters", "git_oid", "civil_calendar", "git_date_words", "git_wildmatch", "git_build", "git_text", "git_sort", "git_queue", "git_zstream", "git_delta_write", "git_vector", "git_lines", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_runtime", "git_index_map", "git_options", "git_values", "git_backend", "git_divergence", "git_utility", "git_reflog", "git_refdb", "git_fetchhead")
     readers.remove("git_build")
     readers.remove("git_text")
     readers.remove("git_sort")
@@ -126,6 +126,8 @@ def main():
     readers.remove("git_divergence")
     readers.remove("git_utility")
     readers.remove("git_reflog")
+    readers.remove("git_refdb")
+    readers.remove("git_fetchhead")
     # The private response parser is measured through the slice ABI.
     assert docs_api.ROOT / "core/git/git_http.rv" in contracts.contract_kernels.sources(docs_api.ROOT)
     readers.remove("git_http")
@@ -320,7 +322,7 @@ def main():
         "net.client_matches", "net.client_tls", "net.server_mtls", "net.tcp_client_tls",
         "net.server_tls", "net.replace_tls", "net.tcp_server_tls",
         "net.listener_close", "net.tcp_accept", "net.tcp_close", "net.udp_close",
-        "net.ws_accept", "net.ws_connect", "net.ws_text", "net.ws_binary", "net.ws_receive", "net.ws_close",
+        "net.ws_accept", "net.ws_accept_origin", "net.ws_connect", "net.ws_text", "net.ws_binary", "net.ws_receive", "net.ws_close",
         "net.resolve", "net.tcp_connect", "net.tcp_connect_detailed", "net.tcp_finish",
         "net.tcp_listen", "net.tcp_read", "net.tcp_read_detailed", "net.tcp_read_exact",
         "net.tcp_receive_frame", "net.tcp_send_frame", "net.tcp_start_tls", "net.tcp_start_tls_pinned", "net.tcp_start_tds_tls", "net.tcp_write",

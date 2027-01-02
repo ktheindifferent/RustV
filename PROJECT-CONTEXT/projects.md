@@ -49,6 +49,14 @@ temporary directory with spaces and checks rollback on an existing
 
 [`bootstrap/project_tools.rs`](../bootstrap/project_tools.rs) resolves a project once and stages only embedded [RustV tools](../tools/project/README.md). Keep the launcher independent of package code. The editor calls `terminal.with_screen` for scoped raw input. Classify its callback alongside file operations in `compiler/operations.rv` and `bootstrap/operations.rs` so a closure can borrow project state until the session returns. `native/terminal/session.rv` owns the restoration guards. The launcher no longer starts a terminal utility. Keep the line fallback for pipes and `TERM=dumb`. `make check-project-tools` exercises the editor on a disposable pseudo-terminal on Linux and macOS. [`core/dotenv/dotenv.rv`](../core/dotenv/dotenv.rv) is the common document parser. The editor stages a private replacement against the observed file stamp and checks Git before publishing. Cooperating writers lock the directory. External writers can still race a filesystem check.
 
+[`rustv db`](../docs/databases.md#migrate-a-project-database) shares root selection. [The driver](../bootstrap/database.rs) checks the size of the selected inventory before reading files and enforces the limits again on actual reads. Each migration compiles as a separate module. Live commands hash the same CRLF-normalized bytes. Status and version skip all migration bodies. The `--from` guard narrows compilation while preserving the complete applied-file check.
+
+[Argument parsing and generator](../compiler/database_commands.rv) use the same name and version rules as discovery. The launcher needs generated scanner types and embeds the worker sources. List both with the staged drivers in `mk/inputs.mk` to avoid rebuilding the seed when editing the launcher or worker. Keep secrets in the worker process. Treat migration code as trusted project input.
+
+`db new` holds `db/.rustv-new.lock` across discovery and publication. Keep that file in place between calls so waiting processes lock the same file. The driver creates `db/.gitignore` only if absent, to exclude the lock and default SQLite files while preserving project rules.
+
+The [worker](../tools/project/db_main.rv) validates the entire selected range before executing a file. [History](../tools/project/db_history.rv) must match a local prefix. PostgreSQL and SQL Server keep one locked session and one transaction per file. MySQL records the statement about to run before DDL because a disconnect cannot prove whether it committed. Never treat a marker as a resume point. SQLite uses a monotonic file generation, including on rollback. Run `make check-project-tools check-database-migrations` for the worker and CLI. `make check-standalone-sdk` checks offline planning before installing the SQLite driver and live migrations afterward. See the [library notes](library.md#databases) for SQL and adapter contracts.
+
 A new Lantern project includes `.gitignore` alongside `main.rv` and `RustV.toml`. Keep its dotenv exclusions intact when exporting to WebAssembly. Check all three starter files before and after export with `python3 tests/sdk/web_target.py`.
 
 `make stage-mcp STUDIO_KIT=build/kit` in `mk/ide.mk` compiles the RustV worker alongside a Linux Studio kit. The receipt has three lines. The first hashes the exact bytes of `VERSION`, `files.rv`, `mcp.rv` and `rpc.rv` in `SERVER` order. The next two hold the worker SHA-256 and byte count. Keep `tools/package_portable_release.py` and `tools/kit/prepare.rv` in sync. Check the executable digest at packaging and installation. Hashing the whole worker with a development compiler on every connection took longer than compiling from source. At startup check regular sibling files, source identity and size. Use the embedded fallback for other kits, mismatches and launch failures. Never retry after a process has started. Always generate a fresh catalog and set project scope in the driver. Run `python3 tests/sdk/studio_mcp.py build/kit` for an isolated launch without libraries or a compiler, both scopes and stale or incomplete pairs.
@@ -492,8 +500,33 @@ compiles the seed and runs scoped-open tests on macOS ARM and a junction test
 on Windows. Windows in-place
 reparse conversion under concurrent writes is not proven race-free on older
 hosts by the public NtCreateFile contract; verify that case on a real host
-before claiming full containment. Source `embed_*` still reopens a validated
-asset pathname. `bootstrap/lockfile.rs` validates dependency asset containment
+before claiming full containment. `bootstrap/assets.rs` retains a source scope
+when reading each selected source and opens adjacent `embed_text`/`embed_bytes`
+assets through that directory handle. `bootstrap/workspace.rs` records source
+identities during project discovery so project builds read source and assets
+from the same Unit root. Explicit source files pin their resolved parent when
+the source text is read. An in-package source directory alias keeps its
+discovery-time resolved identity; embedded asset path links are rejected.
+The deterministic asset test replaces source and
+asset ancestors after capture. `bundle_scope.rs::same_file` compares pinned
+directory handles on Unix and Windows when sharing asset cache roots; the
+Windows implementation uses `GetFileInformationByHandleEx` with the full
+128-bit `FileIdInfo` within the native
+FFI module so the stage-zero compiler builds with stable Rust 1.100.1. Run
+`python3 tests/compiler/assets.py build/rustv0`
+and `python3 tests/compiler/assets.py build/rustv1` for both drivers. Asset
+paths containing links now fail; see `docs/lantern-assets.md` for migration.
+SDK kit notices are still enumerated and reopened by pathname, and
+automatically discovered SDK libraries are passed by pathname to
+`tools/application_dependencies.rv`; a concurrently mutable SDK tree can
+still redirect an ancestor. Caller-selected absolute `--notice`, `--library`
+and `--executable` files have final-component handle protection without a
+confined root. Rust `.rs` imports still reopen the canonical source pathname
+inside `rustv-import`; the retained scope protects any RustV `embed_*` asset
+lookup, but not that importer's source read. `bootstrap/testing.rs` and
+`bootstrap/preview_tests.rs` also read test and preview inputs by pathname;
+their selection and content reads are separate follow-ups.
+`bootstrap/lockfile.rs` validates dependency asset containment
 before handing names to stage-one/two `file_digest` or stage-zero
 `rustv-import --hash-files`; both reopen names, so a changed alias may hash
 outside bytes into a lockfile. Those separate reads are outside this bundle

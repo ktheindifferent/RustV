@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Hosted payments. All amounts are positive minor units in two-decimal
+// currencies. Keep API credentials, return URLs and order references on the server.
+use std crypto;
+use std encoding;
+use std hash;
+use std http;
+use std json;
+use std text as utf8;
+use std time;
+use std url;
+
+json struct _Price(text currency_code, text value);
+json struct _Purchase(text reference_id, text description, _Price amount);
+json struct _Experience(text return_url, text cancel_url, text user_action);
+json struct _PayPal(_Experience experience_context);
+json struct _Source(_PayPal paypal);
+json struct _Order(text intent, list<_Purchase> purchase_units, _Source payment_source);
+json struct _Token(text access_token);
+json struct _Amount(text currency, text amount);
+json struct _Invoice(text correlationId, text description, _Amount amount);
+json struct _Donation(text verification_token, text message_id, text type);
+
+// Limit references and path components to an opaque ASCII identifier.
+fn _identifier(text value, int limit) -> bool {
+    if value == "" || utf8.byte_len(value) > limit { return false; }
+    for c in utf8.iter_codepoints(value) {
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) ||
+           (c >= 97 && c <= 122) || c == 45 || c == 95 { continue; }
+        return false;
+    }
+    true
+}
+
+// Format minor units with exactly two decimal places and no floating-point rounding.
+fn _price(int cents, text currency, text description) -> result<text> {
+    if cents == 0 || cents > 99999999 ||
+        !list_contains(["USD", "EUR", "GBP", "CAD", "AUD"], currency) {
+        return err("Unsupported payment amount or currency");
+    }
+    if utf8.trim(description) == "" || utf8.byte_len(description) > 127 {
+        return err("Invalid payment description");
+    }
+    let fraction = cents % 100;
+    let dot = if fraction < 10 { ".0" } else { "." };
+    ok(int_text(cents / 100) + dot + int_text(fraction))
+}
+
+// Require an absolute HTTPS destination with a host for the customer's return trip.
+fn _return_url(text value) -> result<text> {
+    if utf8.byte_len(value) > 2048 || !utf8.starts_with(value, "https://") ||
+        text_contains(value, "\\") || text_contains(value, "@") || utf8.trim(value) != value {
+        return err("Expected an HTTPS return URL");
+    }
+    let ok(parsed) = url.parse(value) else { return err("Invalid return URL"); };
+    if is_none(url.host(parsed)) { return err("Missing return host"); }
+    ok(value)
+}
+
+// Use one exchange. A redirect must never receive an Authorization header.
+// Payment status and the provider's identifier belong to the application.
+fn _exchange(http.Call call, text scheme, text credential) -> result<text> {
+    if credential == "" || utf8.byte_len(credential) > 8192 ||
+       utf8.trim(credential) != credential {
+        return err("Invalid payment credential");
+    }
+    let ok(signed) = http.set_header(call, "Authorization", scheme + " " + credential) else {
+        return err("Invalid payment credential");
+    };
+    let request = http.set_header(signed, "Accept", "application/json")?;
+    let ok(reply) = http.send(http.client(1, 10000)?, request, 262144) else {
+        return err("Payment service unavailable");
+    };
+    if reply.status < 200 || reply.status >= 300 {
+        return err(f"Payment service returned HTTP {reply.status}");
+    }
+    let ok(payload) = json.parse(reply.body) else { return err("Invalid payment response"); };
+    if is_none(json.keys(payload)) { return err("Invalid payment response"); }
+    ok(reply.body)
+}
+
+// Keep session creation and lookup on the same Stripe endpoint.
+fn _checkout_sessions() -> text {
+    "https://api.stripe.com/v1/checkout/sessions"
+}
+
+// Create exactly one line item. Preserve the same reference and parameters
+// across retries and issue a new reference for every new checkout.
+fn stripe_checkout(text api_key, text reference, int cents, text currency, text description,
+                   text success_url, text cancel_url) -> result<text> {
+    if !_identifier(reference, 128) { return err("Invalid checkout reference"); }
+    _price(cents, currency, description)?;
+    let call = http.request("POST", _checkout_sessions())?;
+    let form = http.form_body(call, [
+        ("mode", "payment"), ("client_reference_id", reference),
+        ("success_url", _return_url(success_url)?), ("cancel_url", _return_url(cancel_url)?),
+        ("line_items[0][quantity]", "1"),
+        ("line_items[0][price_data][currency]", utf8.ascii_lower(currency)),
+        ("line_items[0][price_data][unit_amount]", int_text(cents)),
+        ("line_items[0][price_data][product_data][name]", description)
+    ]);
+    _exchange(http.set_header(form, "Idempotency-Key", reference)?, "Bearer", api_key)
+}
+
+// Read a stored Checkout Session without creating another payment.
+fn stripe_status(text api_key, text session_id) -> result<text> {
+    if !_identifier(session_id, 255) || !utf8.starts_with(session_id, "cs_") || session_id == "cs_" {
+        return err("Invalid Stripe Session ID");
+    }
+    let call = http.request("GET", _checkout_sessions() + "/" + session_id)?;
+    _exchange(call, "Bearer", api_key)
+}
+
+// Compare the hex tag with an HMAC over the original signed bytes.
+fn _tag(text payload, text signature, text secret) -> bool {
+    if utf8.byte_len(signature) != 64 { return false; }
+    let ok(tag) = encoding.unhex(signature) else { return false; };
+    crypto.verify_hmac_sha256(encoding.bytes(secret), encoding.bytes(payload), tag)
+}
+
+// Authenticate the exact UTF-8 body before decoding JSON. Stripe may send
+// several v1 values during key rotation. Require one fresh timestamp.
+fn verify_stripe(text payload, text signature, text secret) -> result<bool> {
+    if utf8.byte_len(secret) < 16 { return err("Invalid webhook secret"); }
+    if utf8.byte_len(signature) > 4096 || utf8.byte_len(payload) > 1048576 { return ok(false); }
+    let mut stamp = "";
+    let mut signatures = list<text>();
+    for field in text_split(signature, ",") {
+        let pair = utf8.trim(field);
+        if let some(value) = utf8.strip_prefix(pair, "t=") {
+            if stamp != "" || !utf8.ascii_digits(value) || value == "" { return ok(false); }
+            stamp = value;
+        } else if let some(tag) = utf8.strip_prefix(pair, "v1=") {
+            push(signatures, tag);
+        }
+    }
+    let some(seconds) = utf8.parse_u64(stamp) else { return ok(false); };
+    let now = time.unix_ms()? / 1000;
+    if seconds > now + 300 || (seconds < now && now - seconds > 300) { return ok(false); }
+    let signed = stamp + "." + payload;
+    for tag in signatures {
+        if _tag(signed, tag, secret) { return ok(true); }
+    }
+    ok(false)
+}
+
+// Select the same environment for token, order and capture requests.
+fn _paypal(bool live) -> text {
+    if live { "https://api-m.paypal.com" } else { "https://api-m.sandbox.paypal.com" }
+}
+
+// Use separate PayPal sandbox and live credentials. Keep the returned
+// bearer token private. A later capture needs a different request ID.
+fn paypal_token(bool live, text client_id, text secret) -> result<text> {
+    if client_id == "" || secret == "" || text_contains(client_id, ":") {
+        return err("Invalid PayPal credentials");
+    }
+    let key = encoding.base64(encoding.bytes(client_id + ":" + secret));
+    let call = http.request("POST", _paypal(live) + "/v1/oauth2/token")?;
+    let form = http.form_body(call, [("grant_type", "client_credentials")]);
+    let reply = _exchange(form, "Basic", key)?;
+    let ok(auth) = json.decode::<_Token>(reply) else { return err("Missing PayPal token"); };
+    if auth.access_token == "" { return err("Missing PayPal token"); }
+    ok(auth.access_token)
+}
+
+// Create one purchase unit and request approval before the separate capture step.
+fn paypal_order(bool live, text token, text reference, int cents, text currency, text description,
+                text return_url, text cancel_url) -> result<text> {
+    if !_identifier(reference, 38) { return err("Invalid PayPal reference"); }
+    let amount = _Price(currency, _price(cents, currency, description)?);
+    let item = _Purchase(reference, description, amount);
+    let experience = _Experience(_return_url(return_url)?, _return_url(cancel_url)?, "PAY_NOW");
+    let order = _Order("CAPTURE", [item], _Source(_PayPal(experience)));
+    let call = http.request("POST", _paypal(live) + "/v2/checkout/orders")?;
+    let request = http.set_header(call, "PayPal-Request-Id", reference)?;
+    _exchange(http.json_body(request, order)?, "Bearer", token)
+}
+
+// Capture an approved order once, retaining the request ID if the reply is lost.
+fn paypal_capture(bool live, text token, text order_id, text request_id) -> result<text> {
+    if !_identifier(order_id, 36) || !_identifier(request_id, 38) {
+        return err("Invalid PayPal order or request ID");
+    }
+    let endpoint = _paypal(live) + "/v2/checkout/orders/" + order_id + "/capture";
+    let call = http.request("POST", endpoint)?;
+    let request = http.set_header(call, "PayPal-Request-Id", request_id)?;
+    let body = http.set_header(http.text_body(request, "{}"), "Content-Type", "application/json")?;
+    _exchange(body, "Bearer", token)
+}
+
+// An approved order may still need capture. Review its purchase units.
+fn paypal_status(bool live, text token, text order_id) -> result<text> {
+    if !_identifier(order_id, 36) { return err("Invalid PayPal order ID"); }
+    let call = http.request("GET", _paypal(live) + "/v2/checkout/orders/" + order_id)?;
+    _exchange(call, "Bearer", token)
+}
+
+// A fixed USD invoice is distinct from its short-lived Lightning quote.
+// On a notification, check the invoice state and amount with the provider.
+fn strike_invoice(text api_key, text reference, int cents, text description) -> result<text> {
+    if !_identifier(reference, 40) { return err("Invalid Strike correlation ID"); }
+    let amount = _Amount("USD", _price(cents, "USD", description)?);
+    let call = http.request("POST", "https://api.strike.me/v1/invoices")?;
+    let body = http.json_body(call, _Invoice(reference, description, amount))?;
+    _exchange(body, "Bearer", api_key)
+}
+
+// Request a Lightning payment quote for a stored invoice.
+fn strike_quote(text api_key, text invoice_id) -> result<text> {
+    if !_identifier(invoice_id, 36) { return err("Invalid Strike invoice ID"); }
+    let endpoint = "https://api.strike.me/v1/invoices/" + invoice_id + "/quote";
+    _exchange(http.request("POST", endpoint)?, "Bearer", api_key)
+}
+
+// Read the invoice to check its amount and payment state after notification.
+fn strike_status(text api_key, text invoice_id) -> result<text> {
+    if !_identifier(invoice_id, 36) { return err("Invalid Strike invoice ID"); }
+    let endpoint = "https://api.strike.me/v1/invoices/" + invoice_id;
+    _exchange(http.request("GET", endpoint)?, "Bearer", api_key)
+}
+
+// Verify the Strike signature over the body before parsing the event.
+fn verify_strike(text payload, text signature, text secret) -> result<bool> {
+    if utf8.byte_len(secret) < 16 { return err("Invalid webhook secret"); }
+    if utf8.byte_len(payload) > 1048576 { return ok(false); }
+    ok(_tag(payload, signature, secret))
+}
+
+// Build a profile link from a single Ko-fi handle.
+fn kofi_link(text profile) -> result<text> {
+    if !_identifier(profile, 32) || text_contains(profile, "-") {
+        return err("Invalid Ko-fi profile");
+    }
+    ok("https://ko-fi.com/" + profile)
+}
+
+// Pass the single form-decoded data field. Ko-fi supplies a shared token.
+// Return only the message ID for a donation, excluding payer details.
+fn kofi_donation(text data, text token) -> result<text> {
+    if utf8.byte_len(token) < 16 || utf8.byte_len(data) > 65536 {
+        return err("Invalid Ko-fi notification");
+    }
+    let ok(gift) = json.decode::<_Donation>(data) else { return err("Invalid Ko-fi notification"); };
+    if !hash.equal(encoding.bytes(gift.verification_token), encoding.bytes(token)) ||
+       !_identifier(gift.message_id, 128) {
+        return err("Invalid Ko-fi notification");
+    }
+    if gift.type != "Donation" { return err("Expected a Ko-fi donation"); }
+    ok(gift.message_id)
+}

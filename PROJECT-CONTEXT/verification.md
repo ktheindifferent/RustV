@@ -2862,6 +2862,9 @@ to check the shared PNG code. The PNG reader uses the window-aware
 decoder directly. In `tests/contracts/kernel/png_deflate.rv` also exercise
 the native prelude's full and prefix entry points. A short stored block
 can supply a prefix even when a full decode must report truncation.
+Check status 5, zero offsets and an untouched row for both short headers
+and short payloads. The private `_truncated` helper belongs to the gzip
+reader, which the PNG kernel does not link.
 Use `--from-input 0 --cases 66` to cover every row length.
 In `tests/contracts/kernel/png_chunks.rv`,
 classify each pixel by coordinate independently of the decoder's pass
@@ -3602,8 +3605,11 @@ including the first invalid byte and `MAX_INT`. The temporary length
 case records nested calls, a borrowed view and a skipped operand.
 For changes to `compiler/subscripts.rv`, run
 `python3 tools/contracts.py compiler.subscripts language.read_order --stage 2 --cases 512 --seed 1554137`
-and repeat with stages 0 and 1. The compiler checks cover the emitted
-expressions. The language tests replace a list with another of the same
+and repeat with stages 0 and 1. Check the order of lower and upper
+bound callbacks, the cursor on invalid input and where borrowed
+projections stop before a method. Compare all three parsers with
+`python3 tests/stages/indexed_reads.py`.
+The language tests replace a list with another of the same
 size while evaluating the index or slice bounds. A wrong snapshot still
 has valid indices, so check the value and the order of side effects.
 For UTF-8, compare the direct slice with the original scalar and check
@@ -3985,16 +3991,16 @@ run to check actual results and trial hits. The RustV fixtures in
 
 The optional client SDK has its own body inventory. `make check-service-clients`
 tests the installed clients, then runs the same programs with probes in
-a temporary SDK. `tools/contract_services.py` measures RustV and native
+a temporary SDK. `tools/contract_services.py` measures the RustV client
 bodies and rejects stale reports. Run `python3 tools/contracts.py --list
 --service-report build/service-clients/coverage.json` to check the report
 against the current sources and fixtures. Pass the same option on a full
 check to include the result. Keep this opt-in because the test
 requires OpenSSL 3 development files and the command-line executable.
-The five entry files, four SAML helpers and two provider adapters have
+The six entry files and four SAML helpers have
 separate probes. Include future helper files in both the client builder
 and `tools/contract_services.py`. The source stamp covers the independent
-provider fixture, shared OpenSSL sources and package inputs.
+provider and payment fixtures, shared TLS sources and package inputs.
 
 #### Native Windows application checks
 
@@ -4511,7 +4517,7 @@ and `tests/contracts/openssl_device.rv` exchange sealed messages in both
 directions and compare signatures using a new test seed for every input.
 Exercise the installed Linux profile with `make check-service-sdk`. Include
 `hash/crypto_keys.rv` when building the SAML signing adapter. Run
-`python3 tools/contract_services.py` to check all five clients. For on-disk
+`python3 tools/contract_services.py` to check all six clients. For on-disk
 compatibility run `python3 tests/library/vault_files.py OLD_DRIVER build/rustv2 build/service-sdk/rustv`
 on Linux. Each ordered pair reads and edits a separate disposable vault.
 

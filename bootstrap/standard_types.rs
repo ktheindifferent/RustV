@@ -428,24 +428,29 @@ pub(super) fn sdk_header(package: &str, item: &str) -> Option<&'static Header> {
     Some(find_signature(&format!("sdk/{package}"), item)?.header())
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn check_sdk_call(package: &str, item: &str, count: usize) -> super::super::Result<()> {
+    let group = format!("sdk/{package}");
+    scanner::rv_catalog_call(
+        true, false, count as u64,
+        || Some(find_signature(&group, item)?.header().params.len() as u64),
+        || (package.to_owned(), item.to_owned()),
+        |_| super::super::spelling::closest(item, operation_names(&group)).map(str::to_owned),
+    )
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn check_sdk_call(package: &str, item: &str, count: usize) -> super::super::Result<()> {
     if let Some(header) = sdk_header(package, item) {
         return check_count(header, count, || format!("{package}.{item}"));
     }
     let group = format!("sdk/{package}");
     let best = super::super::spelling::closest(item, operation_names(&group));
-    #[cfg(rv_scanner)]
-    {
-        Err(catalog_missing(CatalogName::v_Package, package, item, best))
+    let mut message = format!("unknown SDK call `{package}.{item}`");
+    if let Some(best) = best {
+        message.push_str(&format!("\n  = did you mean `{package}.{best}`?"));
     }
-    #[cfg(not(rv_scanner))]
-    {
-        let mut message = format!("unknown SDK call `{package}.{item}`");
-        if let Some(best) = best {
-            message.push_str(&format!("\n  = did you mean `{package}.{best}`?"));
-        }
-        Err(message)
-    }
+    Err(message)
 }
 
 fn signature(target: &str) -> Option<&'static Signature> {
@@ -484,28 +489,36 @@ pub(crate) fn operation_names(module: &str) -> impl Iterator<Item = &'static str
 // arguments. An inferred list from a host signature is insufficient.
 pub(crate) fn explicit_parameters(target: &str) -> Option<(&'static str, &'static str, usize)> {
     let entry = signature(target)?;
-    let declared = columns(entry.types).0?;
-    Some((entry.module, entry.name, declared.split(',').count()))
+    #[cfg(rv_scanner)]
+    let count = scanner::rv_catalog_explicit(entry.types.len() as u64,
+        |i| entry.types.as_bytes()[i as usize].into())? as usize;
+    #[cfg(not(rv_scanner))]
+    let count = columns(entry.types).0?.split(',').count();
+    Some((entry.module, entry.name, count))
 }
 
 // RustV modules lower stateful callbacks to RvAction. The host's retry
 // functions and Lantern use their own async callback conventions.
+#[cfg(rv_scanner)]
+pub(crate) fn action_arity(target: &str, position: usize) -> Option<usize> {
+    scanner::rv_catalog_action(target.len() as u64, |i| target.as_bytes()[i as usize].into(),
+        |first, end, start| {
+            let entry = find_signature(&target[first as usize..end as usize], &target[start as usize..])?;
+            if !entry.types.contains("mut fn(") { return None; }
+            entry.call().actions.iter().find_map(|&(i, count)| (i == position).then_some(count as u64))
+        }).map(|n| n as usize)
+}
+
+#[cfg(not(rv_scanner))]
 pub(crate) fn action_arity(target: &str, position: usize) -> Option<usize> {
     if !target.starts_with("rustv_modules::") || target.starts_with("rustv_modules::task::") {
         return None;
     }
     let entry = signature(target)?;
     if !entry.types.contains("mut fn(") { return None; }
-    #[cfg(rv_scanner)]
-    {
-        entry.call().actions.iter().find_map(|&(i, count)| (i == position).then_some(count))
-    }
-    #[cfg(not(rv_scanner))]
-    {
-        let field = columns(entry.types).1.split('\t').nth(position + 1)?;
-        if !field.starts_with("mut fn(") { return None; }
-        operation_layout(target)?.1.iter().find_map(|&(i, count)| (i == position).then_some(count))
-    }
+    let field = columns(entry.types).1.split('\t').nth(position + 1)?;
+    if !field.starts_with("mut fn(") { return None; }
+    operation_layout(target)?.1.iter().find_map(|&(i, count)| (i == position).then_some(count))
 }
 
 type OperationLayout = (usize, &'static [(usize, usize)]);
@@ -585,26 +598,44 @@ pub(super) fn misspelling(target: &str) -> Option<String> {
     }
 }
 
-// A matching call needs neither a display name nor a diagnostic.
+#[cfg(not(rv_scanner))]
 fn check_count(header: &Header, count: usize, label: impl Fn() -> String) -> super::super::Result<()> {
     let expected = header.params.len();
-    #[cfg(rv_scanner)]
-    {
-        let issue = super::super::scanner::rv_argument_issue(expected as u64, count as u64, false, label);
-        if issue.is_empty() { Ok(()) } else { Err(issue) }
+    if count != expected {
+        let wanted = super::super::declarations::arguments(expected);
+        return Err(format!("{} expects {wanted}, got {count}", label()));
     }
-    #[cfg(not(rv_scanner))]
-    {
-        if count != expected {
-            let wanted = super::super::declarations::arguments(expected);
-            return Err(format!("{} expects {wanted}, got {count}", label()));
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 // Host modules may supply arbitrary functions to emit-module. A standalone
 // project has the complete set of declarations plus the embedded catalog.
+#[cfg(rv_scanner)]
+pub(super) fn check_call<'a>(
+    target: &str,
+    count: usize,
+    mut locals: impl Iterator<Item = &'a str>,
+) -> super::super::Result<()> {
+    let Some((module, name)) = standard_name(target) else {
+        return Ok(());
+    };
+    scanner::rv_catalog_call(
+        false, target.contains("::v_"), count as u64,
+        || Some(find_signature(module, name)?.header().params.len() as u64),
+        || (module.to_owned(), name.to_owned()),
+        |local| {
+            let choices = operation_names(module);
+            let best = if local {
+                super::super::spelling::closest(name, locals.by_ref().chain(choices.map(|n| -> &'a str { n })))
+            } else {
+                super::super::spelling::closest(name, choices)
+            };
+            best.map(str::to_owned)
+        },
+    )
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn check_call<'a>(
     target: &str,
     count: usize,
@@ -630,14 +661,6 @@ pub(super) fn check_call<'a>(
             locals.chain(choices.map(|name| -> &'a str { name })),
         ))
     } else {
-        #[cfg(rv_scanner)]
-        {
-            let best = super::super::spelling::closest(name, choices);
-            Err(catalog_missing(CatalogName::v_Operation, module, name, best))
-        }
-        #[cfg(not(rv_scanner))]
-        {
-            Err(misspelling(target).unwrap_or_else(|| format!("unknown call `{module}.{name}`")))
-        }
+        Err(misspelling(target).unwrap_or_else(|| format!("unknown call `{module}.{name}`")))
     }
 }

@@ -21,6 +21,7 @@ of another. Check the lockfile and notices for the build you distribute.
 | Secret handling and comparison interfaces | [zeroize](https://crates.io/crates/zeroize), [subtle](https://github.com/dalek-cryptography/subtle), [constant_time_eq](https://crates.io/crates/constant_time_eq) |
 | Database and repository interfaces | [rusqlite](https://github.com/rusqlite/rusqlite), [git2-rs](https://github.com/rust-lang/git2-rs) |
 | Optional service clients | [bcrypt](https://crates.io/crates/bcrypt), [jsonwebtoken](https://crates.io/crates/jsonwebtoken), [lettre](https://crates.io/crates/lettre), [ldap3](https://crates.io/crates/ldap3), [saml-rs](https://crates.io/crates/saml-rs) |
+| Hosted payment design | [PayUp 0.4.0](https://github.com/ktheindifferent/Payup-Rust/tree/61501dab8f025ab8d55180e2480b7469bb7f0df9) |
 
 ## Code, data and tools
 
@@ -84,7 +85,8 @@ of another. Check the lockfile and notices for the build you distribute.
   follow util.c, including Austin Appleby's public-domain MurmurHash3
   table hash. The [driver notice](stdlib/git_driver/NOTICE.txt) includes
   the University of California terms for binary search. Reference log entries
-  and backend operations follow reflog.c.
+  and backend operations follow reflog.c. Reference storage, resolution
+  limits and the logging policy follow refdb.c. Fetch records follow fetchhead.c.
   Some targets and optional services use [OpenSSL](https://openssl.org/).
 - The graphics repositories [LanternEngine](https://github.com/ktheindifferent/LanternEngine)
   and [RustV-SDL](https://github.com/ktheindifferent/RustV-SDL) carry their

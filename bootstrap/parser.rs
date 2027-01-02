@@ -2521,28 +2521,59 @@ impl Parser {
     fn subscript(&mut self, first: usize, value: &str, scope: &Scope) -> Result<String> {
         let pos = self.words.pos;
         let receiver = self.expression_type(scope, first);
-        self.expect("[")?;
-        let start = if self.at_range() { "0u64".into() } else { self.index_expression(scope)? };
-        let slice = self.at_range();
-        self.check_fixed_index(pos, receiver, scope);
-        let start = self.located(pos, start);
-        let (mut indexed, project) = if slice {
-            let range = self.words.pos;
-            let inclusive = self.take()? == "..=";
-            let end = if self.at("]") { None } else { Some(self.index_expression(scope)?) };
-            let end = syntax::rv_subscript_end(inclusive, end)?;
+        #[cfg(rv_scanner)]
+        let (close, start, range) = {
+            use syntax::rv_SubscriptRead as Read;
+            let bounds = syntax::rv_subscript_bounds(
+                syntax::shared_tokens(self.words.all.clone()), pos as u64, |at, step| {
+                    self.words.pos = at as usize;
+                    let code = match step {
+                        Read::v_Lower(Some(default)) => self.located(pos, default),
+                        Read::v_Lower(None) => {
+                            let start = self.index_expression(scope).map_err(|e| (self.words.pos as u64, e))?;
+                            self.check_fixed_index(pos, receiver, scope);
+                            self.located(pos, start)
+                        }
+                        Read::v_Upper => self.index_expression(scope).map_err(|e| (self.words.pos as u64, e))?,
+                    };
+                    Ok((self.words.pos as u64, code))
+                },
+            ).map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+            self.words.pos = bounds.p_next as usize;
+            let range = bounds.p_range.map(|(at, end, inclusive)| (at as usize, end, inclusive));
+            (self.words.pos - 1, bounds.p_start, range)
+        };
+        #[cfg(not(rv_scanner))]
+        let (close, start, range) = {
+            self.expect("[")?;
+            let start = if self.at_range() { "0u64".into() } else { self.index_expression(scope)? };
+            self.check_fixed_index(pos, receiver, scope);
+            let start = self.located(pos, start);
+            let range = if self.at_range() {
+                let at = self.words.pos;
+                let inclusive = self.take()? == "..=";
+                let end = if self.at("]") { None } else { Some(self.index_expression(scope)?) };
+                Some((at, syntax::rv_subscript_end(inclusive, end)?, inclusive))
+            } else {
+                None
+            };
+            let close = self.words.pos;
+            self.expect("]")?;
+            (close, start, range)
+        };
+        let slice = range.is_some();
+        let (mut indexed, project) = if let Some((range, end, inclusive)) = range {
             let graph = &self.declarations.typing.graph;
             let input = if self.external.is_empty() && matches!(graph.parts(receiver), Some(("text", _))) {
                 let words = &self.words.all;
                 let reads = reads::Reads { scope, graph };
-                reads.text_slice(&words[first..pos], &words[pos + 1..range], &words[range + 1..self.words.pos])
+                reads.text_slice(&words[first..pos], &words[pos + 1..range], &words[range + 1..close])
             } else {
                 None
             };
             (syntax::rv_subscript_slice(value.to_owned(), start, end, inclusive, input), false)
         } else {
             let words = &self.words.all;
-            let close = self.words.pos;
             let input = syntax::rv_IndexInput {
                 p_value: value.to_owned(), p_offset: start,
                 p_sequence: matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _))),
@@ -2558,9 +2589,18 @@ impl Parser {
                 },
             )
         };
-        self.expect("]")?;
         let mut result = self.declarations.typing.graph.subscript(pos, receiver, slice);
         if project {
+            #[cfg(rv_scanner)]
+            {
+                let (next, value) = syntax::rv_subscript_fields(
+                    syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64, indexed,
+                    |at, field| result = self.declarations.typing.field(at as usize, result, &field),
+                ).map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+                self.words.pos = next as usize;
+                indexed = value;
+            }
+            #[cfg(not(rv_scanner))]
             while self.at(".") && !self.has_type_arguments()
                 && self.words.as_slice().get(2).is_none_or(|word| word != "(")
             {
@@ -2766,7 +2806,7 @@ impl Parser {
     // slots, record fields and arity checks still use the unadorned name.
     #[cfg(rv_scanner)]
     fn explicit_call(&mut self, token: String, scope: &Scope) -> Result<String> {
-        use syntax::{rv_TypedInput as Input, rv_TypedTarget as Target};
+        use syntax::{rv_PayloadRead as Read, rv_TypedCall as Call, rv_TypedTarget as Target};
         let pos = self.words.pos - 1;
         let target = self.qualified(token)?;
         self.path_separator()?;
@@ -2776,43 +2816,45 @@ impl Parser {
         let input = syntax::rv_typed_input(
             target.clone(), syntax::RvList::new(types), self.intrinsic_cast(&target),
         )?;
-        let suffix = match input {
-            Input::v_Cast(ty) => {
-                self.expect("(")?;
-                let start = self.words.pos;
-                let value = self.expression(scope, 0)?;
-                let source = self.expression_type(scope, start);
-                self.end_arguments()?;
-                let output = slots[0];
-                let code = super::integers::bit_cast_expression(&ty, value)?;
+        let mut output = 0;
+        let mut cast = None;
+        let parsed = syntax::rv_typed_call(
+            syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64, input,
+            |at, step| {
+                let start = at as usize;
+                self.words.pos = start;
+                let expected = match step {
+                    Read::v_Cast => {
+                        output = slots[0];
+                        None
+                    }
+                    Read::v_Constructor(kind, default_error, slot) => {
+                        let graph = &mut self.declarations.typing.graph;
+                        if default_error { slots.push(graph.atom("text")); }
+                        output = graph.term(&kind, &slots);
+                        graph.incomplete_value(pos, output);
+                        let Some(slot) = slot else { return Ok((at, String::new())); };
+                        Some(slots.get(slot as usize).copied().unwrap_or_default())
+                    }
+                };
+                let value = self.expression(scope, 0).map_err(|issue| (self.words.pos as u64, issue))?;
+                if let Some(expected) = expected {
+                    self.expect_expression(scope, start, expected);
+                } else {
+                    cast = Some((start, self.expression_type(scope, start)));
+                }
+                Ok((self.words.pos as u64, value))
+            },
+        ).map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+        let suffix = match parsed {
+            Call::v_Path(suffix) => suffix,
+            Call::v_Expression(end, code) => {
+                self.words.pos = end as usize;
                 let graph = &mut self.declarations.typing.graph;
-                graph.bit_cast(start, source, output);
+                if let Some((at, source)) = cast { graph.bit_cast(at, source, output); }
                 graph.remember(pos, self.words.pos, output);
                 return Ok(code);
             }
-            Input::v_Value(form, spelling) => {
-                if form.p_default_error {
-                    slots.push(self.declarations.typing.graph.atom("text"));
-                }
-                self.expect("(")?;
-                let expected = form.p_input.map(|slot| slots.get(slot as usize).copied().unwrap_or_default());
-                let kind = if form.p_optional { "option" } else { "result" };
-                let output = self.declarations.typing.graph.term(kind, slots);
-                self.declarations.typing.graph.incomplete_value(pos, output);
-                let value = if let Some(expected) = expected {
-                    let start = self.words.pos;
-                    let value = self.expression(scope, 0)?;
-                    self.expect_expression(scope, start, expected);
-                    self.end_arguments()?;
-                    value
-                } else {
-                    self.expect(")")?;
-                    String::new()
-                };
-                self.declarations.typing.graph.remember(pos, self.words.pos, output);
-                return Ok(syntax::rv_value_expression(form, spelling, value));
-            }
-            Input::v_Path(suffix) => suffix,
         };
         self.check_function_types(pos, &target, count)?;
         let next = self.words.as_slice().first().cloned().unwrap_or_default();

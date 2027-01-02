@@ -48,6 +48,8 @@ mod bundle;
 mod console;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_tools;
+#[cfg(all(not(target_arch = "wasm32"), rv_prebuilt))]
+mod database;
 #[cfg(not(target_arch = "wasm32"))]
 mod format;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1255,6 +1257,7 @@ fn lantern_target(kit: &Path, target: &str) -> std::path::PathBuf {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn read_source(file: &Path, import_rust: bool) -> Result<String> {
     if !import_rust || file.extension().is_none_or(|ext| ext != "rs") {
         return fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()));
@@ -1263,6 +1266,28 @@ fn read_source(file: &Path, import_rust: bool) -> Result<String> {
     let importer = driver.with_file_name(format!("rustv-import{}", env::consts::EXE_SUFFIX));
     let path = std::path::absolute(file).map_err(|e| e.to_string())?;
     let result = Command::new(&importer).arg(path).output()
+        .map_err(|e| format!("cannot run {}: {e}", importer.display()))?;
+    if !result.status.success() {
+        return Err(format!("Rust import failed for {}\n{}", file.display(),
+                           String::from_utf8_lossy(&result.stderr).trim_end()));
+    }
+    String::from_utf8(result.stdout).map_err(|e| format!("invalid Rust importer output: {e}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_scoped_source(
+    file: &Path,
+    import_rust: bool,
+    assets: &mut assets::Assets,
+    project: Option<&workspace::Project>,
+) -> Result<String> {
+    if !import_rust || file.extension().is_none_or(|ext| ext != "rs") {
+        return assets.read_source(file, project);
+    }
+    let input = assets.bind_source(file, project)?;
+    let driver = driver_path()?;
+    let importer = driver.with_file_name(format!("rustv-import{}", env::consts::EXE_SUFFIX));
+    let result = Command::new(&importer).arg(&input).output()
         .map_err(|e| format!("cannot run {}: {e}", importer.display()))?;
     if !result.status.success() {
         return Err(format!("Rust import failed for {}\n{}", file.display(),
@@ -1342,6 +1367,11 @@ Development SDK
 Projects
   {}
   rustv env [--project DIRECTORY] [--list | --check | --example | --set NAME | --unset NAME | --line]
+  rustv db migrate [--from VERSION] [--to VERSION] [--dry-run] [--expect-plan SHA256] [--project DIRECTORY]
+  rustv db rollback [--from VERSION] [--steps N | --to VERSION] [--dry-run] [--expect-plan SHA256]
+  rustv db new NAME [FIELD...] | status [--json] | version
+  rustv db check [--to VERSION | --only VERSION] [--require-reversible]
+  rustv db plan [--adapter NAME] [--to VERSION | --only VERSION] [--reverse]
   rustv mcp [--stdio] [--project DIRECTORY | --no-project]
   rustv new [--lib] DIRECTORY
   rustv new --web|--ui|--ai|--sqlite|--iot|--os|--arduino DIRECTORY
@@ -1458,6 +1488,10 @@ fn compile_command(
         Action::v_Api => return api::run(&args[1..]),
         Action::v_Console => return console::run(&args[1..]),
         Action::v_ProjectTools(mcp) => return project_tools::run(mcp, &args[1..]),
+        #[cfg(rv_prebuilt)]
+        Action::v_Database => return database::run(&args[1..]),
+        #[cfg(not(rv_prebuilt))]
+        Action::v_Database => return Err("database migrations require an installed RustV SDK".into()),
         Action::v_Bundle => return bundle::run(&args[1..]),
         Action::v_Document => return lsp::document(&args[1..]),
         Action::v_Inspect(fix) => return lsp::inspect(&args[1..], fix),
@@ -1572,8 +1606,8 @@ fn compile_command(
             if cache_dir.is_some() {
                 return Err("--incremental-dir applies to full checks. Omit it for --fast".into());
             }
-            let ownership = project.map(|p| p.packages).unwrap_or_default();
-            return frontend::source_check(&sources, module_only, buffers.map(|b| &b.files), None, &ownership, target);
+            let ownership = project.as_ref().map(|p| p.packages.clone()).unwrap_or_default();
+            return frontend::source_check(&sources, module_only, buffers.map(|b| &b.files), None, &ownership, target, project.as_ref());
         }
         args.extend(sources);
         // Keep metadata out of the source directory, even when rustc fails.
@@ -1666,21 +1700,21 @@ fn compile_command(
         ..Default::default()
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let project = project.map(|resolved| {
-        libraries.ownership = resolved.packages;
-        resolved.root
-    });
+    if let Some(resolved) = project.as_ref() {
+        libraries.ownership = resolved.packages.clone();
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if cache_dir.is_some() && application && host.is_none() {
+        let project_root = project.as_ref().map(|resolved| resolved.root.clone());
         #[cfg(portable_sdk)]
-        let project = project.or_else(|| {
+        let project_root = project_root.or_else(|| {
             options
                 .program_manifest
                 .as_deref()
                 .and_then(Path::parent)
                 .map(Path::to_owned)
         });
-        libraries.incremental_project = project.map(|root| root.canonicalize().unwrap_or(root));
+        libraries.incremental_project = project_root.map(|root| root.canonicalize().unwrap_or(root));
     }
     #[cfg(not(portable_sdk))]
     if application && !synchronous && libraries.target.is_none() {
@@ -1721,16 +1755,24 @@ fn compile_command(
     // Module numbers enter Rust's symbol names. Keep them stable across CLI
     // argument orders, including a Make source list and a shell glob.
     sources.sort_by(|left, right| left.file_name().cmp(&right.file_name()).then_with(|| left.cmp(right)));
+    #[cfg(not(target_arch = "wasm32"))]
+    let source_project = project.as_ref().or_else(|| playground.as_ref().and_then(|game| game.project.as_ref()));
     let sources: Vec<_> = sources.into_iter().map(|file| {
         // Portable builds check the resolved output in each target directory.
         if plan.p_check_output {
             check_output(file, output)?;
         }
         if let Some(buffers) = buffers {
-            return buffers.files.get(file).map(|s| (file, s.clone()))
-                .ok_or_else(|| format!("missing editor buffer for {}", file.display()));
+            let text = buffers.files.get(file)
+                .ok_or_else(|| format!("missing editor buffer for {}", file.display()))?;
+            #[cfg(not(target_arch = "wasm32"))]
+            if text.contains("embed_") { libraries.assets.bind_buffer(file, source_project)?; }
+            return Ok((file, text.clone()));
         }
-        read_source(file, application).map(|source| (file, source))
+        #[cfg(not(target_arch = "wasm32"))]
+        { read_scoped_source(file, application, &mut libraries.assets, source_project).map(|source| (file, source)) }
+        #[cfg(target_arch = "wasm32")]
+        { read_source(file, application).map(|source| (file, source)) }
     }).collect::<Result<_>>()?;
     #[cfg(bundled_driver)]
     let reuse = scanner::rv_receipt_mode(
