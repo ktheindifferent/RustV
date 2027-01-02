@@ -248,7 +248,7 @@ function sdkBindings(vm, def) {
     fallible("crypto.hkdf_sha256", "bytes bytes bytes int", fromHex);
     const hasher = handle("hash.Blake3");
     fallible("compression.deflate compression.gzip compression.zstd", "bytes int", byteReply);
-    fallible("compression.gunzip compression.inflate compression.unsnappy compression.unxz compression.unzstd", "bytes int", byteReply);
+    fallible("compression.gunzip compression.inflate compression.unzlib compression.unsnappy compression.unxz compression.unzstd", "bytes int", byteReply);
     fallible("compression.snappy compression.xz", "bytes", byteReply);
     fallible("compression.snappy_size", "bytes", BigInt);
     fallible("compression.zstd_frame_size", "bytes", optional(BigInt));

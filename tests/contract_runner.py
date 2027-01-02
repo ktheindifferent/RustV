@@ -1242,7 +1242,7 @@ assert set(byte_suite["calls"]) == standard["bytes"]
 for stem, targets in {
     "color_input": {"color.parse", "color.packed_rgba", "color.components"},
     "compression": {"hash.adler32_append", "hash.crc32_append", "compression.gzip", "compression.gunzip",
-                    "compression.deflate", "compression.inflate",
+                    "compression.deflate", "compression.inflate", "compression.unzlib",
                     "compression.snappy", "compression.unsnappy", "compression.snappy_size",
                     "compression.zstd", "compression.unzstd", "compression.zstd_frame_size"},
     "filesystem": {"fs.create_text", "fs.read_range_stamped", "fs.read_text_bounded"},

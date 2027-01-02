@@ -46,7 +46,7 @@ First sample 0.25
 
 ### `hdf5.parse`
 
-Parse one file of up to 256 MiB into an [Archive](../api-types.md#hdf5archive). Use a version 0 superblock at byte zero, eight-byte offsets and lengths, version 1 object headers and group symbol tables. This is the classic layout emitted by h5py with `libver="earliest"` for ordinary fixed-size datasets. The reader accepts version 1 dataspaces containing scalar or nonempty arrays and version 3 compact, contiguous or fully allocated chunked layouts.
+Parse one file of up to 256 MiB into an [Archive](../api-types.md#hdf5archive). Use a version 0 superblock at byte zero, eight-byte offsets and lengths, version 1 object headers and group symbol tables. This is the classic layout emitted by h5py with `libver="earliest"` for ordinary fixed-size datasets. Padding after the declared file extent is ignored and still counts toward the input limit. The reader accepts version 1 dataspaces containing scalar or nonempty arrays and version 3 compact, contiguous or fully allocated chunked layouts.
 
 Numeric datasets can contain whole-width signed or unsigned integers of 8, 16, 32 or 64 bits or floating-point values in IEEE binary16, binary32, binary64 or bfloat16 format. The reader also accepts untagged, fixed-width opaque records. External storage, sparse chunk grids, symbolic links, multiple links to the same object, shared messages and newer group layouts return errors. The reader limits metadata to 32 MiB, objects to 16,384, nesting and rank to 32 and paths to 4,096 UTF-8 bytes. It rejects data that overlaps other datasets, file headers, indexes or heaps. Compact values occupy their own layout message. It checks dimensions and data extents before returning a directory.
 
@@ -60,7 +60,7 @@ Look up a dataset by its exact absolute path. A group or a missing path gives `n
 
 ### `hdf5.raw`
 
-Copy the dataset in row-major order with its original byte order. Use [`raw_with`](../index.html#api/hdf5.raw_with) for DEFLATE. The numeric readers use the same uncompressed storage types as `raw`. For untagged opaque records, `dtype` is `V` followed by the byte width. For example, `V2` stores two bytes per record. Ignore `little_endian` for opaque records. Their byte order and meaning come from the application. For an integer array, use [encoding](encoding.md) with the width and byte order indicated by the entry.
+Copy the dataset in row-major order with its original byte order. Use [`raw_zlib`](../index.html#api/hdf5.raw_zlib) for DEFLATE. The numeric readers use the same uncompressed storage types as `raw`. For untagged opaque records, `dtype` is `V` followed by the byte width. For example, `V2` stores two bytes per record. Ignore `little_endian` for opaque records. Their byte order and meaning come from the application. For an integer array, use [encoding](encoding.md) with the width and byte order indicated by the entry.
 
 ### `hdf5.read_f32`
 
@@ -76,7 +76,7 @@ Look up a scalar ASCII or UTF-8 attribute on an object by its full path and attr
 
 ## Read compressed chunks
 
-Read a 5 × 3 matrix of binary32 samples from four 3 × 2 chunks. The reader checks the stored bytes, calls [`compression.inflate`](../index.html#api/compression.inflate) for each DEFLATE payload and restores the byte order within every value. The result excludes padding at the two short edges.
+Read a 5 × 3 matrix of binary32 samples from four 3 × 2 chunks. The reader checks the stored bytes, calls [`compression.unzlib`](../index.html#api/compression.unzlib) for each zlib stream and restores the byte order within every value. The result excludes padding at the two short edges.
 
 ```rustv playground
 use std bytes;
@@ -95,9 +95,13 @@ fn main() -> result<unit> {
         "YGfxQQAAA="
     ], ""))?, 4116)?;
     let file = hdf5.parse(data)?;
-    let words = hdf5.raw_with(file, "/z", |stream, limit| {
-        compression.inflate(stream, limit)
+    let words = hdf5.raw_zlib(file, "/z", |stream, limit| {
+        compression.unzlib(stream, limit)
     })?;
+    let same = hdf5.raw_with(file, "/z", |payload, limit| {
+        compression.inflate(payload, limit)
+    })?;
+    if same != words { return err("different decoded samples"); }
     print(int_text(bytes.len(words)));
     print(encoding.hex(words[..8]));
     ok(())
@@ -111,6 +115,10 @@ fn main() -> result<unit> {
 
 ### `hdf5.raw_with`
 
-Return dataset bytes as in [`raw`](../index.html#api/hdf5.raw). Only a DEFLATE chunk invokes the callback. Its two arguments are the raw DEFLATE stream and an exact uncompressed byte limit. Honor the limit during decompression. The reader checks the decoded length and the zlib checksum before unshuffling. It also checks any Fletcher32 trailer before decoding.
+Return dataset bytes as in [`raw`](../index.html#api/hdf5.raw). The callback receives the raw DEFLATE bytes between the zlib header and trailer, followed by the exact byte limit. Existing callbacks using [`compression.inflate`](../index.html#api/compression.inflate) can use this entry point. The reader checks the wrapper, output length and checksum. Use [`raw_zlib`](../index.html#api/hdf5.raw_zlib) to give your decoder the stream’s declared history window as well.
+
+### `hdf5.raw_zlib`
+
+Return dataset bytes as in [`raw`](../index.html#api/hdf5.raw). Only a DEFLATE chunk invokes the callback. Its two arguments are the complete zlib stream and an exact uncompressed byte limit. Honor both the byte limit and the history window in the zlib header. The reader checks the decoded length and the zlib checksum before unshuffling. It also checks any Fletcher32 trailer before decoding, including the byte order used by little-endian writers before HDF5 1.6.3.
 
 The supported filter sequence is byte shuffle, DEFLATE and Fletcher32. Any of these may be absent. The reader respects filter skip bits on individual chunks and rejects other filter pipelines. Every dataset must have all its chunks allocated. Each dataset can use up to 262,144 chunks. Each expanded chunk can occupy up to 64 MiB. All datasets together, including edge padding, must fit within 256 MiB.

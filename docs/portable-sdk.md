@@ -138,7 +138,7 @@ rustc --edition=2024 --target=x86_64-pc-windows-gnu -Clinker=x86_64-w64-mingw32-
 ```
 
 Set `WINDOWS_NATIVE`, `WINDOWS_BACKEND` or `WINDOWS_LINKER` to override the
-tools used by [Make](../mk/windows.mk). Use the same backend for the
+tools used by [Make](https://github.com/ktheindifferent/RustV/blob/main/mk/windows.mk). Use the same backend for the
 application and its libraries. Run `make check-windows-examples` to build
 and execute [both examples](../examples/windows/README.md). Run
 `make check-windows` for the [application tests](../tests/windows/README.md).

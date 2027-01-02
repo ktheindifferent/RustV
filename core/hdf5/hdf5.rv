@@ -450,7 +450,7 @@ fn _chunk_tree(bytes data, map<int, _Message> fields, list<int> shape,
                 0
             };
             if ((filters & 2) == 0 && size != length + trailer) ||
-                ((filters & 2) != 0 && (size < 8 + trailer || size > 83886080 + 6 + trailer)) {
+                ((filters & 2) != 0 && (size < 8 + trailer || size > 83886080 + trailer)) {
                 return err("invalid HDF5 packet length");
             }
             map_set(packets, ordinal, _Packet(child, size, filters));
@@ -520,12 +520,19 @@ fn _attribute_heaps(bytes data, _Message field) -> result<list<_Span>> {
 
 // Parse a single classic file. Reject aliases, cycles and conflicting
 // data spans. Cap metadata work independently from the file size.
-fn parse(bytes data) -> result<Archive> {
-    if buf.len(data) < 96 || buf.len(data) > _LIMIT || data[..8] != hex"894844460d0a1a0a" ||
-        data[8] != 0 || data[13] != 8 || data[14] != 8 || _num(data, 24, 8)? != 0 ||
-        _num(data, 40, 8)? != buf.len(data) || _num(data, 72, 4)? > 1 {
+fn parse(mut bytes data) -> result<Archive> {
+    if buf.len(data) < 96 { return err("truncated HDF5 superblock"); }
+    if buf.len(data) > _LIMIT { return err("HDF5 input exceeds 256 MiB"); }
+    if data[..8] != hex"894844460d0a1a0a" || data[8] != 0 || data[13] != 8 || data[14] != 8 ||
+        _num(data, 24, 8)? != 0 || _num(data, 72, 4)? > 1 {
         return err("expected a classic HDF5 file with 64-bit addresses");
     }
+    // Physical files can have trailing padding. No file address can
+    // refer to those bytes, including a deferred heap or chunk read.
+    let extent = _num(data, 40, 8)?;
+    if extent < 96 { return err("invalid HDF5 file extent"); }
+    if extent > buf.len(data) { return err("truncated HDF5 file"); }
+    if extent < buf.len(data) { data = data[..extent]; }
     let mut queue = [_Object("/", _num(data, 64, 8)?, 0)];
     let mut objects = map<text, int>();
     let mut seen = map<int, bool>();
@@ -656,21 +663,23 @@ fn _checked_body(bytes packet) -> result<bytes> {
         }
         i += 2;
     }
-    if encoding.read_uint_be(packet, end, 4) != some((first << 16) | second) {
-        return err("HDF5 Fletcher32 mismatch");
-    }
+    let value = (first << 16) | second;
+    let stored = option_ok_or(encoding.read_uint_be(packet, end, 4), "missing Fletcher32 trailer")?;
+    // Before HDF5 1.6.3, little-endian writers swapped the bytes
+    // inside both 16-bit sums. The order of the two sums is fixed.
+    let legacy = ((value & 0xff00ff00) >> 8) | ((value & 0x00ff00ff) << 8);
+    if stored != value && stored != legacy { return err("HDF5 Fletcher32 mismatch"); }
     ok(packet[..end])
 }
 
-// Strip an RFC 1950 wrapper. The caller only receives a bounded raw
-// DEFLATE stream and the exact expected size of the decoded chunk.
-fn _deflated(bytes data) -> result<(bytes, int)> {
+// Preserve the entire RFC 1950 stream for the decoder. It needs CMF
+// to limit back-references even when the padded tile is much larger.
+fn _zlib_checksum(bytes data) -> result<int> {
     let end = buf.len(data) - 4;
     if data[0] > 120 || (data[0] & 15) != 8 || (data[1] & 32) != 0 || (256 * data[0] + data[1]) % 31 != 0 {
         return err("invalid HDF5 zlib header");
     }
-    let checksum = option_ok_or(encoding.read_uint_be(data, end, 4), "truncated HDF5 zlib trailer")?;
-    ok((data[2..end], checksum))
+    option_ok_or(encoding.read_uint_be(data, end, 4), "truncated HDF5 zlib trailer")
 }
 
 // Check the uncompressed bytes before reversing any shuffle operation.
@@ -718,10 +727,10 @@ fn _extent(list<int> shape, list<int> dims, mut int index) -> (int, list<int>) {
     (start, clipped)
 }
 
-// Return the dataset bytes in row-major order. Invoke inflate only for
-// chunks actually compressed with DEFLATE. The callback must never
-// expand beyond the supplied byte limit.
-fn raw_with(Archive file, text name, fn(bytes, int) -> result<bytes> inflate) -> result<bytes> {
+// Return the dataset bytes in row-major order. The callback must
+// decode one complete zlib stream within its advertised history window
+// and the supplied byte limit. Skip it for uncompressed chunks.
+fn raw_zlib(Archive file, text name, fn(bytes, int) -> result<bytes> unzlib) -> result<bytes> {
     let entry = option_ok_or(stat(file, name), "unknown HDF5 dataset")?;
     let some(plan) = map_get(file.chunks, name) else {
         return ok(file.storage[entry.offset..entry.offset + entry.size]);
@@ -736,8 +745,8 @@ fn raw_with(Archive file, text name, fn(bytes, int) -> result<bytes> inflate) ->
             packet
         };
         let block = if (part.filters & 2) != 0 {
-            let (stream, checksum) = _deflated(body)?;
-            let decoded = inflate(stream, plan.size)?;
+            let checksum = _zlib_checksum(body)?;
+            let decoded = unzlib(body, plan.size)?;
             if buf.len(decoded) != plan.size || _adler(decoded) != checksum {
                 return err("invalid HDF5 chunk size or Adler-32");
             }
@@ -782,11 +791,19 @@ fn raw_with(Archive file, text name, fn(bytes, int) -> result<bytes> inflate) ->
     ok(output)
 }
 
+// Keep the original callback contract for raw DEFLATE decoders.
+// raw_zlib verifies the header and trailer around the returned data.
+fn raw_with(Archive file, text name, fn(bytes, int) -> result<bytes> inflate) -> result<bytes> {
+    raw_zlib(file, name, |stream, limit| {
+        inflate(stream[2..buf.len(stream) - 4], limit)
+    })
+}
+
 // Read compact, contiguous or uncompressed chunked storage without a
 // decompression callback. Never substitute zeros for missing chunks.
 fn raw(Archive file, text name) -> result<bytes> {
-    raw_with(file, name, |_, _| {
-        err("use hdf5.raw_with for DEFLATE storage")
+    raw_zlib(file, name, |_, _| {
+        err("use hdf5.raw_zlib or hdf5.raw_with for DEFLATE storage")
     })
 }
 
