@@ -6,6 +6,7 @@ from a built checkout. Each folder below explains how its inputs fit together.
 | Build something | Examples |
 | --- | --- |
 | Create an application with `rustv new` | [Offline starters](starters/README.md) |
+| Test a game's score route, replay inputs and measure coverage | [Testing with RustV](testing/README.md) |
 | Games, graphics and interactive programs | [Lantern](lantern/README.md) |
 | HTTP services and browser forms | [Web applications](web/README.md) |
 | Native Win64 settings and contact labels | [Windows applications](windows/README.md) |

@@ -402,6 +402,32 @@ fn project_lab(path lab, path driver, path root) -> result<unit> {
     ok(())
 }
 
+// Follow the worked example through a coverage gate, an intentional
+// regression in a private copy and a one-input replay of the failure.
+fn score_example(path lab, path driver) -> result<unit> {
+    let work = fs.temporary()?;
+    let root = work.path;
+    for file in ["RustV.toml", "lib.rv", "score_test.rv"] {
+        let contents = fs.read_text_bounded(path("examples/testing/" + file), 65536)?;
+        fs.replace_text(fs.join(root, file), contents)?;
+    }
+    let run = invoke(lab, root, ["--project", "results", "--driver", path_text(driver)?,
+        "--coverage-by-test", "--min-coverage", "100", "--min-branch-coverage", "85"], "")?;
+    test.contains(run, "ok  round.test_submit");
+    test.contains(run, "5 passed, 0 failed");
+    let source = fs.join(root, "lib.rv");
+    let original = fs.read_text_bounded(source, 65536)?;
+    fs.replace_text(source, text_replace(original, "return ok(100);", "return ok(99);"))?;
+    let flags = ["test", "--filter", "every_score"];
+    let problem = "input 0: input 100: expected 100, received 99";
+    let failed = invoke(driver, root, [..flags, "--seed", "7", "--cases", "256"], problem)?;
+    test.contains(failed, "replay with --replay 0");
+    invoke(driver, root, [..flags, "--replay", "0"], problem)?;
+    fs.replace_text(source, original)?;
+    invoke(driver, root, [..flags, "--replay", "0"], "")?;
+    ok(())
+}
+
 // Test Lab must supply its own private fixtures and virtual scheduler.
 // Run real library cases without the inventory or SDK instrumentation.
 fn library_contracts(path lab, path driver) -> result<unit> {
@@ -521,6 +547,7 @@ fn main() -> result<unit> {
     let project = fs.temporary()?;
     project_lab(lab, driver, project.path)?;
     native_contracts(lab, driver)?;
+    score_example(lab, driver)?;
     print("Workspace reports, timeouts and offline Test Lab passed");
     library_contracts(lab, driver)
 }

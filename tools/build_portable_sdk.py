@@ -859,6 +859,9 @@ def main():
                       "ribbons.safetensors", "windpost.json", "loupe.safetensors"):
             shutil.copy2(ROOT / "examples/ai" / asset, sdk / "examples/ai")
         shutil.copy2(ROOT / "examples/shape_classifier.rv", sdk / "examples")
+        (sdk / "examples/testing").mkdir()
+        for name in ("RustV.toml", "README.md", "lib.rv", "score_test.rv"):
+            shutil.copy2(ROOT / "examples/testing" / name, sdk / "examples/testing")
         copy_project_notices(sdk)
         shutil.copy2(ROOT / "core/color/LICENSE.color.txt", sdk)
         shutil.copy2(ROOT / "core/math/LICENSE.math.txt", sdk)

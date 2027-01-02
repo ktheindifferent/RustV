@@ -4,6 +4,8 @@ Import `std test` in the file that checks your code. Put a function such as `tes
 
 Assertions stop the current case. Helpers that return `result` need `?` or an explicit check. A passing test only covers the inputs and behavior you actually checked. Include rejected inputs, limits, failures and intermediate states.
 
+For a complete project, run `rustv test examples/testing` with the [score route](../../examples/testing/lib.rv) and its [five tests](../../examples/testing/score_test.rv). The [walkthrough](../../examples/testing/README.md) shows how to reproduce a mistake with a single input and interpret the coverage report.
+
 ## Check a score and a timer
 
 Change the expected score from 15 to 20 and run again. The first failing assertion stops this example. Both `rustv test` and **Run tests** show the file, line and column of the failed assertion. Other test functions still run.

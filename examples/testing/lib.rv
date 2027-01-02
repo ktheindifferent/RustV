@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+module round;
+use std webapp;
+
+// A bonus can be any unsigned integer. Check the space left before adding.
+pub fn award(int score, int bonus) -> result<int> {
+    if score > 100 {
+        return err("invalid saved score");
+    }
+    if bonus >= 100 - score {
+        return ok(100);
+    }
+    ok(score + bonus)
+}
+
+// The route works with an in-memory test double or a real score store.
+pub fn submit(text method, text path, int bonus, fn(text) -> result<int> load,
+    mut fn(text, int) -> result<unit> save) -> result<int> {
+    let routes = webapp.router([webapp.Route("award", "POST", "/players/:name")])?;
+    let hit = webapp.dispatch(routes, method, path)?;
+    if hit.status != webapp.Status::Found {
+        return err("expected a score request");
+    }
+    let name = webapp.parameter(hit, "name")?;
+    let next = award(load(name)?, bonus)?;
+    save(name, next)?;
+    ok(next)
+}
