@@ -693,6 +693,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/publish_policy.rs build/publish_policy-stage2.rs
 	cmp build/rustv_sys_publish.rs build/rustv_temp_publish.rs
 	cmp build/unix_open.rs build/unix_open-stage2.rs
+	cmp build/unix_open.rs build/driver-open-stage2.rs
 	build/rustv2 emit-sync core/system/pressure_scope.rv $(METRIC_SOURCES) -o build/pressure_scope-stage2.rs
 	cmp build/pressure_scope.rs build/pressure_scope-stage2.rs
 	build/rustv2 emit-sync core/database/sqlite_policy.rv -o build/sqlite_policy-stage2.rs

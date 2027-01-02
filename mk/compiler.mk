@@ -121,7 +121,7 @@ build/sdk_image-stage2.rs: build/rustv1
 build/rustv1 build/rustv2 build/rustv-linux-driver: $(LIBRARY_CODEC)
 build/rustv1 build/rustv2: bootstrap/sdk_digest.rs build/digests.rs
 
-build/rustv1: $(STAGED_COMPILER_SOURCES) $(STAGE1) build/manifest.rs build/sdk_image.rs
+build/rustv1: $(STAGED_COMPILER_SOURCES) $(STAGE1) build/manifest.rs build/sdk_image.rs build/unix_open.rs
 	$(call compile_stage,)
 
 # The bundled compiler needs the system adapter before the SDK exists.
@@ -136,6 +136,9 @@ build/publish_policy.rs: core/fs/temporary_unix.rv core/fs/unix_open.rv build/ru
 build/unix_open.rs: core/fs/unix_open.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)
 
+build/driver-open-stage2.rs: core/fs/unix_open.rv build/rustv1 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv1 emit-sync --inline $<)
+
 build/rustv-linux-driver: export RUSTV_CORE_DIR := $(abspath build)
 build/rustv-linux-driver: $(STAGED_COMPILER_SOURCES) bootstrap/build_reuse.rs bootstrap/sdk_digest.rs \
     build/host_sha256_stream.rs $(STAGE1) build/manifest.rs build/sdk_image.rs build/digests.rs build/unix_open.rs build/driver-sys/librustv_sys.rlib
@@ -144,12 +147,13 @@ build/rustv-linux-driver: $(STAGED_COMPILER_SOURCES) bootstrap/build_reuse.rs bo
 build/rustv-linker: bootstrap/linux_linker.rs build/toolchain.id
 	$(call compile_staged,rustc --edition=2021 -C target-feature=+crt-static $<)
 
-build/rustv2: $(STAGED_COMPILER_SOURCES) $(STAGE2) build/manifest-stage2.rs build/sdk_image-stage2.rs
+build/rustv2: $(STAGED_COMPILER_SOURCES) $(STAGE2) build/manifest-stage2.rs build/sdk_image-stage2.rs build/driver-open-stage2.rs
 	$(call compile_stage,-stage2)
 
 define compile_stage
 $(call compile_staged,RUSTV_SCANNER_RS="$(abspath build/scanner$(1).rs)" \
 RUSTV_CORE_DIR="$(abspath build)" \
+RUSTV_UNIX_OPEN_RS="$(abspath build/$(if $(1),driver-open-stage2,unix_open).rs)" \
 RUSTV_MANIFEST_RS="$(abspath build/manifest$(1).rs)" \
 RUSTV_SDK_IMAGE_RS="$(abspath build/sdk_image$(1).rs)" \
 rustc --edition=2021 $(2) --cfg rv_scanner --cfg rv_prebuilt bootstrap/compiler.rs)

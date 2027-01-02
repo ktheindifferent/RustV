@@ -113,6 +113,22 @@ fn _scoped_flags(text system, text arch) -> option<_ScopedOpen> {
     some(_ScopedOpen(common | at.directory,common))
 }
 
+copy struct _PackageOpen(int sample, int folder, int file);
+
+// A retained package directory needs search permission, even if the
+// package does not allow listing. On Linux use O_PATH for that handle
+// only. A direct file sample lets the host add close-on-exec itself.
+fn _package_open(text system, text arch) -> option<_PackageOpen> {
+    let flags=_scoped_flags(system,arch)?;
+    let sample=_unix_sample_flags(system,arch)?;
+    let mut folder=flags.folder;
+    if system=="linux" || system=="android" || system=="l4re" {
+        let linux=_linux_open(arch)?;
+        folder=folder | linux.path;
+    }
+    some(_PackageOpen(sample,folder,flags.file))
+}
+
 // Each successful step replaces the current directory handle. Stop on
 // the first failed open, and require a directory until the final name.
 fn _scoped_walk(_ScopedOpen flags, int count, mut fn(int) -> bool open) -> bool {

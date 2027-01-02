@@ -10,36 +10,12 @@ pub(crate) struct RegularInput {
     permissions: Permissions,
 }
 
-#[cfg(unix)]
-fn sample_flags() -> io::Result<i32> {
-    // Match core/fs/unix_open.rv. O_NOFOLLOW rejects a swapped final link;
-    // O_NONBLOCK keeps a swapped FIFO from hanging the compiler in open.
-    let bits = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux" | "android" | "l4re", "arm" | "aarch64" | "m68k" | "powerpc" | "powerpc64") => (0x8000, 0x800),
-        ("linux" | "android" | "l4re", "mips" | "mips64" | "mips32r6" | "mips64r6") => (0x20000, 0x80),
-        ("linux" | "android" | "l4re", "sparc" | "sparc64") => (0x20000, 0x4000),
-        ("linux" | "android" | "l4re", "x86" | "x86_64" | "riscv32" | "riscv64" | "loongarch64" | "s390x" | "csky" | "hexagon") => (0x20000, 0x800),
-        ("macos" | "ios" | "watchos" | "tvos" | "visionos" | "freebsd" | "netbsd" | "openbsd" | "dragonfly", _) => (0x100, 4),
-        ("solaris" | "illumos", _) => (0x20000, 0x80),
-        ("aix", _) => (0x1000000, 4),
-        ("haiku", _) => (0x80000, 0x80),
-        ("hurd", _) => (0x100000, 8),
-        ("nto", _) => (0x1000, 0x80),
-        ("redox", _) => (0x80000000_u32 as i32, 0x40000),
-        ("fuchsia", _) => (0x80, 0x10),
-        ("emscripten", _) => (0x20000, 0x800),
-        ("rtems" | "vita", _) => (0x100000, 0x40000),
-        _ => return Err(io::ErrorKind::Unsupported.into()),
-    };
-    Ok(bits.0 | bits.1)
-}
-
 fn open_file(path: &Path) -> io::Result<File> {
     let mut options = File::options();
     options.read(true);
     #[cfg(unix)] {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(sample_flags()?);
+        options.custom_flags(crate::bundle_scope::open_flags()?.0);
     }
     #[cfg(windows)] {
         use std::os::windows::fs::OpenOptionsExt;

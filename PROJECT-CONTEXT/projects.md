@@ -491,9 +491,15 @@ reparse point. `bootstrap/workspace.rs::Unit` pins its canonical root during
 discovery. `bootstrap/bundle_scope.rs` opens each normal resource component
 relative to the retained directory handle, rejects Unix links and Windows
 reparse points, and requires a regular final file. Bundle project assets and
-notices and library archive source files use `Unit::open_resource` rather
-than reopening validated pathnames. Its Unix flag table mirrors
-`core/fs/unix_open.rv::_scoped_flags` and must change with that ABI table.
+notices and library archive source files use `Unit::open_resource`.
+Stages 1 and 2, the Linux driver and portable builds use
+`core/fs/unix_open.rv::_package_open` for samples, directories and files.
+Only directory pins include the Linux path-only bit. The seed has a
+single fallback table in `bootstrap/bundle_scope.rs`. Run
+`python3 tests/stages/application_bundle.py` to compare both tables and
+exercise the actual handles. The [RTEMS](https://github.com/RTEMS/sourceware-mirror-newlib-cygwin/blob/master/newlib/libc/include/sys/_default_fcntl.h)
+and [Vita](https://github.com/vitasdk/newlib/blob/master/newlib/libc/include/sys/_default_fcntl.h)
+Newlib headers use 0x4000 for nonblocking I/O.
 The `bundle_scope.rs` unit test replaces nested paths and the bundle and
 library Rust tests exercise the caller wiring. `.github/workflows/check.yml`
 compiles the seed and runs scoped-open tests on macOS ARM and a junction test

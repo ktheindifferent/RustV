@@ -206,12 +206,25 @@ if __name__ == "__main__":
         subprocess.run(["rustc", "--edition=2021", "--test", source, "-o", tests],
                        cwd=tmp, check=True, timeout=120)
         subprocess.run([tests], cwd=tmp, check=True, timeout=30)
-        inputs = source.with_name("bundle_input.rs")
-        subprocess.run(["rustc", "--edition=2021", "--test", inputs, "-o", tests],
-                       cwd=tmp, check=True, timeout=120)
-        subprocess.run([tests], cwd=tmp, check=True, timeout=30)
-        # Run the same real directory tests with the RustV selection policy.
+        # Run real sample and retained handle tests with both flag providers.
         work = Path(tmp)
+        for name in ("bundle_scope.rs", "bundle_input.rs"):
+            shutil.copyfile(source.with_name(name), work / name)
+        inputs = work / "package.rs"
+        inputs.write_text("#![allow(dead_code)]\nmod bundle_scope;\nmod bundle_input;\n", encoding="utf-8")
+        for staged in (False, True):
+            command = ["rustc", "--edition=2021", "--test", inputs, "-o", tests]
+            env = os.environ.copy()
+            if staged:
+                generated = work / "unix_open.rs"
+                policy = source.parents[1] / "core/fs/unix_open.rv"
+                subprocess.run([STAGES[-1], "emit-sync", "--inline", policy, "-o", generated],
+                               cwd=work, check=True, timeout=120)
+                env["RUSTV_UNIX_OPEN_RS"] = str(generated)
+                command += ["--cfg", "rv_scanner"]
+            subprocess.run(command, cwd=work, env=env, check=True, timeout=120)
+            subprocess.run([tests], cwd=work, check=True, timeout=30)
+        # Run the same real directory tests with the RustV selection policy.
         emitted = work / "scanner.rs"
         policy = source.parents[1] / "compiler/driver_work.rv"
         subprocess.run([STAGES[-1], "emit-sync", "--inline", policy, "-o", emitted], cwd=tmp, check=True, timeout=120)

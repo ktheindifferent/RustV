@@ -12,11 +12,6 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[allow(unused, nonstandard_style)]
-mod flags {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_open.rs"));
-}
-
 const ATTRIBUTE: &std::ffi::CStr = c"user.rustv.build.v1";
 type Hash = [u8; 32];
 
@@ -172,10 +167,10 @@ impl BuildKey {
     }
 
     pub fn matches(&self, path: &Path) -> bool {
-        let Some(bits) = flags::rv__unix_sample_flags("linux".into(), env::consts::ARCH.into()) else {
+        let Ok((bits, _, _)) = crate::bundle_scope::open_flags() else {
             return false;
         };
-        let Ok(mut file) = OpenOptions::new().read(true).custom_flags(bits as i32).open(path) else {
+        let Ok(mut file) = OpenOptions::new().read(true).custom_flags(bits).open(path) else {
             return false;
         };
         let mut saved = [0; 64];

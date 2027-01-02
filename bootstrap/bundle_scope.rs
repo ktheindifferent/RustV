@@ -49,6 +49,79 @@ pub(crate) fn same_file(left: &File, right: &File) -> io::Result<bool> {
     platform::same_file(left, right)
 }
 
+// The bootstrap cannot yet translate the filesystem policy. Its table
+// stays available to the staged comparison test on every Unix host.
+#[cfg(all(unix, any(not(rv_scanner), test)))]
+fn seed_flags(system: &str, arch: &str) -> Option<(i32, i32, i32)> {
+    let (nofollow, nonblock) = match (system, arch) {
+        ("linux" | "android" | "l4re", "arm" | "aarch64" | "m68k" | "powerpc" | "powerpc64") => (0x8000, 0x800),
+        ("linux" | "android" | "l4re", "mips" | "mips64" | "mips32r6" | "mips64r6") => (0x20000, 0x80),
+        ("linux" | "android" | "l4re", "sparc" | "sparc64") => (0x20000, 0x4000),
+        ("linux" | "android" | "l4re", "x86" | "x86_64" | "riscv32" | "riscv64" | "loongarch64" | "s390x" | "csky" | "hexagon") => (0x20000, 0x800),
+        ("macos" | "ios" | "watchos" | "tvos" | "visionos" | "freebsd" | "netbsd" | "openbsd" | "dragonfly", _) => (0x100, 4),
+        ("solaris" | "illumos", _) => (0x20000, 0x80),
+        ("aix", _) => (0x1000000, 4),
+        ("haiku", _) => (0x80000, 0x80),
+        ("hurd", _) => (0x100000, 8),
+        ("nto", _) => (0x1000, 0x80),
+        ("redox", _) => (0x80000000_u32 as i32, 0x40000),
+        ("fuchsia", _) => (0x80, 0x10),
+        ("emscripten", _) => (0x20000, 0x800),
+        ("rtems" | "vita", _) => (0x100000, 0x4000),
+        _ => return None,
+    };
+    let (folder, cloexec, path_only) = match system {
+        "linux" | "android" | "l4re" => {
+            if matches!(arch, "sparc" | "sparc64") { (0x10000, 0x400000, 0x1000000) }
+            else if nofollow == 0x8000 { (0x4000, 0x80000, 0x200000) }
+            else { (0x10000, 0x80000, 0x200000) }
+        }
+        "macos" | "ios" | "watchos" | "tvos" | "visionos" => (0x100000, 0x1000000, 0),
+        "freebsd" => (0x20000, 0x100000, 0),
+        "dragonfly" => (0x8000000, 0x20000, 0),
+        "openbsd" => (0x20000, 0x10000, 0),
+        "netbsd" | "hurd" => (0x200000, 0x400000, 0),
+        "solaris" | "illumos" => (0x1000000, 0x800000, 0),
+        "aix" => (0x80000, 0x800000, 0),
+        "haiku" => (0x200000, 0x40, 0),
+        "nto" => (0x100000, 0x2000, 0),
+        "redox" => (0x10000000, 0x1000000, 0),
+        "fuchsia" => (0x80000, 0x100, 0),
+        "emscripten" => (0x10000, 0x80000, 0),
+        "rtems" => (0x200000, 0x40000, 0),
+        "vita" => (0x200000, 0x80000, 0),
+        _ => return None,
+    };
+    let common = nofollow | nonblock | cloexec;
+    Some((nofollow | nonblock, common | folder | path_only, common))
+}
+
+#[cfg(all(unix, rv_scanner))]
+#[allow(unused, nonstandard_style)]
+mod policy {
+    include!(env!("RUSTV_UNIX_OPEN_RS"));
+}
+
+// Preserve all target bits, including the sign bit on Redox.
+#[cfg(all(unix, rv_scanner))]
+fn staged_flags(system: &str, arch: &str) -> Option<(i32, i32, i32)> {
+    let flags = policy::rv__package_open(system.into(), arch.into())?;
+    Some((flags.p_sample as i32, flags.p_folder as i32, flags.p_file as i32))
+}
+
+// The host never changes during a run. Resolve the direct sample,
+// retained directory and relative file flags once per compiler process.
+#[cfg(unix)]
+pub(crate) fn open_flags() -> io::Result<(i32, i32, i32)> {
+    use std::{env::consts::{ARCH, OS}, sync::OnceLock};
+    static FLAGS: OnceLock<Option<(i32, i32, i32)>> = OnceLock::new();
+    #[cfg(not(rv_scanner))]
+    let select = seed_flags;
+    #[cfg(rv_scanner)]
+    let select = staged_flags;
+    FLAGS.get_or_init(|| select(OS, ARCH)).ok_or_else(|| io::ErrorKind::Unsupported.into())
+}
+
 #[cfg(unix)]
 mod platform {
     use super::{directory, invalid};
@@ -66,54 +139,8 @@ mod platform {
         fn openat(dir: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
     }
 
-    fn flags() -> io::Result<(i32, i32)> {
-        // Mirror core/fs/unix_open.rv::_scoped_flags and _linux_open. These
-        // constants must change together when a Unix target ABI is added.
-        let (nofollow, nonblock) = match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("linux" | "android" | "l4re", "arm" | "aarch64" | "m68k" | "powerpc" | "powerpc64") => (0x8000, 0x800),
-            ("linux" | "android" | "l4re", "mips" | "mips64" | "mips32r6" | "mips64r6") => (0x20000, 0x80),
-            ("linux" | "android" | "l4re", "sparc" | "sparc64") => (0x20000, 0x4000),
-            ("linux" | "android" | "l4re", "x86" | "x86_64" | "riscv32" | "riscv64" | "loongarch64" | "s390x" | "csky" | "hexagon") => (0x20000, 0x800),
-            ("macos" | "ios" | "watchos" | "tvos" | "visionos" | "freebsd" | "netbsd" | "openbsd" | "dragonfly", _) => (0x100, 4),
-            ("solaris" | "illumos", _) => (0x20000, 0x80),
-            ("aix", _) => (0x1000000, 4),
-            ("haiku", _) => (0x80000, 0x80),
-            ("hurd", _) => (0x100000, 8),
-            ("nto", _) => (0x1000, 0x80),
-            ("redox", _) => (0x80000000_u32 as i32, 0x40000),
-            ("fuchsia", _) => (0x80, 0x10),
-            ("emscripten", _) => (0x20000, 0x800),
-            ("rtems" | "vita", _) => (0x100000, 0x40000),
-            _ => return Err(io::ErrorKind::Unsupported.into()),
-        };
-        let (folder, cloexec, path_only) = match std::env::consts::OS {
-            "linux" | "android" | "l4re" => {
-                if matches!(std::env::consts::ARCH, "sparc" | "sparc64") { (0x10000, 0x400000, 0x1000000) }
-                else if nofollow == 0x8000 { (0x4000, 0x80000, 0x200000) }
-                else { (0x10000, 0x80000, 0x200000) }
-            }
-            "macos" | "ios" | "watchos" | "tvos" | "visionos" => (0x100000, 0x1000000, 0),
-            "freebsd" => (0x20000, 0x100000, 0),
-            "dragonfly" => (0x8000000, 0x20000, 0),
-            "openbsd" => (0x20000, 0x10000, 0),
-            "netbsd" | "hurd" => (0x200000, 0x400000, 0),
-            "solaris" | "illumos" => (0x1000000, 0x800000, 0),
-            "aix" => (0x80000, 0x800000, 0),
-            "haiku" => (0x200000, 0x40, 0),
-            "nto" => (0x100000, 0x2000, 0),
-            "redox" => (0x10000000, 0x1000000, 0),
-            "fuchsia" => (0x80000, 0x100, 0),
-            "emscripten" => (0x10000, 0x80000, 0),
-            "rtems" => (0x200000, 0x40000, 0),
-            "vita" => (0x200000, 0x80000, 0),
-            _ => return Err(io::ErrorKind::Unsupported.into()),
-        };
-        let common = nofollow | nonblock | cloexec;
-        Ok((common | folder | path_only, common))
-    }
-
     pub(super) fn open_root(path: &Path) -> io::Result<File> {
-        let (folder, _) = flags()?;
+        let (_, folder, _) = super::open_flags()?;
         let mut current = File::options().read(true).custom_flags(folder).open("/")?;
         for part in path.components() {
             match part {
@@ -127,7 +154,7 @@ mod platform {
     }
 
     pub(super) fn open_child(parent: &File, name: &OsStr, folder: bool) -> io::Result<File> {
-        let (dir_flags, file_flags) = flags()?;
+        let (_, dir_flags, file_flags) = super::open_flags()?;
         let name = CString::new(name.as_bytes()).map_err(|_| invalid())?;
         // SAFETY: the retained parent and terminated name remain live through
         // openat. The call returns a new descriptor owned by this File.
@@ -315,6 +342,20 @@ mod platform {
 mod tests {
     use super::{open_root, open_under, same_file};
     use std::{fs, io, path::Path};
+
+    #[cfg(all(unix, rv_scanner))]
+    #[test]
+    fn package_flags_match_the_seed() {
+        for os in ["linux", "android", "l4re", "macos", "ios", "watchos", "tvos", "visionos",
+                   "freebsd", "netbsd", "openbsd", "dragonfly", "solaris", "illumos", "aix",
+                   "haiku", "hurd", "nto", "redox", "fuchsia", "emscripten", "rtems", "vita", "unknown"] {
+            for arch in ["arm", "aarch64", "m68k", "powerpc", "powerpc64", "mips", "mips64",
+                         "mips32r6", "mips64r6", "sparc", "sparc64", "x86", "x86_64", "riscv32",
+                         "riscv64", "loongarch64", "s390x", "csky", "hexagon", "unknown"] {
+                assert_eq!(super::staged_flags(os, arch), super::seed_flags(os, arch), "{os}/{arch}");
+            }
+        }
+    }
 
     #[cfg(unix)]
     #[test]
