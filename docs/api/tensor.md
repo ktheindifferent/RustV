@@ -674,7 +674,7 @@ Take each channel’s maximum independently over square windows. Supply a positi
 
 ## Apply F32 filters to image rows
 
-Pack a 3 × 3 filter bank once and reuse it for any image with the same input channels. Give workers disjoint row ranges of one prepared image. Each range can read the neighboring rows on both sides, so joining the results in row order gives the same values as one call for the entire image.
+The first row calculation adds four products at a time and one final product. Pack a 3 × 3 filter bank once and reuse it for any image with the same input channels. Give workers disjoint row ranges of one prepared image. Each range can read the neighboring rows on both sides, so joining the results in row order gives the same values as one call for the entire image.
 
 ```rustv playground
 use std tensor as t;
@@ -682,7 +682,8 @@ use std tensor as t;
 fn main() -> result<unit> {
     let samples = t.image3x3_f32([1.0,2.0,3.0,4.0],2,2,1)?;
     let weights = t.kernel3x3_f32([1.0;9],1,1,"HWIO")?;
-    let row = t.conv3x3_rows_f32([samples],[weights],[1.0],1,2)?;
+    let grouped = t.partition3x3_f32(weights,4)?;
+    let row = t.conv3x3_rows_f32([samples],[grouped],[1.0],1,2)?;
     print(f"{row[0]:.0} {row[1]:.0}");
     let (input,filter,bias) = t.conv3x3_backward_f32(samples,weights,[1.0;4],"HWIO")?;
     print(f"{input[0]:.0} {filter[4]:.0} {bias[0]:.0}");
@@ -715,6 +716,12 @@ For tiles, include one extra input pixel on each side. Take those samples from n
 
 Supply finite F32 weights, input channel count, output channel count and one of `"HWIO"`, `"OHWI"` or `"OIHW"`. The letters specify the axes from slowest to fastest varying. H and W each have length three, I counts input channels and O counts output channels. The [filter bank](../api-types.md#tensorkernel3x3) packs output channels in groups of eight. Packed weights must fit the same element limit.
 
+### `tensor.partition3x3_f32`
+
+Use `partition3x3_f32(bank, terms)` to reproduce the summation order of a model trained with blocked matrix products. The new bank shares the packed weights. Choose a length from 1 to 16,777,216 or pass zero to restore the default order. All banks in a row job must have the same setting.
+
+With a positive length, start a new F32 dot product at each bank and every `terms` entries within a bank. Each entry is one input channel at one filter position, in row, column, channel order, including zero padding. Accumulate the resulting partial sums in order, including the last short group. Add the bias once at the end. The default keeps one running sum across the entire set of banks. These orders can produce different rounded predictions. The choice affects forward evaluation only.
+
 ### `tensor.conv3x3_rows_f32`
 
 Pass a nonempty list of images, one corresponding filter bank per image, a bias per output channel and a half-open interval of rows `first..end`. All images must agree on output height and width and all banks must agree on output width in channels. This operation sums unit-stride cross-correlations in input order, then adds the bias once. Supply a zero bias for a linear map. The returned list has shape `[end - first, width, outputs]`. An empty or invalid range, an oversized result, a channel mismatch or a nonfinite bias or result returns an error.
@@ -733,6 +740,8 @@ use std tensor as t;
 fn main() -> result<unit> {
     let input = t.image3x3_f32([2.0,5.0],1,2,1)?;
     let bank = t.kernel3x3_f32([1.0;9],1,1,"HWIO")?;
+    let ends = t.kernel3x3_partitions_f32([bank])?;
+    print(f"{ends[0]} columns");
     let weights = t.kernel3x3_matrix_f32([bank])?;
     let rows = t.unfold3x3_rows_f32([input],0,1)?;
     let result = t.add_bias_f32(t.matmul(rows,weights)?,[1.0])?;
@@ -742,6 +751,7 @@ fn main() -> result<unit> {
 ```
 
 ```text
+9 columns
 8 8
 ```
 
@@ -749,9 +759,15 @@ fn main() -> result<unit> {
 
 Combine a nonempty list of filter banks with a shared output count. Each column of the returned matrix gives one output channel. Rows vary from slowest to fastest by bank, kernel row, kernel column and input channel. The F32 weights widen exactly into the standard tensor format. Reuse this matrix across row intervals.
 
+### `tensor.kernel3x3_partitions_f32`
+
+Return the exclusive ends of the products for a list of banks in `kernel3x3_matrix_f32` order. The first product starts at zero. For example, two single-input banks with four terms per group give `[4, 8, 9, 13, 17, 18]`. The same banks with the default setting give `[18]`. The list must contain at least one bank. The banks must agree on output channels and partition length and fit in one filter matrix.
+
+For each interval, multiply those columns of the unfolded inputs by the corresponding rows of the filter matrix. Sum the products in F32 and apply the bias once. Match the multiplication and accumulation precision of the row kernel when comparing results across devices.
+
 ### `tensor.unfold3x3_rows_f32`
 
-Supply one prepared image per filter bank in the same order, plus the first and exclusive end row. The images must have equal output width and height. Each result row groups all input windows for one pixel in the filter matrix order. Zero-padded images include zeros beyond the boundary. Complete windows use only the supplied samples. The temporary window matrix has `(end - first) * width` rows and nine columns per input channel. Both matrices must fit the standard tensor limit.
+Supply one prepared image per filter bank in the same order, plus the first and exclusive end row. The images must have equal output width and height. Each result row groups all input windows for one pixel in the filter matrix order. Zero-padded images include zeros beyond the boundary. Complete windows use only the supplied samples. The temporary window matrix has `(end - first) * width` rows and nine columns per input channel. Both matrices must fit the standard tensor limit. The routine keeps up to three rows of widened source samples in addition to the returned matrix. Smaller intervals reduce the matrix allocation.
 
 ### `tensor.add_bias_f32`
 
@@ -768,6 +784,8 @@ fn main() -> result<unit> {
     let x = [-2.0,4.0,2.0,0.0];
     let slopes = [1.0;6];
     let y = t.channel_spline_f32(x,slopes,0.5)?;
+    let direct = t.channel_spline_direct_f32(x,slopes,0.5)?;
+    if direct != y { return err("expected the same unit slopes"); }
     let (dx,dw) = t.channel_spline_backward_f32(x,slopes,0.5,[1.0;4])?;
     let mean = t.channel_mean_f32(y,2)?;
     let relu = t.leaky_relu_f32(x,0.25)?;
@@ -787,6 +805,18 @@ Return one mean per channel for a flat list of complete channel groups. Reduce i
 ### `tensor.channel_spline_f32`
 
 Supply a list of samples, three rows of slopes and a finite input scale. Each row contains one slope per channel. Scale the input first. Inside the unit interval around zero, integrate the quadratic derivative interpolating the slopes at −1, 0 and 1. The curve passes through zero. Beyond those endpoints it continues along the corresponding tangents. The scaled input, curve and gradient sums use F64 internally. Each returned value must fit finite F32.
+
+### `tensor.channel_spline_direct_f32`
+
+Apply the same curve as `channel_spline_f32` using only F32 operations, including input scaling. Use this form for models that rely on single-precision rounding. The scaled input `x` and slopes `l`, `m`, `r` give the following evaluation order.
+
+| Input | Expression |
+| --- | --- |
+| `x <= -1` | `(-2/3) * (m - 1.5*l*x - 0.875*l - 0.125*r)` |
+| `-1 < x < 1` | `(-1/3) * (m*cube - 3*m*x - 0.5*(l+r)*cube + 0.75*(l-r)*square)` |
+| `x >= 1` | `(2/3) * (m + 1.5*r*x - 0.125*l - 0.875*r)` |
+
+Here `square = x*x` and `cube = square*x`. Round each operation to F32, including the leading factors. Zero results use positive zero. Intermediate overflow can give an error even if the wider version produces a finite value.
 
 ### `tensor.channel_spline_backward_f32`
 
