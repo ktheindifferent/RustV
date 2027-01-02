@@ -203,6 +203,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_revwalk.rv` owns the pending revisions, hidden ancestry,
+first-parent expansion, date heap and topological order. The adapter
+keeps the shared header before its own state. Read its size and input
+offset from the target headers. The pack builder inspects the input list
+before the first step. Reset keeps parsed rows and the hide callback.
+Check all eight sort modes and range exclusions with `python3
+tools/contracts.py stdlib.git_build stdlib.git_exports --stage 2` and
+run `python3 tests/library/git_http.py` for negotiation.
+
 `core/git/git_commit_graph.rv` reads and writes single-file SHA-1 graphs.
 Read the low 34 bits as time and the upper 30 as topological generation.
 Skip optional corrected-date and Bloom chunks. A writer over a pack and

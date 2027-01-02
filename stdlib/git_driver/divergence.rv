@@ -1,7 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// The walk owns each node until git_revwalk_free. Its stable address is
-// a key for this walk only. Only parsing sets a mark in the node.
+// The walk owns each node until rustv_git_revwalk_free. Its stable address is
+// a key for this walk only. Parsing and traversal share the mark bits.
 use super::super::engine::git_repository;
 use super::primitives::{rv__GitRevision as Revision,rv__git_history,rv__git_history_equal,RvList};
 use std::ffi::{c_int,c_void};
@@ -29,15 +29,6 @@ const _: () = {
     assert!(offset_of!(WalkNode, parents) == 48);
 };
 
-unsafe extern "C" {
-    // Create an independent arena for the revision nodes.
-    fn git_revwalk_new(*mut *mut c_void out,*mut git_repository repo) -> c_int;
-    // Release all nodes and parent arrays after their last use.
-    fn git_revwalk_free(*mut c_void walk);
-    // Intern the ID without parsing its object.
-    fn git_revwalk__commit_lookup(*mut c_void walk,*const Oid id) -> *mut WalkNode;
-}
-
 // Borrow parent keys only after the row has been parsed successfully.
 unsafe fn revision(*mut c_void walk,u64 key) -> Result<Revision,c_int> {
     unsafe {
@@ -61,20 +52,20 @@ unsafe fn visit(*mut git_repository repo,*const Oid first,*const Oid others,usiz
     -> Result<(u64,u64,bool),c_int> {
     unsafe {
         let mut walk=null_mut();
-        let status=git_revwalk_new(&mut walk,repo);
+        let status=rustv_git_revwalk_new(&mut walk,repo);
         if status<0 { return Err(status); }
         let result=(|| {
             let mut tips=Vec::with_capacity(count);
             for i in 0..count {
-                let node=git_revwalk__commit_lookup(walk,others.add(i));
+                let node=rustv_git_revwalk__commit_lookup(walk,others.add(i));
                 if node.is_null() { return Err(-1); }
                 tips.push(node as u64);
             }
-            let target=git_revwalk__commit_lookup(walk,first);
+            let target=rustv_git_revwalk__commit_lookup(walk,first);
             if target.is_null() { return Err(-1); }
             rv__git_history(target as u64,RvList::new(tips),reach,|id| revision(walk,id))
         })();
-        git_revwalk_free(walk);
+        rustv_git_revwalk_free(walk);
         result
     }
 }

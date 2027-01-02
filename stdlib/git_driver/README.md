@@ -43,6 +43,11 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Revision walks](../../core/git/git_revwalk.rv) select commits, propagate
+exclusions and order the result by ancestry or time. Plain walks expand
+one row at a time. The [walk adapter](revwalk.rv) interns node handles
+and retains the input list shared with the pack builder.
+
 [Commit graphs](../../core/git/git_commit_graph.rv) read fanout ranges,
 tree names, commit dates and all parents. The writer numbers rows by
 object ID and visits parents before children to compute generations.

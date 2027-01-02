@@ -217,6 +217,7 @@ def generate_native(work, translate, profile, prepare_importer):
     translate("git_oid", [ROOT / "stdlib/git_driver/oid.rv"], "project", "lower")
     translate("git_commit_list", [ROOT / "stdlib/git_driver/commit_list.rv"], "project", "lower")
     translate("git_commit_graph", [ROOT / "stdlib/git_driver/commit_graph.rv"], "project", "lower")
+    translate("git_revwalk", [ROOT / "stdlib/git_driver/revwalk.rv"], "project", "lower")
     translate("git_annotated", [ROOT / "stdlib/git_driver/annotated.rv"], "project", "lower")
     translate("git_object", [ROOT / "stdlib/git_driver/object.rv"], "project", "lower")
     translate("git_fetchhead", [ROOT / "stdlib/git_driver/fetchhead.rv"], "project", "lower")
@@ -241,7 +242,7 @@ def generate_native(work, translate, profile, prepare_importer):
     translate("rustv_git_build", [ROOT / "tools/git_build.rv"], "project", "lower")
     translate("git_build", [core_source("native_tools"), core_source("git_build")], "emit-sync", "--inline")
     translate("git_http", [core_source("git_http")], "emit-sync", "--slices")
-    translate("git_bytes", [core_source(name) for name in ("utf8_decode", "git_wildmatch", "git_text", "git_varint", "git_sort", "git_queue", "git_zstream", "git_delta", "git_delta_write", "git_runs", "git_vector", "git_lines", "git_filters", "git_oid", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "civil_calendar", "git_date_words", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_runtime", "git_index_map", "git_options", "git_values", "git_backend", "git_divergence", "git_utility", "git_reflog", "git_refdb", "git_fetchhead", "git_object", "git_annotated", "git_commit_list", "git_commit_graph")],
+    translate("git_bytes", [core_source(name) for name in ("utf8_decode", "git_wildmatch", "git_text", "git_varint", "git_sort", "git_queue", "git_zstream", "git_delta", "git_delta_write", "git_runs", "git_vector", "git_lines", "git_filters", "git_oid", "git_buffers", "git_strings", "git_codecs", "git_escape", "git_trailers", "civil_calendar", "git_date_words", "git_date_parse", "git_signatures", "git_settings", "git_config_events", "git_refspec", "git_mailmap", "git_pool", "git_allocation", "git_runtime", "git_index_map", "git_options", "git_values", "git_backend", "git_divergence", "git_utility", "git_reflog", "git_refdb", "git_fetchhead", "git_object", "git_annotated", "git_commit_list", "git_commit_graph", "git_revwalk")],
               "emit-sync", "--inline")
     translate("git_zlib", [core_source(name) for name in
                             ("checksum", "deflate", "inflate", "zlib_read", "zlib_write")], "emit-sync", "--slices")

@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// A walk uses nonzero handles into its own arena. The node callback
+// returns the old marks before adding the requested bits. Bit 1 means
+// seen, bit 2 excluded, and bit 16 expanded. Parsing owns bit 8.
+copy struct _GitWalkNode(int flags, int parents);
+
+// A glob implies refs/ and, in the absence of wildcards, a subtree.
+// Reference names are byte strings and need not be UTF-8.
+fn _git_walk_glob(bytes pattern) -> bytes {
+    let mut path=pattern;
+    if buf.len(path)<5 || path[0..5]!=b"refs/" {
+        let start=if buf.len(path)>0 && path[0]==47 { 1 } else { 0 };
+        path=buf.join([b"refs/",path[start..]],b"");
+    }
+    for i in 0..buf.len(pattern) {
+        if pattern[i]==63 || pattern[i]==42 || pattern[i]==91 { return path; }
+    }
+    buf.join([path,b"/*"],b"")
+}
+
+// Ignore non-commit targets only during glob expansion. An explicit
+// reference or object retains its normal error code.
+fn _git_walk_target(i32 status, bool glob, bool reference) -> i32 {
+    if status>=0i32 { return 0i32; }
+    if glob && (status== -3i32 || status== -12i32 || status== -19i32) { return 0i32; }
+    if reference { -1i32 } else { status }
+}
+
+// Propagate exclusions through the portion of the graph already parsed.
+// An unparsed node is marked now and expands its parents when visited.
+fn _git_walk_paint(int key, mut fn(int,int) -> _GitWalkNode mark,
+                   fn(int,int) -> int parent) -> unit {
+    let mut stack=[key];
+    while let some(item)=list_pop(stack) {
+        let count=mark(item,0).parents;
+        for i in 0..count {
+            let id=parent(item,i);
+            let old=mark(id,2);
+            if (old.flags&2)==0 && old.parents!=0 { push(stack,id); }
+        }
+    }
+}
+
+// Pending entries are in reverse visit order. Place a newly discovered
+// parent after all equally dated commits at the front, without reordering
+// user inputs that came from more than one tip.
+fn _git_walk_expand(mut list<int> pending, int key, bool first, fn(int) -> i32 parse,
+                    mut fn(int,int) -> _GitWalkNode mark, fn(int,int) -> int parent,
+                    fn(int) -> i64 stamp, fn(int) -> bool hide) -> result<list<int>,i32> {
+    let row=mark(key,16);
+    if (row.flags&16)!=0 { return ok(pending); }
+    let excluded=(row.flags&2)!=0;
+    for i in 0..row.parents {
+        let id=parent(key,i);
+        if excluded { let _=mark(id,2); }
+        let status=parse(id);
+        if status<0i32 { return err(status); }
+        if excluded { _git_walk_paint(id,mark,parent); }
+        else if hide(id) { continue; }
+        let previous=mark(id,1);
+        if excluded || (previous.flags&1)==0 {
+            let time=stamp(id);
+            let mut slot=list_len(pending);
+            push(pending,id);
+            while slot>0 && stamp(pending[slot-1])>=time {
+                list_swap(pending,slot,slot-1);
+                slot-=1;
+            }
+        }
+        if !excluded && first { break; }
+    }
+    ok(pending)
+}
+
+// A date inversion may hide an earlier branch behind excluded parents.
+// Keep the same five-commit grace period as a limited revision walk.
+fn _git_walk_slop(list<int> pending, i64 time, int left, fn(int) -> i64 stamp,
+                  mut fn(int,int) -> _GitWalkNode mark) -> int {
+    let size=list_len(pending);
+    if size==0 || left==0 { return 0; }
+    if stamp(pending[size-1])>=time { return 5; }
+    for id in pending {
+        if (mark(id,0).flags&2)==0 || stamp(id)>time { return 5; }
+    }
+    left-1
+}
+
+// With no date preference, a topological walk uses the original order
+// of tips and a stack for newly available parents. With a date preference
+// use the same binary heap as history comparison, ignoring generations.
+fn _git_walk_order(list<int> keys, int mode, fn(int) -> int count,
+                   fn(int,int) -> int parent, fn(int) -> i64 stamp) -> list<int> {
+    let topology=(mode&1)!=0;
+    let timed=(mode&2)!=0;
+    if !topology && !timed { return keys; }
+    let mut degrees=map<int,int>();
+    if topology {
+        for key in keys { put(degrees,key,1); }
+        for key in keys {
+            for j in 0..count(key) {
+                let id=parent(key,j);
+                if let some(n)=map_get(degrees,id) { put(degrees,id,n+1); }
+            }
+        }
+    }
+    let mut ready=list<int>();
+    let mut heap=list<_GitRank>();
+    for key in keys {
+        if topology && map_get(degrees,key)!=some(1) { continue; }
+        if timed { heap=_git_history_push(heap,key,_GitRevision(0,stamp(key),[])); }
+        else { push(ready,key); }
+    }
+    list_reverse(ready);
+    let mut ordered=list<int>();
+    while list_len(ready)>0 || list_len(heap)>0 {
+        let key=if timed { heap[0].key } else { option_unwrap_or(list_pop(ready),0) };
+        if timed { heap=_git_history_pop(heap); }
+        push(ordered,key);
+        if !topology { continue; }
+        put(degrees,key,0);
+        for i in 0..count(key) {
+            let id=parent(key,i);
+            let n=option_unwrap_or(map_get(degrees,id),0);
+            if n==0 { continue; }
+            put(degrees,id,n-1);
+            if n!=2 { continue; }
+            if timed { heap=_git_history_push(heap,id,_GitRevision(0,stamp(id),[])); }
+            else { push(ready,id); }
+        }
+    }
+    ordered
+}
+
+// Range exclusions and sorting need the whole selected set. A plain
+// walk can yield a commit after reading just its immediate parents.
+fn _git_walk_prepare(list<int> input, bool limited, bool first, int mode,
+                     fn(int) -> i32 parse, mut fn(int,int) -> _GitWalkNode mark,
+                     fn(int,int) -> int parent, fn(int) -> int count,
+                     fn(int) -> i64 stamp, fn(int) -> bool hide) -> result<list<int>,i32> {
+    let mut pending=list<int>();
+    for key in input {
+        let status=parse(key);
+        if status<0i32 { return err(status); }
+        let old=mark(key,1);
+        if (old.flags&2)!=0 { _git_walk_paint(key,mark,parent); }
+        if (old.flags&1)==0 { push(pending,key); }
+    }
+    list_reverse(pending);
+    if !limited { return ok(pending); }
+    let mut selected=list<int>();
+    let mut time=9223372036854775807i64;
+    let mut left=5;
+    while let some(key)=list_pop(pending) {
+        pending=_git_walk_expand(pending,key,first,parse,mark,parent,stamp,hide)?;
+        if (mark(key,0).flags&2)!=0 {
+            _git_walk_paint(key,mark,parent);
+            left=_git_walk_slop(pending,time,left,stamp,mark);
+            if left==0 { break; }
+        } else if !hide(key) {
+            time=stamp(key);
+            push(selected,key);
+        }
+    }
+    let mut order=_git_walk_order(selected,mode,count,parent,stamp);
+    if (mode&4)==0 { list_reverse(order); }
+    ok(order)
+}
+
+// A later exclusion can make an already queued revision invisible.
+// Return the unconsumed stack along with the next handle. Zero is EOF.
+fn _git_walk_next(mut list<int> pending, bool start, bool limited, bool first, int mode,
+                  fn(int) -> i32 parse, mut fn(int,int) -> _GitWalkNode mark,
+                  fn(int,int) -> int parent, fn(int) -> int count,
+                  fn(int) -> i64 stamp, fn(int) -> bool hide) -> result<(int,list<int>),i32> {
+    if start { pending=_git_walk_prepare(pending,limited,first,mode,parse,mark,parent,count,stamp,hide)?; }
+    while let some(key)=list_pop(pending) {
+        if !limited { pending=_git_walk_expand(pending,key,first,parse,mark,parent,stamp,hide)?; }
+        if (mark(key,0).flags&2)==0 { return ok((key,pending)); }
+    }
+    ok((0,pending))
+}

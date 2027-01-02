@@ -1363,9 +1363,9 @@ unsafe fn check_config_backend() {
 unsafe fn check_commit_lists(*mut git_repository repo,&Oid old,&Oid new,&Oid peer,&Oid many) {
     type Handle=*mut c_void;
     extern "C" {
-        fn git_revwalk_new(*mut Handle walk,*mut git_repository repo) -> c_int;
-        fn git_revwalk_free(Handle walk);
-        fn git_revwalk__commit_lookup(Handle walk,*const Oid id) -> Handle;
+        fn rustv_git_revwalk_new(*mut Handle walk,*mut git_repository repo) -> c_int;
+        fn rustv_git_revwalk_free(Handle walk);
+        fn rustv_git_revwalk__commit_lookup(Handle walk,*const Oid id) -> Handle;
         fn rustv_git_commit_list_generation_cmp(Handle a,Handle b) -> c_int;
         fn rustv_git_commit_list_time_cmp(Handle a,Handle b) -> c_int;
         fn rustv_git_commit_list_create(Handle item,Handle next) -> Handle;
@@ -1378,11 +1378,11 @@ unsafe fn check_commit_lists(*mut git_repository repo,&Oid old,&Oid new,&Oid pee
     }
     unsafe {
         let mut walk=null_mut();
-        assert_eq!(git_revwalk_new(&mut walk,repo),0);
+        assert_eq!(rustv_git_revwalk_new(&mut walk,repo),0);
         let blank=rustv_git_commit_list_alloc_node(walk);
         assert!(!blank.is_null());
         let get=|id| {
-            let node=git_revwalk__commit_lookup(walk,id);
+            let node=rustv_git_revwalk__commit_lookup(walk,id);
             assert!(!node.is_null());
             for _ in 0..2 { assert_eq!(rustv_git_commit_list_parse(walk,node),0); }
             node
@@ -1403,7 +1403,7 @@ unsafe fn check_commit_lists(*mut git_repository repo,&Oid old,&Oid new,&Oid pee
         rustv_git_commit_list_free(&mut list);
         assert!(list.is_null());
         rustv_git_commit_list_free(&mut list);
-        git_revwalk_free(walk);
+        rustv_git_revwalk_free(walk);
     }
 }
 
@@ -1419,9 +1419,9 @@ unsafe fn check_commit_graph(*mut git_repository repo,&Oid tip,&[Oid] parents) {
     }
     extern "C" {
         fn git_repository_path(*const git_repository repo) -> *const c_char;
-        fn git_revwalk_new(*mut Handle walk,*mut git_repository repo) -> c_int;
-        fn git_revwalk_push(Handle walk,*const Oid id) -> c_int;
-        fn git_revwalk_free(Handle walk);
+        fn rustv_git_revwalk_new(*mut Handle walk,*mut git_repository repo) -> c_int;
+        fn rustv_git_revwalk_push(Handle walk,*const Oid id) -> c_int;
+        fn rustv_git_revwalk_free(Handle walk);
         fn rustv_git_commit_graph_writer_options_init(Handle opts,u32 version) -> c_int;
         fn rustv_git_commit_graph_writer_new(*mut Handle out,*const c_char path,Handle opts) -> c_int;
         fn rustv_git_commit_graph_writer_add_revwalk(Handle writer,Handle walk) -> c_int;
@@ -1465,12 +1465,12 @@ unsafe fn check_commit_graph(*mut git_repository repo,&Oid tip,&[Oid] parents) {
         assert_eq!(rustv_git_commit_graph_writer_new(&mut writer,directory.as_ptr(),options),0);
         let missing=CString::new(info.join("absent.idx").to_str().unwrap()).unwrap();
         assert!(rustv_git_commit_graph_writer_add_index_file(writer,repo,missing.as_ptr())<0);
-        assert_eq!(git_revwalk_new(&mut walk,repo),0);
+        assert_eq!(rustv_git_revwalk_new(&mut walk,repo),0);
         for _ in 0..2 {
-            assert_eq!(git_revwalk_push(walk,tip),0);
+            assert_eq!(rustv_git_revwalk_push(walk,tip),0);
             assert_eq!(rustv_git_commit_graph_writer_add_revwalk(writer,walk),0);
         }
-        git_revwalk_free(walk);
+        rustv_git_revwalk_free(walk);
         let mut out:StringBuf=std::mem::zeroed();
         assert_eq!(rustv_git_commit_graph_writer_dump(&mut out,writer),0);
         let bytes=std::slice::from_raw_parts(out.data,out.size).to_vec();
@@ -1514,6 +1514,111 @@ unsafe fn check_commit_graph(*mut git_repository repo,&Oid tip,&[Oid] parents) {
     }
 }
 
+// Select the merge with a deliberately earlier date than both parents.
+unsafe fn check_revwalk(*mut git_repository repo,&Oid root,&Oid a,&Oid b,&Oid merge) {
+    type Handle=*mut c_void;
+    type Hide=unsafe extern "C" fn(*const Oid,Handle) -> c_int;
+    extern "C" {
+        fn rustv_git_revwalk_new(*mut Handle walk,*mut git_repository repo) -> c_int;
+        fn rustv_git_revwalk_repository(Handle walk) -> *mut git_repository;
+        fn rustv_git_revwalk_reset(Handle walk) -> c_int;
+        fn rustv_git_revwalk_free(Handle walk);
+        fn rustv_git_revwalk__push_commit(Handle walk,*const Oid id,*const i32 options) -> c_int;
+        fn rustv_git_revwalk__push_ref(Handle walk,*const u8 name,*const i32 options) -> c_int;
+        fn rustv_git_revwalk__push_glob(Handle walk,*const u8 pattern,*const i32 options) -> c_int;
+        fn rustv_git_revwalk_push(Handle walk,*const Oid id) -> c_int;
+        fn rustv_git_revwalk_hide(Handle walk,*const Oid id) -> c_int;
+        fn rustv_git_revwalk_push_ref(Handle walk,*const u8 name) -> c_int;
+        fn rustv_git_revwalk_hide_ref(Handle walk,*const u8 name) -> c_int;
+        fn rustv_git_revwalk_push_glob(Handle walk,*const u8 pattern) -> c_int;
+        fn rustv_git_revwalk_hide_glob(Handle walk,*const u8 pattern) -> c_int;
+        fn rustv_git_revwalk_push_head(Handle walk) -> c_int;
+        fn rustv_git_revwalk_hide_head(Handle walk) -> c_int;
+        fn rustv_git_revwalk_push_range(Handle walk,*const u8 text) -> c_int;
+        fn rustv_git_revwalk_sorting(Handle walk,u32 sort) -> c_int;
+        fn rustv_git_revwalk_simplify_first_parent(Handle walk) -> c_int;
+        fn rustv_git_revwalk_add_hide_cb(Handle walk,Option<Hide> filter,Handle payload) -> c_int;
+        fn rustv_git_revwalk_next(*mut Oid id,Handle walk) -> c_int;
+        fn git_reference_create(*mut Handle out,*mut git_repository repo,*const u8 name,*const Oid id,
+                                c_int force,*const u8 message) -> c_int;
+        fn git_reference_delete(Handle value) -> c_int;
+        fn git_reference_free(Handle value);
+    }
+    unsafe extern "C" fn skip(*const Oid id,Handle payload) -> c_int {
+        unsafe { (*id==*payload.cast::<Oid>()) as c_int }
+    }
+    unsafe {
+        let mut walk=null_mut();
+        assert_eq!(rustv_git_revwalk_new(&mut walk,repo),0);
+        assert_eq!(rustv_git_revwalk_repository(walk),repo);
+        let read=|| {
+            let mut found=Vec::new();
+            let mut id=[0;20];
+            loop {
+                let code=rustv_git_revwalk_next(&mut id,walk);
+                if code== -31 { break; }
+                assert_eq!(code,0);
+                found.push(id);
+                assert!(found.len()<=4);
+            }
+            found
+        };
+        assert!(read().is_empty());
+        for mode in 0..8 {
+            assert_eq!(rustv_git_revwalk_sorting(walk,mode),0);
+            assert_eq!(rustv_git_revwalk_push(walk,merge),0);
+            assert_eq!(rustv_git_revwalk_push(walk,merge),0);
+            let mut expected=if mode&3==2 { vec![*b,*a,*root,*merge] }
+                else { vec![*merge,*b,*a,*root] };
+            if mode&4!=0 { expected.reverse(); }
+            assert_eq!(read(),expected);
+        }
+        assert_eq!(rustv_git_revwalk_push(walk,merge),0);
+        assert_eq!(rustv_git_revwalk_simplify_first_parent(walk),0);
+        assert_eq!(read(),[*merge,*a,*root]);
+        assert_eq!(rustv_git_revwalk_push(walk,merge),0);
+        assert_eq!(rustv_git_revwalk_hide(walk,b),0);
+        assert_eq!(read(),[*merge,*a]);
+        let mut hidden=*b;
+        assert_eq!(rustv_git_revwalk_add_hide_cb(walk,Some(skip),(&mut hidden as *mut Oid).cast()),0);
+        assert_eq!(rustv_git_revwalk_push(walk,merge),0);
+        assert_eq!(read(),[*merge,*a,*root]);
+        assert_eq!(rustv_git_revwalk_add_hide_cb(walk,None,null_mut()),0);
+
+        let name=b"refs/rustv-walk/tip\0".as_ptr();
+        let pattern=b"rustv-walk\0".as_ptr();
+        let mut value=null_mut();
+        assert_eq!(git_reference_create(&mut value,repo,name,merge,0,std::ptr::null()),0);
+        let opts=[0,0,1];
+        assert_eq!(rustv_git_revwalk__push_commit(walk,a,opts.as_ptr()),0);
+        assert_eq!(rustv_git_revwalk__push_ref(walk,name,opts.as_ptr()),0);
+        assert_eq!(rustv_git_revwalk__push_glob(walk,pattern,opts.as_ptr()),0);
+        assert_eq!(read(),[*a,*root,*merge,*b]);
+        assert_eq!(rustv_git_revwalk_push_ref(walk,name),0);
+        assert_eq!(rustv_git_revwalk_hide_glob(walk,pattern),0);
+        assert!(read().is_empty());
+        assert_eq!(rustv_git_revwalk_push_glob(walk,pattern),0);
+        assert_eq!(rustv_git_revwalk_hide_ref(walk,name),0);
+        assert!(read().is_empty());
+        assert_eq!(rustv_git_revwalk_push_range(walk,name),-12);
+        let range=b"refs/rustv-walk/tip^2..refs/rustv-walk/tip\0".as_ptr();
+        assert_eq!(rustv_git_revwalk_push_range(walk,range),0);
+        assert_eq!(read(),[*merge,*a]);
+        assert_eq!(git_reference_delete(value),0);
+        git_reference_free(value);
+        assert_eq!(rustv_git_revwalk_push_head(walk),0);
+        assert_eq!(rustv_git_revwalk_hide_head(walk),0);
+        assert!(read().is_empty());
+        assert_eq!(rustv_git_revwalk_push(walk,b),0);
+        let mut id=[0;20];
+        assert_eq!(rustv_git_revwalk_next(&mut id,walk),0);
+        assert_eq!(id,*b);
+        assert_eq!(rustv_git_revwalk_reset(walk),0);
+        assert!(read().is_empty());
+        rustv_git_revwalk_free(walk);
+    }
+}
+
 unsafe fn check_history(*mut git_repository repo) {
     extern "C" {
         fn git_repository_odb(*mut *mut c_void out,*mut git_repository repo) -> c_int;
@@ -1552,6 +1657,7 @@ unsafe fn check_history(*mut git_repository repo) {
         let many=commit(&parents,300);
         check_commit_lists(repo,&root,&b,&peer,&many);
         check_commit_graph(repo,&many,&parents);
+        check_revwalk(repo,&root,&a,&b,&merge);
         git_odb_free(db);
         for (left,right,pair) in [(a,b,(1,1)),(root,merge,(0,3)),(reverse,merge,(1,1)),
                                   (merge,other,(4,1)),(merge,merge,(0,0))] {

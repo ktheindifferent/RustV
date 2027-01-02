@@ -1,0 +1,377 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Share the repository, arena and input list with pack and negotiation
+// code. Keep private traversal state after the header sized by the target.
+use super::refdb::Reference;
+
+type WalkHide=Option<unsafe extern "C" fn(*const Oid,*mut c_void) -> c_int>;
+
+#[repr(C)]
+#[derive(Default,Clone,Copy)]
+pub struct WalkOptions { c_int exclude, c_int glob, c_int dated }
+
+#[repr(C)]
+struct WalkRange { *mut object::Object from, *mut object::Object to, u32 flags }
+
+struct WalkState {
+    rv::RvMap<Arc<[u8]>,u64> nodes, RvList<u64> pending,
+    bool first, bool limited, bool pushed, bool walking, u32 sorting,
+    WalkHide callback, *mut c_void payload,
+}
+
+unsafe extern "C" {
+    // Resolve aliases without retaining a reference.
+    fn git_reference_name_to_id(*mut Oid out,*mut git_repository repo,*const u8 name) -> c_int;
+    // Open a filtered iterator over the repository's references.
+    fn git_reference_iterator_glob_new(*mut *mut c_void out,*mut git_repository repo,
+        *const u8 pattern) -> c_int;
+    // Each successful step supplies one owned reference.
+    fn git_reference_next(*mut *mut Reference out,*mut c_void iter) -> c_int;
+    // Borrow the name only until the matching release.
+    fn git_reference_name(*const Reference value) -> *const u8;
+    // Release a matching reference after processing it.
+    fn git_reference_free(*mut Reference value);
+    // Close an exhausted or interrupted iteration.
+    fn git_reference_iterator_free(*mut c_void iter);
+    // Resolve the range endpoints using the repository's revision parser.
+    fn git_revparse(*mut WalkRange out,*mut git_repository repo,*const u8 spec) -> c_int;
+    // Do not leave a stale lookup error at the end of a walk.
+    fn git_error_clear();
+}
+
+// The target layout ends at a pointer boundary on all supported targets.
+unsafe fn walk_state(*mut c_void walk) -> *mut WalkState {
+    unsafe { walk.cast::<u8>().add(rustv_git_walk_offsets[3]).cast() }
+}
+
+// The pack builder can inspect the linked inputs before advancing.
+unsafe fn walk_inputs(*mut c_void walk) -> *mut *mut CommitLink {
+    unsafe { walk.cast::<u8>().add(rustv_git_walk_offsets[2]).cast() }
+}
+
+// Retain a database and allocate one arena for the entire walk.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_new(*mut *mut c_void out,*mut git_repository repo) -> c_int {
+    unsafe {
+        if out.is_null() || repo.is_null() { return -1; }
+        let walk=allocation::rustv_git__calloc(1,rustv_git_walk_offsets[3]+size_of::<WalkState>());
+        if walk.is_null() { return -1; }
+        *walk.cast::<*mut git_repository>()=repo;
+        let db=walk.cast::<u8>().add(rustv_git_walk_offsets[0]).cast();
+        let size=size_of::<WalkNode>()+2*size_of::<*mut WalkNode>();
+        if pool::rustv_git_pool_init(arena(walk),size)<0 || git_repository_odb(db,repo)<0 {
+            pool::rustv_git_pool_clear(arena(walk));
+            (git__allocator.free)(walk);
+            return -1;
+        }
+        walk_state(walk).write(WalkState {
+            nodes:rv::RvMap::new(),pending:RvList::new(Vec::new()),
+            first:false,limited:false,pushed:false,walking:false,sorting:0,
+            callback:None,payload:null_mut(),
+        });
+        *out=walk;
+        0
+    }
+}
+
+// Borrow the repository stored in the first header slot.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_repository(*mut c_void walk) -> *mut git_repository {
+    if walk.is_null() { return null_mut(); }
+    unsafe { *walk.cast::<*mut git_repository>() }
+}
+
+// Give every object name one stable node, also while parsing its children.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk__commit_lookup(*mut c_void walk,*const Oid id) -> *mut WalkNode {
+    unsafe {
+        let state=walk_state(walk);
+        if let Some(&key)=(*state).nodes.as_map().get((*id).as_slice()) { return key as *mut WalkNode; }
+        let node=rustv_git_commit_list_alloc_node(walk);
+        if !node.is_null() {
+            (*node).oid=*id;
+            (*state).nodes.insert(Arc::from((*id).as_slice()),node as u64);
+        }
+        node
+    }
+}
+
+// Retain parsed rows and the callback when resetting the walk.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_reset(*mut c_void walk) -> c_int {
+    unsafe {
+        if walk.is_null() { return -1; }
+        let state=walk_state(walk);
+        for (_,key) in (*state).nodes.entries() {
+            let node=*key as *mut WalkNode;
+            (*node).bits&=8;
+            (*node).in_degree=0;
+        }
+        rustv_git_commit_list_free(walk_inputs(walk));
+        (*state).pending=RvList::new(Vec::new());
+        (*state).first=false;
+        (*state).limited=false;
+        (*state).pushed=false;
+        (*state).walking=false;
+        (*state).sorting=0;
+        0
+    }
+}
+
+// Drop traversal state before returning its nodes to the arena.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_free(*mut c_void walk) {
+    unsafe {
+        if walk.is_null() { return; }
+        rustv_git_commit_list_free(walk_inputs(walk));
+        std::ptr::drop_in_place(walk_state(walk));
+        git_odb_free(*walk.cast::<u8>().add(rustv_git_walk_offsets[0]).cast::<*mut c_void>());
+        pool::rustv_git_pool_clear(arena(walk));
+        (git__allocator.free)(walk);
+    }
+}
+
+// Peel an object before interning it. The input list may be ordered by
+// date for fetch negotiation and is shared with the pack builder.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk__push_commit(*mut c_void walk,*const Oid id,
+    *const WalkOptions opts) -> c_int {
+    unsafe {
+        if walk.is_null() || id.is_null() || opts.is_null() { return -1; }
+        let mut raw=null_mut();
+        let mut peeled=null_mut();
+        let lookup=object::rustv_git_object_lookup(&mut raw,rustv_git_revwalk_repository(walk),id,-2);
+        if lookup<0 { return lookup; }
+        let status=object::rustv_git_object_peel(&mut peeled,raw,1);
+        object::rustv_git_object_free(raw);
+        if status<0 {
+            let code=rv::rv__git_walk_target(status,(*opts).glob!=0,false);
+            if code!=0 && matches!(status,-3|-12|-19) { invalid(3,"object is not a committish"); }
+            return code;
+        }
+        let node=rustv_git_revwalk__commit_lookup(walk,object::rustv_git_object_id(peeled));
+        object::rustv_git_object_free(peeled);
+        if node.is_null() { return -1; }
+        if (*node).bits&2!=0 { return 0; }
+        let state=walk_state(walk);
+        if (*opts).exclude!=0 {
+            (*state).limited=true;
+            (*node).bits|=2;
+        } else { (*state).pushed=true; }
+        let inputs=walk_inputs(walk);
+        if (*opts).dated!=0 {
+            let status=rustv_git_commit_list_parse(walk,node);
+            if status<0 { return status; }
+            if !rustv_git_commit_list_insert_by_date(node,inputs).is_null() { return 0; }
+        }
+        if rustv_git_commit_list_insert(node,inputs).is_null() { -1 } else { 0 }
+    }
+}
+
+// Forward the resolved name with the caller's selection and ordering.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk__push_ref(*mut c_void walk,*const u8 name,
+    *const WalkOptions opts) -> c_int {
+    unsafe {
+        if walk.is_null() || name.is_null() || opts.is_null() { return -1; }
+        let mut id=[0;20];
+        let status=git_reference_name_to_id(&mut id,rustv_git_revwalk_repository(walk),name);
+        if status<0 { return rv::rv__git_walk_target(status,(*opts).glob!=0,true); }
+        rustv_git_revwalk__push_commit(walk,&id,opts)
+    }
+}
+
+// Match references as raw bytes, releasing the current result even
+// when a lookup or parse interrupts iteration.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk__push_glob(*mut c_void walk,*const u8 glob,
+    *const WalkOptions given) -> c_int {
+    unsafe {
+        if walk.is_null() || glob.is_null() { return -1; }
+        let mut opts=given.as_ref().copied().unwrap_or_default();
+        opts.glob=1;
+        let raw=std::ffi::CStr::from_ptr(glob.cast()).to_bytes();
+        let path=rv::rv__git_walk_glob(Arc::from(raw));
+        let Ok(pattern)=CString::new(path.as_ref()) else { return -1; };
+        let mut iter=null_mut();
+        let repo=rustv_git_revwalk_repository(walk);
+        let status=git_reference_iterator_glob_new(&mut iter,repo,pattern.as_ptr().cast());
+        if status<0 { return status; }
+        let code=loop {
+            let mut item=null_mut();
+            let step=git_reference_next(&mut item,iter);
+            if step!=0 { break step; }
+            let result=rustv_git_revwalk__push_ref(walk,git_reference_name(item),&opts);
+            git_reference_free(item);
+            if result<0 { break result; }
+        };
+        git_reference_iterator_free(iter);
+        if code== -31 { 0 } else { code }
+    }
+}
+
+// Include a commit or tag and its history.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_push(*mut c_void walk,*const Oid id) -> c_int {
+    let opts=WalkOptions {exclude:0,glob:0,dated:0};
+    unsafe { rustv_git_revwalk__push_commit(walk,id,&opts) }
+}
+
+// Exclude a commit or tag and its history.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_hide(*mut c_void walk,*const Oid id) -> c_int {
+    let opts=WalkOptions {exclude:1,glob:0,dated:0};
+    unsafe { rustv_git_revwalk__push_commit(walk,id,&opts) }
+}
+
+// Include a named reference and its history.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_push_ref(*mut c_void walk,*const u8 name) -> c_int {
+    let opts=WalkOptions {exclude:0,glob:0,dated:0};
+    unsafe { rustv_git_revwalk__push_ref(walk,name,&opts) }
+}
+
+// Exclude a named reference and its history.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_hide_ref(*mut c_void walk,*const u8 name) -> c_int {
+    let opts=WalkOptions {exclude:1,glob:0,dated:0};
+    unsafe { rustv_git_revwalk__push_ref(walk,name,&opts) }
+}
+
+// Include the current branch and its history.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_push_head(*mut c_void walk) -> c_int {
+    let opts=WalkOptions {exclude:0,glob:0,dated:0};
+    unsafe { rustv_git_revwalk__push_ref(walk,b"HEAD\0".as_ptr(),&opts) }
+}
+
+// Exclude the current branch and its history.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_hide_head(*mut c_void walk) -> c_int {
+    let opts=WalkOptions {exclude:1,glob:0,dated:0};
+    unsafe { rustv_git_revwalk__push_ref(walk,b"HEAD\0".as_ptr(),&opts) }
+}
+
+// Include matching references and their history.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_push_glob(*mut c_void walk,*const u8 pattern) -> c_int {
+    let opts=WalkOptions {exclude:0,glob:0,dated:0};
+    unsafe { rustv_git_revwalk__push_glob(walk,pattern,&opts) }
+}
+
+// Exclude matching references and their history.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_hide_glob(*mut c_void walk,*const u8 pattern) -> c_int {
+    let opts=WalkOptions {exclude:1,glob:0,dated:0};
+    unsafe { rustv_git_revwalk__push_glob(walk,pattern,&opts) }
+}
+
+// A..B walks B with A hidden. Release both endpoint objects on every
+// exit, including unsupported symmetric differences.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_push_range(*mut c_void walk,*const u8 range) -> c_int {
+    unsafe {
+        if walk.is_null() || range.is_null() { return -1; }
+        let mut pair=WalkRange {from:null_mut(),to:null_mut(),flags:0};
+        let status=git_revparse(&mut pair,rustv_git_revwalk_repository(walk),range);
+        if status!=0 { return status; }
+        let code=if pair.to.is_null() {
+            invalid(3,"invalid revspec: range not provided");
+            -12
+        } else if pair.flags&4!=0 {
+            invalid(3,"symmetric differences not implemented in revwalk");
+            -12
+        } else {
+            let hidden=rustv_git_revwalk_hide(walk,object::rustv_git_object_id(pair.from));
+            if hidden!=0 { hidden } else { rustv_git_revwalk_push(walk,object::rustv_git_object_id(pair.to)) }
+        };
+        object::rustv_git_object_free(pair.from);
+        object::rustv_git_object_free(pair.to);
+        code
+    }
+}
+
+// Changing an active walk's order discards its pending inputs.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_sorting(*mut c_void walk,u32 mode) -> c_int {
+    unsafe {
+        if walk.is_null() { return -1; }
+        let state=walk_state(walk);
+        if (*state).walking { rustv_git_revwalk_reset(walk); }
+        (*state).sorting=mode;
+        if mode!=0 { (*state).limited=true; }
+        0
+    }
+}
+
+// Follow the first visible parent of each selected commit.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_simplify_first_parent(*mut c_void walk) -> c_int {
+    if walk.is_null() { return -1; }
+    unsafe { (*walk_state(walk)).first=true; }
+    0
+}
+
+// Retain the caller's predicate and borrowed payload across resets.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_add_hide_cb(*mut c_void walk,WalkHide callback,
+    *mut c_void payload) -> c_int {
+    unsafe {
+        if walk.is_null() { return -1; }
+        let state=walk_state(walk);
+        if (*state).walking { rustv_git_revwalk_reset(walk); }
+        (*state).callback=callback;
+        (*state).payload=payload;
+        if callback.is_some() { (*state).limited=true; }
+        0
+    }
+}
+
+// Hand the pending list to RustV. Parsing may intern more nodes, so do
+// not keep a borrowed state or map entry across any callback.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_revwalk_next(*mut Oid out,*mut c_void walk) -> c_int {
+    unsafe {
+        if walk.is_null() || out.is_null() { return -1; }
+        let state=walk_state(walk);
+        let start=!(*state).walking;
+        let pending=if start {
+            if !(*state).pushed { git_error_clear(); return -31; }
+            let mut inputs=Vec::new();
+            let mut row=*walk_inputs(walk);
+            while !row.is_null() {
+                inputs.push((*row).item as u64);
+                row=(*row).next;
+            }
+            RvList::new(inputs)
+        } else { std::mem::replace(&mut (*state).pending,RvList::new(Vec::new())) };
+        let result=rv::rv__git_walk_next(pending,start,(*state).limited,(*state).first,
+            (*state).sorting as u64,|key| rustv_git_commit_list_parse(walk,key as *mut WalkNode),
+            |key,bits| {
+                let node=key as *mut WalkNode;
+                let old=(*node).bits;
+                (*node).bits|=bits as Marks;
+                rv::rv__GitWalkNode {p_flags:old as u64,p_parents:(*node).out_degree as u64}
+            },|key,i| *(*(key as *mut WalkNode)).parents.add(i as usize) as u64,
+            |key| (*(key as *mut WalkNode)).out_degree as u64,
+            |key| (*(key as *mut WalkNode)).time,
+            |key| match (*state).callback {
+                None=>false,
+                Some(hide)=>hide(&(*(key as *mut WalkNode)).oid,(*state).payload)!=0,
+            });
+        match result {
+            Err(error)=>error,
+            Ok((0,_))=>{
+                rustv_git_revwalk_reset(walk);
+                git_error_clear();
+                -31
+            }
+            Ok((key,tail))=>{
+                (*state).pending=tail;
+                (*state).walking=true;
+                *out=(*(key as *mut WalkNode)).oid;
+                0
+            }
+        }
+    }
+}
