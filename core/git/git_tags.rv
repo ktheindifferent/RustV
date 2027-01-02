@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// Disallow option-like names and the special revision HEAD. The
+// reference backend performs the remaining path checks on the full ref.
+fn _git_tag_name(bytes name) -> bool {
+    buf.len(name)>0 && name[0]!=45 && name!=b"HEAD"
+}
+
+// Reference operations join paths while explicit validation preserves
+// an extra slash so that the normal reference rules reject it.
+fn _git_tag_ref(bytes name, bool join) -> bytes {
+    let mut at=0;
+    if join { while at<buf.len(name) && name[at]==47 { at+=1; } }
+    buf.join([b"refs/tags/",name[at..],b"\0"],b"")
+}
+
+// Callbacks see only refs in this namespace. Avoid allocating a name
+// just to reject a branch or a remote ref during a full enumeration.
+fn _git_tag_namespace(int size, fn(int) -> int read) -> bool {
+    _commit_word(0,size,b"refs/tags/",read)
+}
+
+// Wildcards can span directories. Keep the terminator with the short
+// name so the ABI can copy it with the regular string-array helpers.
+fn _git_tag_match(bytes pattern, bytes full) -> option<bytes> {
+    if !buf.starts_with(full,b"refs/tags/") { return none(); }
+    let short=full[10..];
+    if buf.len(pattern)>0 && !_wild_pattern(pattern,short,false,false) { return none(); }
+    some(buf.concat(short,b"\0"))
+}
+
+// Compose an annotated object without interpreting the name, message
+// or tagger line as UTF-8. Store the target ID in lowercase hex.
+fn _git_tag_bytes(bytes id, i32 kind, bytes name, bytes tagger, bytes body) -> option<bytes> {
+    if buf.len(id)!=20 || !_git_object_loose(kind) { return none(); }
+    let mut digits=list<int>();
+    for i in 0..20 {
+        push(digits,_git_oid_hex(id[i]>>4));
+        push(digits,_git_oid_hex(id[i]&15));
+    }
+    let some(hex_id)=buf.from_octets(digits) else { return none(); };
+    let label=_git_object_label(kind);
+    some(buf.join([b"object ",hex_id,b"\ntype ",label[..buf.len(label)-1],
+        b"\ntag ",name,b"\n",tagger,b"\n",body],b""))
+}
+
+// Keep the previous ID on a name collision. Only a missing ref or an
+// explicit overwrite may start an object write. Publication can still
+// fail when a competing writer wins the race.
+fn _git_tag_create(i32 previous, bool force, mut fn() -> i32 store,
+                   mut fn() -> i32 publish) -> i32 {
+    if previous==0i32 && !force { return -4i32; }
+    if previous<0i32 && previous!= -3i32 { return previous; }
+    let status=store();
+    if status<0i32 { return status; }
+    publish()
+}

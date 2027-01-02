@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Both revision selection and the object database read these fields.
+// Keep offsets into the borrowed object, even for non-UTF-8 names.
+use std bytes as buf;
+
+// A complete stored object name has forty hexadecimal digits. Reject
+// abbreviated IDs here even though the public blob lookup accepts them.
+fn _commit_oid(int start, int size, fn(int) -> int read) -> option<bytes> {
+    if start>size || size-start<40 { return none(); }
+    let mut out = list<int>();
+    let mut high = 0;
+    for i in 0..40 {
+        let value = _git_oid_digit(read(start+i));
+        if value>15 { return none(); }
+        if i%2==0 { high = value<<4; } else { push(out,high|value); }
+    }
+    buf.from_octets(out)
+}
+
+// Compare an ASCII header name and its following space in the borrowed object.
+fn _commit_word(int start, int size, bytes word, fn(int) -> int read) -> bool {
+    if start>size || size-start<buf.len(word) { return false; }
+    for i in 0..buf.len(word) {
+        if read(start+i)!=byte_at(word,i) { return false; }
+    }
+    true
+}
+
+eq struct _GitTagHeader(int kind, bytes target, int first, int end, bool has_tagger);
+
+// The mandatory lines end before the tagger, any extra headers and
+// the optional message. A terminating newline belongs to each field.
+fn _git_tag_header(int size, fn(int) -> int read) -> result<_GitTagHeader> {
+    if size<48 || !_commit_word(0,size,b"object ",read) || read(47)!=10 {
+        return err("object field invalid");
+    }
+    let some(target) = _commit_oid(7,size,read) else {
+        return err("object field invalid");
+    };
+    if size<=53 { return err("object too short"); }
+    if !_commit_word(48,size,b"type ",read) { return err("type field not found"); }
+    if size<=60 { return err("object too short"); }
+    let (kind,start) = if _commit_word(53,size,b"commit\n",read) { (1,60) }
+        else if _commit_word(53,size,b"tree\n",read) { (2,58) }
+        else if _commit_word(53,size,b"blob\n",read) { (3,58) }
+        else if _commit_word(53,size,b"tag\n",read) { (4,57) }
+        else { return err("invalid object type"); };
+    if size<=start+4 { return err("object too short"); }
+    if !_commit_word(start,size,b"tag ",read) { return err("tag field not found"); }
+    let mut at = start+4;
+    while at<size && read(at)!=10 { at+=1; }
+    if at==size { return err("object too short"); }
+    ok(_GitTagHeader(kind,target,start+4,at,at+1<size && read(at+1)!=10))
+}
+
+// The identity parser has consumed the tagger when present. Skip
+// extension lines through the empty separator. An absent message has
+// a null pointer in the client, an empty one still owns a terminator.
+fn _git_tag_body(mut int at, int size, fn(int) -> int read) -> result<option<int>> {
+    if at>size { return err("object too short"); }
+    if at==size { return ok(none()); }
+    if read(at)!=10 {
+        while at<size-1 && (read(at)!=10 || read(at+1)!=10) { at+=1; }
+        if at>=size-1 { return err("tag contains no message"); }
+        at+=1;
+    }
+    ok(some(at+1))
+}

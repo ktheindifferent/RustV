@@ -71,8 +71,6 @@ unsafe extern "C" {
     fn git_cached_obj_decref(Ptr value);
     // Dereference the tree of a commit.
     fn git_commit_tree(*mut *mut Object out,*const Object commit) -> c_int;
-    // Follow one annotated tag.
-    fn git_tag_target(*mut *mut Object out,*const Object tag) -> c_int;
     // Look up one owned path entry.
     fn git_tree_entry_bypath(*mut Ptr out,*const Object tree,*const u8 path) -> c_int;
     // Read the type implied by the entry's file mode.
@@ -103,12 +101,6 @@ unsafe extern "C" {
     fn git_blob__parse_raw(*mut Object obj,*const u8 data,usize n,c_int format) -> c_int;
     // Destroy the blob and its type-specific fields.
     fn git_blob__free(*mut Object obj);
-    // Parse the tag from an owned ODB buffer.
-    fn git_tag__parse(*mut Object obj,*mut Cached raw,c_int format) -> c_int;
-    // Parse the tag from caller-owned bytes.
-    fn git_tag__parse_raw(*mut Object obj,*const u8 data,usize n,c_int format) -> c_int;
-    // Destroy the tag and its type-specific fields.
-    fn git_tag__free(*mut Object obj);
 }
 
 // Set the diagnostic and preserve the caller's status code.
@@ -179,7 +171,7 @@ pub unsafe extern "C" fn rustv_git_object__free(*mut Object item) {
             1 => git_commit__free(item),
             2 => git_tree__free(item),
             3 => git_blob__free(item),
-            4 => git_tag__free(item),
+            4 => rustv_git_tag__free(item),
             _ => (git__allocator.free)(item.cast()),
         }
     }
@@ -202,7 +194,7 @@ pub unsafe extern "C" fn rustv_git_object__from_raw(*mut *mut Object out,*const 
             1 => git_commit__parse_raw(item,data,n,format),
             2 => git_tree__parse_raw(item,data,n,format),
             3 => git_blob__parse_raw(item,data,n,format),
-            _ => git_tag__parse_raw(item,data,n,format),
+            _ => rustv_git_tag__parse_raw(item,data,n,format),
         };
         if status<0 { rustv_git_object__free(item); return status; }
         rustv_git_object_dup(out,item)
@@ -246,7 +238,7 @@ pub unsafe extern "C" fn rustv_git_object__from_odb_object(*mut *mut Object out,
             1 => git_commit__parse(item,raw,1),
             2 => git_tree__parse(item,raw,1),
             3 => git_blob__parse(item,raw,1),
-            _ => git_tag__parse(item,raw,1),
+            _ => rustv_git_tag__parse(item,raw,1),
         };
         if status<0 { rustv_git_object__free(item); return -1; }
         *out=git_cache_store_parsed(cache(repo),item);
@@ -355,7 +347,7 @@ pub unsafe extern "C" fn rustv_git_object_peel(*mut *mut Object out,*const Objec
             let source=if held.is_null() { obj } else { held };
             let mut next=null_mut();
             let status=if current==1 { git_commit_tree(&mut next,source) }
-                else { git_tag_target(&mut next,source) };
+                else { rustv_git_tag_target(&mut next,source) };
             rustv_git_object_free(held);
             held=next;
             (status,rustv_git_object_type(held))

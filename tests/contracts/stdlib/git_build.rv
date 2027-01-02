@@ -5,7 +5,7 @@ use std bytes as buf;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c","annotated_commit.c","commit_list.c","commit_graph.c","revwalk.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c","annotated_commit.c","commit_list.c","commit_graph.c","revwalk.c","tag.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -276,6 +276,26 @@ fn test_git_build_options() -> result<unit> {
                      "git_revwalk_simplify_first_parent=rustv_git_revwalk_simplify_first_parent",
                      "git_revwalk_add_hide_cb=rustv_git_revwalk_add_hide_cb",
                      "git_revwalk_next=rustv_git_revwalk_next",
+                     "git_tag__parse_raw=rustv_git_tag__parse_raw",
+                     "git_tag__parse=rustv_git_tag__parse",
+                     "git_tag__free=rustv_git_tag__free",
+                     "git_tag_target=rustv_git_tag_target",
+                     "git_tag_peel=rustv_git_tag_peel",
+                     "git_tag_target_id=rustv_git_tag_target_id",
+                     "git_tag_target_type=rustv_git_tag_target_type",
+                     "git_tag_name=rustv_git_tag_name",
+                     "git_tag_tagger=rustv_git_tag_tagger",
+                     "git_tag_message=rustv_git_tag_message",
+                     "git_tag_name_is_valid=rustv_git_tag_name_is_valid",
+                     "git_tag_annotation_create=rustv_git_tag_annotation_create",
+                     "git_tag_create=rustv_git_tag_create",
+                     "git_tag_create_lightweight=rustv_git_tag_create_lightweight",
+                     "git_tag_create_from_buffer=rustv_git_tag_create_from_buffer",
+                     "git_tag_create_frombuffer=rustv_git_tag_create_frombuffer",
+                     "git_tag_delete=rustv_git_tag_delete",
+                     "git_tag_foreach=rustv_git_tag_foreach",
+                     "git_tag_list_match=rustv_git_tag_list_match",
+                     "git_tag_list=rustv_git_tag_list",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -2505,6 +2525,70 @@ fn test_git_build_walk_targets() -> result<unit> {
         test.equal(_git_walk_glob(name),buf.join([b"refs/",name,b"/*"],b""));
         test.equal(_git_walk_target(-7i32,true,n%2==0),if n%2==0 { -1i32 } else { -7i32 });
         test.equal(_git_walk_target(0i32,n%2!=0,true),0i32);
+        ok(())
+    })
+}
+
+// Exercise the shared tag reader, byte-preserving formatter and the
+// order of reference checks, object writes and final publication.
+fn test_git_build_tag_data() -> result<unit> {
+    let id=hex"0123456789abcdef0000111122223333ffee9988";
+    let prefix=b"object 0123456789abcdef0000111122223333ffee9988\n";
+    let head=buf.concat(prefix,b"type blob\ntag r1\n");
+    let body=|data| _git_tag_body(0,buf.len(data),|i| data[i]);
+    test.equal(body(b"")?,none::<int>());
+    test.equal(body(b"\n")?,some(1));
+    test.equal(body(b"encoding test\n\nbody")?,some(15));
+    test.expect(is_err(body(b"partial\n")),"header separator");
+    let parsed=_git_tag_header(buf.len(head),|i| head[i])?;
+    test.equal(parsed.target,id);
+    test.equal(parsed.kind,3);
+    test.equal(head[parsed.first..parsed.end],b"r1");
+    test.expect(!parsed.has_tagger,"no tagger");
+    for last in 0..buf.len(head) {
+        test.expect(is_err(_git_tag_header(last,|i| head[..last][i])),"truncated tag");
+    }
+    for wrong in [b"type other\ntag x\n",b"type tag\ntag x",b"type tag\nbad x\n"] {
+        let bad=buf.concat(prefix,wrong);
+        test.expect(is_err(_git_tag_header(buf.len(bad),|i| bad[i])),"invalid field");
+    }
+    test.equal(_git_tag_bytes(b"",1i32,b"x",b"",b""),none::<bytes>());
+    test.equal(_git_tag_bytes(id,6i32,b"x",b"",b""),none::<bytes>());
+    test.expect(!_git_tag_name(b"HEAD") && !_git_tag_name(b"-bad") && !_git_tag_name(b""),"bad name");
+    test.equal(_git_tag_ref(b"/a",false),b"refs/tags//a\0");
+    test.equal(_git_tag_ref(b"/a",true),b"refs/tags/a\0");
+    test.equal(_git_tag_match(b"",b"refs/heads/r1"),none::<bytes>());
+    test.equal(_git_tag_match(b"r*",b"refs/tags/a"),none::<bytes>());
+    let names=b"refs/tags/x";
+    test.expect(_git_tag_namespace(11,|i| names[i]) && !_git_tag_namespace(9,|i| names[i]),"namespace");
+    let mut writes=0;
+    let mut refs=0;
+    for previous in [0i32,-3i32,-5i32] {
+        for force in [false,true] {
+            let status=_git_tag_create(previous,force,|| { writes+=1; 0i32 },|| { refs+=1; -6i32 });
+            test.equal(status,if previous== -5i32 { -5i32 }
+                else if previous==0i32 && !force { -4i32 } else { -6i32 });
+        }
+    }
+    test.equal(_git_tag_create(-3i32,false,|| { -7i32 },|| { refs+=1; 0i32 }),-7i32);
+    test.equal(writes,3);
+    test.equal(refs,3);
+    trials(|n| {
+        let some(name)=buf.from_octets([114,47,128+n%128,97+n%26]) else { return err("name"); };
+        let kind=[1i32,2i32,3i32,4i32][n%4];
+        let tagger=b"tagger A <a@b> 1 +0000\n";
+        let some(raw)=_git_tag_bytes(id,kind,name,tagger,b"body\0tail") else { return err("tag"); };
+        let h=_git_tag_header(buf.len(raw),|i| raw[i])?;
+        test.equal(h.kind,n%4+1);
+        test.equal(h.target,id);
+        test.expect(h.has_tagger && _git_tag_name(name),"tagger present");
+        test.equal(raw[h.first..h.end],name);
+        let some(start)=_git_tag_body(h.end+1+buf.len(tagger),buf.len(raw),|i| raw[i])?
+            else { return err("message"); };
+        test.equal(raw[start..],b"body\0tail");
+        let full=buf.concat(b"refs/tags/",name);
+        test.equal(_git_tag_match(b"r*?",full),some(buf.concat(name,b"\0")));
+        test.equal(_git_tag_ref(name,true),buf.concat(full,b"\0"));
         ok(())
     })
 }

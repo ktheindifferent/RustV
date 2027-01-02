@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Tag headers](../../core/git/git_tag_data.rv) share one reader with
+revision lookup. [Tag operations](../../core/git/git_tags.rv) format
+annotations, handle name conflicts and select short names by wildcard.
+The [adapter](tags.rv) owns the client's strings and signatures and
+asks the repository to store objects and update references.
+
 [Revision walks](../../core/git/git_revwalk.rv) select commits, propagate
 exclusions and order the result by ancestry or time. Plain walks expand
 one row at a time. The [walk adapter](revwalk.rv) interns node handles

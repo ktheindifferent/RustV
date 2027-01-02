@@ -203,6 +203,15 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_tag_data.rv` supplies borrowed object IDs, tag headers
+and message boundaries to both revision selection and the Git adapter.
+`core/git/git_tags.rv` implements the name, wildcard, annotation and
+publication rules. An existing ref returns its old ID before a write
+unless the caller requests replacement. Check both kinds of tag,
+nested targets and exact annotation bytes with `python3
+tests/library/git_http.py` and run `python3 tools/contracts.py
+stdlib.git_build stdlib.git --stage 2` for both readers.
+
 `core/git/git_revwalk.rv` owns the pending revisions, hidden ancestry,
 first-parent expansion, date heap and topological order. The adapter
 keeps the shared header before its own state. Read its size and input

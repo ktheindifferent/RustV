@@ -1,0 +1,364 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// An annotated tag has the common object header followed by an embedded
+// ID, its declared object kind and three independently owned fields.
+use super::refdb::Reference;
+use super::signatures::{Signature,rustv_git_signature__parse,rustv_git_signature__writebuf,
+    rustv_git_signature_free};
+
+#[repr(C)]
+pub struct Tag {
+    Object object, Id target, c_int kind, *mut u8 name, *mut Signature tagger, *mut u8 message,
+}
+
+const _: () = {
+    assert!(offset_of!(Tag,target)==48);
+    assert!(offset_of!(Tag,kind)==68);
+    assert!(offset_of!(Tag,name)==72);
+    assert!(offset_of!(Tag,tagger)==80);
+    assert!(offset_of!(Tag,message)==88);
+    assert!(size_of::<Tag>()==96);
+};
+
+type TagVisit=unsafe extern "C" fn(*const u8,*mut Id,Ptr) -> c_int;
+
+unsafe extern "C" {
+    // The database retains the content until the raw handle is freed.
+    fn git_odb_object_data(*mut Cached raw) -> *const u8;
+    // Return the exact byte count, without a trailing sentinel.
+    fn git_odb_object_size(*mut Cached raw) -> usize;
+    // Write an already serialized object of the given type.
+    fn git_odb_write(*mut Id out,Ptr db,*const u8 bytes,usize len,c_int kind) -> c_int;
+    // Resolve both direct and symbolic names to object IDs.
+    fn git_reference_name_to_id(*mut Id out,Repo repo,*const u8 name) -> c_int;
+    // The backend checks all constraints on a full ref name.
+    fn git_reference_name_is_valid(*mut c_int valid,*const u8 name) -> c_int;
+    // Retain this exact reference for a checked delete.
+    fn git_reference_lookup(*mut *mut Reference out,Repo repo,*const u8 name) -> c_int;
+    // Set a direct reference after the object write succeeds.
+    fn git_reference_create(*mut *mut Reference out,Repo repo,*const u8 name,*const Id id,
+        c_int force,*const u8 message) -> c_int;
+    // Delete the reference only while it has the expected value.
+    fn git_reference_delete(*mut Reference item) -> c_int;
+    // Release the handle even if publication or deletion failed.
+    fn git_reference_free(*mut Reference item);
+    // The iterator owns the name for the duration of the callback.
+    fn git_reference_foreach_name(Repo repo,
+        unsafe extern "C" fn(*const u8,Ptr) -> c_int callback,Ptr context) -> c_int;
+    // Do not replace an error installed by the user's callback.
+    fn git_error_exists() -> bool;
+}
+
+// Read a C string once as an immutable byte sequence.
+unsafe fn tag_bytes(*const u8 p) -> Arc<[u8]> {
+    unsafe { Arc::from(CStr::from_ptr(p.cast()).to_bytes()) }
+}
+
+// Match the invalid-object status of malformed tag headers.
+fn tag_error(String reason) -> c_int {
+    failure(13,format!("failed to parse tag: {}\0",reason).as_bytes(),-21)
+}
+
+// The caller supplies a zeroed object and owns any fields allocated
+// before a parse failure. A null and an empty message remain distinct.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag__parse_raw(*mut Object obj,*const u8 data,usize n,c_int format) -> c_int {
+    if obj.is_null() || data.is_null() || format!=1 { return tag_error("object field invalid".into()); }
+    unsafe {
+        let t=&mut *obj.cast::<Tag>();
+        let get=|i:u64| *data.add(i as usize) as u64;
+        let header=match rv::rv__git_tag_header(n as u64,get) {
+            Ok(h) => h,
+            Err(reason) => return tag_error(reason),
+        };
+        t.target.copy_from_slice(&header.p_target);
+        t.kind=header.p_kind as c_int;
+        t.name=allocation::rustv_git__substrdup(data.add(header.p_first as usize),
+            (header.p_end-header.p_first) as usize);
+        if t.name.is_null() { return -1; }
+        let mut start=data.add(header.p_end as usize+1);
+        if header.p_has_tagger {
+            t.tagger=allocation::rustv_git__calloc(1,size_of::<Signature>()).cast();
+            if t.tagger.is_null() { return -1; }
+            let status=rustv_git_signature__parse(t.tagger,&mut start,data.add(n),b"tagger \0".as_ptr(),10);
+            if status<0 { return status; }
+        }
+        match rv::rv__git_tag_body((start as usize-data as usize) as u64,n as u64,get) {
+            Err(reason) => tag_error(reason),
+            Ok(None) => 0,
+            Ok(Some(at)) => {
+                t.message=allocation::rustv_git__substrdup(data.add(at as usize),n-at as usize);
+                if t.message.is_null() { -1 } else { 0 }
+            }
+        }
+    }
+}
+
+// Parse the same byte span when the ODB owns it.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag__parse(*mut Object obj,*mut Cached raw,c_int format) -> c_int {
+    if raw.is_null() { return -1; }
+    unsafe { rustv_git_tag__parse_raw(obj,git_odb_object_data(raw),git_odb_object_size(raw),format) }
+}
+
+// The buffer creation path owns only the three parsed fields.
+unsafe fn clear_tag(&mut Tag tag) {
+    unsafe {
+        rustv_git_signature_free(tag.tagger);
+        (git__allocator.free)(tag.name.cast());
+        (git__allocator.free)(tag.message.cast());
+    }
+}
+
+// Parsed values on the heap also own the object allocation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag__free(*mut Object obj) {
+    if !obj.is_null() { unsafe { clear_tag(&mut *obj.cast::<Tag>()); (git__allocator.free)(obj.cast()); } }
+}
+
+// Check the declared kind when looking up the immediate target.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_target(*mut *mut Object out,*const Object tag) -> c_int {
+    let Some(t)=(unsafe { tag.cast::<Tag>().as_ref() }) else { return -1; };
+    unsafe { rustv_git_object_lookup(out,t.object.repo,&t.target,t.kind) }
+}
+
+// Follow nested tags until the first non-tag object.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_peel(*mut *mut Object out,*const Object tag) -> c_int {
+    unsafe { rustv_git_object_peel(out,tag,-2) }
+}
+
+// Borrow the binary ID without looking up the target.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_target_id(*const Tag tag) -> *const Id {
+    unsafe { tag.as_ref() }.map_or(null(),|t| &t.target)
+}
+
+// Return the kind declared in the stored object.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_target_type(*const Tag tag) -> c_int {
+    unsafe { tag.as_ref() }.map_or(-1,|t| t.kind)
+}
+
+// The name remains owned by the tag.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_name(*const Tag tag) -> *const u8 {
+    unsafe { tag.as_ref() }.map_or(null(),|t| t.name)
+}
+
+// Older tags can have no tagger field.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_tagger(*const Tag tag) -> *const Signature {
+    unsafe { tag.as_ref() }.map_or(null(),|t| t.tagger)
+}
+
+// The message can contain bytes outside the caller's locale.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_message(*const Tag tag) -> *const u8 {
+    unsafe { tag.as_ref() }.map_or(null(),|t| t.message)
+}
+
+// Validate the short name first and then the complete reference.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_name_is_valid(*mut c_int valid,*const u8 name) -> c_int {
+    if valid.is_null() { return -1; }
+    unsafe {
+        *valid=0;
+        if name.is_null() { return 0; }
+        let key=tag_bytes(name);
+        if !rv::rv__git_tag_name(key.clone()) { return 0; }
+        git_reference_name_is_valid(valid,rv::rv__git_tag_ref(key,false).as_ptr())
+    }
+}
+
+// Serialize a tagger through the client's signature ABI. Never write
+// a partial line if the caller's allocator runs out of memory.
+unsafe fn annotation(*mut Id out,Repo repo,Arc<[u8]> name,*const Object target,
+    *const Signature who,*const u8 message) -> c_int {
+    unsafe {
+        let mut line:Output=std::mem::zeroed();
+        if strings::rustv_git_str_init(&mut line,0)<0 { return -1; }
+        rustv_git_signature__writebuf(&mut line,b"tagger \0".as_ptr(),who);
+        if line.data==std::ptr::addr_of_mut!(strings::rustv_git_str__oom) || line.size==0 {
+            strings::rustv_git_str_dispose(&mut line);
+            return -1;
+        }
+        let person=Arc::from(std::slice::from_raw_parts(line.data,line.size));
+        strings::rustv_git_str_dispose(&mut line);
+        let tag=rv::rv__git_tag_bytes(Arc::from((*target).cached.oid),(*target).cached.kind as i32,
+            name,person,tag_bytes(message));
+        let mut db=null_mut();
+        if let Some(data)=tag {
+            if git_repository_odb__weakptr(&mut db,repo)==0 &&
+                git_odb_write(out,db,data.as_ptr(),data.len(),4)==0 { return 0; }
+        }
+        failure(11,b"failed to create tag annotation\0",-1)
+    }
+}
+
+// Create the object without changing any references.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_annotation_create(*mut Id out,Repo repo,*const u8 name,
+    *const Object target,*const Signature who,*const u8 message) -> c_int {
+    if out.is_null() || repo.is_null() || name.is_null() || target.is_null() ||
+        who.is_null() || message.is_null() { return -1; }
+    unsafe { annotation(out,repo,tag_bytes(name),target,who,message) }
+}
+
+// Bind the two backend operations to the common collision policy.
+unsafe fn install_tag(*mut Id out,Repo repo,Arc<[u8]> name,c_int force,impl FnMut() -> c_int write) -> c_int {
+    let path=rv::rv__git_tag_ref(name,true);
+    unsafe {
+        let exists=git_reference_name_to_id(out,repo,path.as_ptr());
+        let status=rv::rv__git_tag_create(exists,force!=0,write,|| {
+            let mut item=null_mut();
+            let code=git_reference_create(&mut item,repo,path.as_ptr(),out,force,null());
+            git_reference_free(item);
+            code
+        });
+        if status== -4 && exists==0 && force==0 {
+            return failure(13,b"tag already exists\0",-4);
+        }
+        status
+    }
+}
+
+// Common checks for annotated and lightweight reference creation.
+unsafe fn create_tag(*mut Id out,Repo repo,*const u8 name,*const Object target,
+    *const Signature who,*const u8 message,c_int force) -> c_int {
+    if out.is_null() || repo.is_null() || name.is_null() || target.is_null() { return -1; }
+    unsafe {
+        if (*target).repo!=repo {
+            return failure(3,b"the given target does not belong to this repository\0",-1);
+        }
+        let key=tag_bytes(name);
+        if !rv::rv__git_tag_name(key.clone()) { return failure(13,b"invalid tag name\0",-1); }
+        install_tag(out,repo,key.clone(),force,|| {
+            if who.is_null() { *out=(*target).cached.oid; 0 }
+            else { annotation(out,repo,key.clone(),target,who,message) }
+        })
+    }
+}
+
+// Create an annotation and then a reference to it.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_create(*mut Id out,Repo repo,*const u8 name,
+    *const Object target,*const Signature who,*const u8 message,c_int force) -> c_int {
+    if who.is_null() || message.is_null() { return -1; }
+    unsafe { create_tag(out,repo,name,target,who,message,force) }
+}
+
+// A lightweight tag refers directly to the supplied object.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_create_lightweight(*mut Id out,Repo repo,*const u8 name,
+    *const Object target,c_int force) -> c_int {
+    unsafe { create_tag(out,repo,name,target,null(),null(),force) }
+}
+
+// Preserve all optional fields and the exact bytes of a tagger present.
+// Check that the referenced object actually has the declared type.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_create_from_buffer(*mut Id out,Repo repo,*const u8 buffer,
+    c_int force) -> c_int {
+    if out.is_null() || repo.is_null() || buffer.is_null() { return -1; }
+    unsafe {
+        let mut db=null_mut();
+        if git_repository_odb__weakptr(&mut db,repo)<0 { return -1; }
+        let bytes=CStr::from_ptr(buffer.cast()).to_bytes();
+        let mut t:Tag=std::mem::zeroed();
+        let parsed=rustv_git_tag__parse_raw(&mut t.object,buffer,bytes.len(),1);
+        if parsed<0 { clear_tag(&mut t); return -1; }
+        let name=tag_bytes(t.name);
+        clear_tag(&mut t);
+        let mut actual=0;
+        let mut len=0;
+        if git_odb_read_header(&mut len,&mut actual,db,&t.target)<0 { return -1; }
+        if actual!=t.kind { return failure(13,b"the type for the given target is invalid\0",-1); }
+        install_tag(out,repo,name,force,|| git_odb_write(out,db,buffer,bytes.len(),4))
+    }
+}
+
+// Keep the previous spelling available for clients built against older headers.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_create_frombuffer(*mut Id out,Repo repo,*const u8 buffer,
+    c_int force) -> c_int {
+    unsafe { rustv_git_tag_create_from_buffer(out,repo,buffer,force) }
+}
+
+// Remove the direct tag ref even if the referenced object no longer exists.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_delete(Repo repo,*const u8 name) -> c_int {
+    if repo.is_null() || name.is_null() { return -1; }
+    unsafe {
+        let path=rv::rv__git_tag_ref(tag_bytes(name),true);
+        let mut item=null_mut();
+        let status=git_reference_lookup(&mut item,repo,path.as_ptr());
+        if status<0 { return status; }
+        let result=git_reference_delete(item);
+        git_reference_free(item);
+        result
+    }
+}
+
+struct TagVisitor { Repo repo, TagVisit callback, Ptr context }
+
+// Restrict the reference iterator before resolving its names to IDs.
+unsafe extern "C" fn visit_tag(*const u8 name,Ptr data) -> c_int {
+    unsafe {
+        let bytes=CStr::from_ptr(name.cast()).to_bytes();
+        if !rv::rv__git_tag_namespace(bytes.len() as u64,|i| bytes[i as usize] as u64) { return 0; }
+        let visit=&*data.cast::<TagVisitor>();
+        let mut id=[0;20];
+        let status=git_reference_name_to_id(&mut id,visit.repo,name);
+        if status!=0 { return status; }
+        let code=(visit.callback)(name,&mut id,visit.context);
+        if code!=0 && !git_error_exists() {
+            let issue=format!("git_tag_foreach callback returned {}\0",code);
+            git_error_set_str(26,issue.as_ptr().cast());
+        }
+        code
+    }
+}
+
+// Run synchronously so the stack-owned context remains valid.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_foreach(Repo repo,Option<TagVisit> callback,Ptr context) -> c_int {
+    let Some(callback)=callback else { return -1; };
+    if repo.is_null() { return -1; }
+    let mut visit=TagVisitor { repo,callback,context };
+    unsafe { git_reference_foreach_name(repo,visit_tag,(&mut visit as *mut TagVisitor).cast()) }
+}
+
+struct TagList { Arc<[u8]> pattern, Vec<Arc<[u8]>> matches }
+
+// Retain the selected names until the callback succeeds for every entry.
+unsafe extern "C" fn append_tag(*const u8 name,*mut Id _id,Ptr payload) -> c_int {
+    unsafe {
+        let list=&mut *payload.cast::<TagList>();
+        if let Some(short)=rv::rv__git_tag_match(list.pattern.clone(),tag_bytes(name)) {
+            list.matches.push(short);
+        }
+    }
+    0
+}
+
+// Allocate the result with the caller's hooks, including every short name.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_list_match(*mut storage::Strings out,*const u8 pattern,
+    Repo repo) -> c_int {
+    if out.is_null() || pattern.is_null() || repo.is_null() { return -1; }
+    unsafe {
+        let mut list=TagList { pattern:tag_bytes(pattern),matches:Vec::new() };
+        let code=rustv_git_tag_foreach(repo,Some(append_tag),(&mut list as *mut TagList).cast());
+        if code<0 { out.write(std::mem::zeroed()); return code; }
+        let names:Vec<*const c_char>=list.matches.iter().map(|s| s.as_ptr().cast()).collect();
+        storage::copy_names(out,&names)
+    }
+}
+
+// An empty pattern selects every tag.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_tag_list(*mut storage::Strings out,Repo repo) -> c_int {
+    unsafe { rustv_git_tag_list_match(out,b"\0".as_ptr(),repo) }
+}

@@ -11,35 +11,17 @@ fn _tag_error(text detail) -> text {
 // Parse the stored object name and declared kind. Tagger lines use the
 // same signature format as commit headers. Never decode the message.
 fn _tag_target(int size, fn(int) -> int read) -> result<(int,bytes)> {
-    if size<48 || !_commit_word(0,size,b"object ",read) || read(47)!=10 {
-        return err(_tag_error("object field invalid"));
-    }
-    let some(target) = _commit_oid(7,size,read) else {
-        return err(_tag_error("object field invalid"));
+    let header = match _git_tag_header(size,read) {
+        ok(fields) { fields }
+        err(issue) { return err(_tag_error(issue)); }
     };
-    if size<=53 { return err(_tag_error("object too short")); }
-    if !_commit_word(48,size,b"type ",read) { return err(_tag_error("type field not found")); }
-    if size<=60 { return err(_tag_error("object too short")); }
-    let (kind,start) = if _commit_word(53,size,b"commit\n",read) { (1,60) }
-        else if _commit_word(53,size,b"tree\n",read) { (2,58) }
-        else if _commit_word(53,size,b"blob\n",read) { (3,58) }
-        else if _commit_word(53,size,b"tag\n",read) { (4,57) }
-        else { return err(_tag_error("invalid object type")); };
-    if size<=start+4 { return err(_tag_error("object too short")); }
-    if !_commit_word(start,size,b"tag ",read) { return err(_tag_error("tag field not found")); }
-    let mut at = start+4;
-    while at<size && read(at)!=10 { at+=1; }
-    if at==size { return err(_tag_error("object too short")); }
-    at+=1;
-    if at<size && read(at)!=10 {
+    let mut at = header.end+1;
+    if header.has_tagger {
         let (next,_,_) = _commit_ident(at,size,b"tagger ",read)?;
         at=next;
-        if at<size && read(at)!=10 {
-            while at<size-1 && (read(at)!=10 || read(at+1)!=10) { at+=1; }
-            if at>=size-1 { return err(_tag_error("tag contains no message")); }
-        }
     }
-    ok((kind,target))
+    if let err(issue) = _git_tag_body(at,size,read) { return err(_tag_error(issue)); }
+    ok((header.kind,header.target))
 }
 
 // The database kind numbers are commit, tree, blob and tag, in order.
