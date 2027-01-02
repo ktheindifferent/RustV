@@ -5,7 +5,7 @@ use std bytes as buf;
 fn test_git_build_sources() -> result<unit> {
     trials(|n| {
         let file = "file"+int_text(n)+".c";
-        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c","annotated_commit.c","commit_list.c","commit_graph.c","revwalk.c","tag.c","tree-cache.c"];
+        let files = |dir| [file,"httpparser.c","wildmatch.c","utf8.c","varint.c","tsort.c","pqueue.c","zstream.c","delta.c","hashsig.c","vector.c","parse.c","message.c","ident.c","crlf.c","oid.c","oidarray.c","buf.c","strarray.c","strlist.c","str.c","trailer.c","date.c","signature.c","config_parse.c","refspec.c","mailmap.c","pool.c","alloc.c","runtime.c","index_map.c","config_cache.c","proxy.c","trace.c","config_list.c","config_mem.c","config_snapshot.c","graph.c","util.c","reflog.c","refdb.c","fetchhead.c","object.c","object_api.c","annotated_commit.c","commit_list.c","commit_graph.c","revwalk.c","tag.c","tree-cache.c","blob.c"];
         test.equal(_git_build_directories("ssh",false),["libssh2/src"]);
         test.equal(_git_build_sources("ssh","linux",files),["libssh2/src/"+file]);
         for (os,folder,provider) in [("linux","unix","openssl"),("macos","unix","common_crypto"),
@@ -302,6 +302,28 @@ fn test_git_build_options() -> result<unit> {
                      "git_tree_cache_invalidate_path=rustv_git_tree_cache_invalidate_path",
                      "git_tree_cache_get=rustv_git_tree_cache_get",
                      "git_tree_cache_read_tree=rustv_git_tree_cache_read_tree",
+                     "git_blob__parse_raw=rustv_git_blob__parse_raw",
+                     "git_blob__parse=rustv_git_blob__parse",
+                     "git_blob__free=rustv_git_blob__free",
+                     "git_blob_rawcontent=rustv_git_blob_rawcontent",
+                     "git_blob_rawsize=rustv_git_blob_rawsize",
+                     "git_blob__getbuf=rustv_git_blob__getbuf",
+                     "git_blob_is_binary=rustv_git_blob_is_binary",
+                     "git_blob_data_is_binary=rustv_git_blob_data_is_binary",
+                     "git_blob_create_from_buffer=rustv_git_blob_create_from_buffer",
+                     "git_blob__create_from_paths=rustv_git_blob__create_from_paths",
+                     "git_blob_create_from_workdir=rustv_git_blob_create_from_workdir",
+                     "git_blob_create_from_disk=rustv_git_blob_create_from_disk",
+                     "git_blob_create_from_stream=rustv_git_blob_create_from_stream",
+                     "git_blob_create_from_stream_commit=rustv_git_blob_create_from_stream_commit",
+                     "git_blob_filter_options_init=rustv_git_blob_filter_options_init",
+                     "git_blob_filter=rustv_git_blob_filter",
+                     "git_blob_filtered_content=rustv_git_blob_filtered_content",
+                     "git_blob_create_frombuffer=rustv_git_blob_create_frombuffer",
+                     "git_blob_create_fromworkdir=rustv_git_blob_create_fromworkdir",
+                     "git_blob_create_fromdisk=rustv_git_blob_create_fromdisk",
+                     "git_blob_create_fromstream=rustv_git_blob_create_fromstream",
+                     "git_blob_create_fromstream_commit=rustv_git_blob_create_fromstream_commit",
                      "git_index_entrymap_get=rustv_git_index_entrymap_get",
                      "git_index_entrymap_put=rustv_git_index_entrymap_put",
                      "git_index_entrymap_remove=rustv_git_index_entrymap_remove",
@@ -2685,6 +2707,103 @@ fn test_git_build_tree_population() -> result<unit> {
             |t,i,p,j| (0i32,t+1,p+1),|k,count| { result=count; },|t| { push(seen,t); }),0i32);
         test.equal(list_len(seen),depth-1);
         test.equal(result,depth+1);
+        ok(())
+    })
+}
+
+// Count every close and release. A short, long or failed read cannot
+// reach the database's finalize callback.
+fn test_git_build_blob_streams() -> result<unit> {
+    let stream=|file,size,parts,step| {
+        let mut pos=0;
+        let mut writes=list<int>();
+        let mut closed=list<i32>();
+        let mut released=list<int>();
+        let mut finished=list<int>();
+        let status=_git_blob_stream(size,file,
+            || if step==1 { (-4i32,0) } else { (0i32,17) },
+            || if step==2 { -1i32 } else { 8i32 },
+            |fd| {
+                test.equal(fd,8i32);
+                let i=pos;
+                pos+=1;
+                parts[i]
+            },
+            |db,n| {
+                test.equal(db,17);
+                push(writes,n);
+                if step==3 { -8i32 } else { 0i32 }
+            },
+            |fd| { push(closed,fd); },
+            |db| {
+                push(finished,db);
+                if step==4 { -9i32 } else { 0i32 }
+            },
+            |db| { push(released,db); },
+            || -5i32);
+        test.equal(released,if step==1 { list<int>() } else { [17] });
+        test.equal(closed,if file && step!=1 && step!=2 { [8i32] } else { list<i32>() });
+        test.equal(finished,if status==0i32 || step==4 { [17] } else { list<int>() });
+        (status,writes)
+    };
+    test.equal(stream(true,3,[3i64],1),(-4i32,list<int>()));
+    test.equal(stream(true,3,[3i64],2),(-1i32,list<int>()));
+    test.equal(stream(true,3,[3i64],3),(-8i32,[3]));
+    test.equal(stream(true,3,[2i64,1i64,0i64],4),(-9i32,[2,1]));
+    test.equal(stream(true,3,[2i64,0i64],0),(-5i32,[2]));
+    test.equal(stream(true,3,[3i64,-1i64],0),(-5i32,[3]));
+    test.equal(stream(true,3,[2i64,2i64],0),(-5i32,[2]));
+    test.equal(stream(true,0,[0i64],0),(0i32,list<int>()));
+    test.equal(stream(false,0,[],0),(0i32,[0]));
+    test.equal(stream(false,4,[],3),(-8i32,[4]));
+    trials(|n| {
+        let first=n%65536+1;
+        let last=n%13+1;
+        let chunks=[bit_cast::<i64>(first),bit_cast::<i64>(last),0i64];
+        test.equal(stream(true,first+last,chunks,0),(0i32,[first,last]));
+        test.equal(stream(false,first+last,[],0),(0i32,[first+last]));
+        ok(())
+    })
+}
+
+fn test_git_build_blob_filters() -> result<unit> {
+    let source=|mode,hint,filters,code,handle| {
+        let mut copied=false;
+        let mut loaded=false;
+        let mut released=list<int>();
+        let result=_git_blob_source(mode,hint,filters,|| { copied=true; },
+            || -23i32,|| 2i32,|| { loaded=true; (code,handle) },
+            |id| if id==17 { -4i32 } else { 3i32 },|id| { push(released,id); },|| 1i32);
+        (result,copied,loaded,released)
+    };
+    let empty=list<int>();
+    test.equal(source(16877,41471,true,0i32,0),(-23i32,false,false,empty));
+    test.equal(source(41471,0,true,0i32,0),(2i32,true,false,empty));
+    test.equal(source(33188,41471,true,0i32,0),(2i32,true,false,empty));
+    test.equal(source(33188,0,false,0i32,0),(1i32,true,false,empty));
+    test.equal(source(33188,0,true,-6i32,0),(-6i32,true,true,empty));
+    test.equal(source(33188,0,true,0i32,0),(1i32,true,true,empty));
+    test.equal(source(33188,0,true,0i32,1),(3i32,true,true,[1]));
+    test.equal(source(33188,0,true,0i32,17),(-4i32,true,true,[17]));
+    let path=b"/root/a";
+    let hint=|p| _git_blob_hint(buf.len(path),buf.len(p),|i| path[i],|i| p[i]);
+    test.expect(hint(b"/root/") && !hint(b"/other/") && !hint(b"/root/a/b") && !hint(b""),"worktree prefix");
+    let zero=|i| if i==8000 { 0 } else { 97 };
+    test.expect(!_git_blob_binary(8001,true,zero) && _git_blob_binary(8001,false,zero),"binary limit");
+    test.expect(!_git_blob_binary(0,true,zero),"empty blob");
+    test.equal(_git_blob_filter(1,|| true,|f| (-7i32,0),|id| -8i32,|id| {}),0i32);
+    test.equal(_git_blob_filter(1,|| false,|f| (-7i32,0),|id| -8i32,|id| {}),-7i32);
+    trials(|n| {
+        let mut seen=list<int>();
+        let h=n%3;
+        let status=_git_blob_filter(n,|| false,
+            |flags| { test.equal(flags,n&14); (0i32,h) },
+            |id| { test.equal(id,h); -8i32 },|id| { push(seen,id); });
+        test.equal(status,-8i32);
+        test.equal(seen,[h]);
+        let offset=n%129;
+        let read=|i| if i==offset { 0 } else { 97 };
+        test.equal(_git_blob_binary(128,true,read),offset<128);
         ok(())
     })
 }

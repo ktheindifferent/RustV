@@ -1813,6 +1813,93 @@ unsafe fn check_tree_cache(*mut git_repository repo,*mut c_void db,&Oid empty) {
     }
 }
 
+// Access both borrowed and ODB-backed data. The public stream owns its
+// temporary file until commit or an explicit close and free.
+unsafe fn check_blobs(*mut git_repository repo,*mut c_void db) {
+    type Handle=*mut c_void;
+    #[repr(C)]
+    struct Writer {
+        unsafe extern "C" fn(*mut Writer,*const u8,usize) -> c_int write,
+        unsafe extern "C" fn(*mut Writer) -> c_int close,
+        unsafe extern "C" fn(*mut Writer) free,
+    }
+    #[repr(C)]
+    struct Options { u32 version, u32 flags, *const Oid commit_id, Oid attr_commit_id }
+    extern "C" {
+        fn git_odb_write(*mut Oid out,Handle db,*const u8 data,usize size,c_int kind) -> c_int;
+        fn rustv_git_object__from_raw(*mut Handle out,*const u8 data,usize n,c_int kind,c_int format) -> c_int;
+        fn rustv_git_blob_lookup(*mut Handle out,*mut git_repository repo,*const Oid id) -> c_int;
+        fn rustv_git_blob_free(Handle obj);
+        fn rustv_git_blob_rawsize(Handle obj) -> u64;
+        fn rustv_git_blob_rawcontent(Handle obj) -> *const u8;
+        fn rustv_git_blob_is_binary(Handle obj) -> c_int;
+        fn rustv_git_blob_data_is_binary(*const u8 data,usize n) -> c_int;
+        fn rustv_git_blob__getbuf(*mut StringBuf out,Handle obj) -> c_int;
+        fn rustv_git_blob_create_from_buffer(*mut Oid out,*mut git_repository repo,*const u8 data,usize n) -> c_int;
+        fn rustv_git_blob_create_from_stream(*mut *mut Writer out,*mut git_repository repo,*const u8 name) -> c_int;
+        fn rustv_git_blob_create_from_stream_commit(*mut Oid out,*mut Writer stream) -> c_int;
+        fn rustv_git_blob_filter_options_init(*mut Options out,u32 version) -> c_int;
+        fn rustv_git_blob_filter(*mut StringBuf out,Handle obj,*const u8 path,*const Options opts) -> c_int;
+        fn rustv_git_blob_filtered_content(*mut StringBuf out,Handle obj,*const u8 path,c_int check) -> c_int;
+    }
+    unsafe {
+        let mut options:Options=std::mem::zeroed();
+        assert_eq!(rustv_git_blob_filter_options_init(&mut options,0),-1);
+        assert_eq!(rustv_git_blob_filter_options_init(&mut options,2),-1);
+        assert_eq!(rustv_git_blob_filter_options_init(&mut options,1),0);
+        assert_eq!((options.version,options.flags),(1,1));
+        assert!(options.commit_id.is_null());
+        let name=b"rustv.blob\0".as_ptr();
+        let mut stream=null_mut();
+        assert_eq!(rustv_git_blob_create_from_stream(&mut stream,repo,name),0);
+        assert_eq!(((*stream).write)(stream,b"abort".as_ptr(),5),0);
+        assert_eq!(((*stream).close)(stream),0);
+        ((*stream).free)(stream);
+        let mut large=vec![b'a';131079];
+        large[8000]=0;
+        for data in [b"".as_slice(),b"one\ntwo\n",b"abc\0z",&large] {
+            let mut expected=[0;20];
+            assert_eq!(git_odb_write(&mut expected,db,data.as_ptr(),data.len(),3),0);
+            let mut id=[0;20];
+            assert_eq!(rustv_git_blob_create_from_buffer(&mut id,repo,data.as_ptr(),data.len()),0);
+            assert_eq!(id,expected);
+            assert_eq!(rustv_git_blob_create_from_stream(&mut stream,repo,std::ptr::null()),0);
+            for part in data.chunks(7_001) {
+                assert_eq!(((*stream).write)(stream,part.as_ptr(),part.len()),0);
+            }
+            id=[0;20];
+            assert_eq!(rustv_git_blob_create_from_stream_commit(&mut id,stream),0);
+            assert_eq!(id,expected);
+            let mut borrowed=null_mut();
+            assert_eq!(rustv_git_object__from_raw(&mut borrowed,data.as_ptr(),data.len(),3,1),0);
+            assert_eq!(rustv_git_blob_rawcontent(borrowed),data.as_ptr());
+            let mut obj=null_mut();
+            assert_eq!(rustv_git_blob_lookup(&mut obj,repo,&id),0);
+            for value in [borrowed,obj] {
+                assert_eq!(rustv_git_blob_rawsize(value),data.len() as u64);
+                let binary=data.iter().take(8000).any(|c| *c==0);
+                assert_eq!(rustv_git_blob_is_binary(value),c_int::from(binary));
+                assert_eq!(rustv_git_blob_data_is_binary(data.as_ptr(),data.len()),c_int::from(data.contains(&0)));
+                let mut copy:StringBuf=std::mem::zeroed();
+                assert_eq!(rustv_git_blob__getbuf(&mut copy,value),0);
+                assert_eq!(copy.size,data.len());
+                if copy.size>0 { assert_eq!(std::slice::from_raw_parts(copy.data,copy.size),data); }
+                rustv_git_str_dispose(&mut copy);
+            }
+            let mut result:StringBuf=std::mem::zeroed();
+            if data==b"abc\0z" {
+                assert_eq!(rustv_git_blob_filter(&mut result,obj,name,&options),0);
+                assert_eq!(result.size,0);
+                assert_eq!(rustv_git_blob_filtered_content(&mut result,obj,name,0),0);
+                assert_eq!(std::slice::from_raw_parts(result.data,result.size),data);
+                rustv_git_buf_dispose(&mut result);
+            }
+            rustv_git_blob_free(borrowed);
+            rustv_git_blob_free(obj);
+        }
+    }
+}
+
 unsafe fn check_history(*mut git_repository repo) {
     extern "C" {
         fn git_repository_odb(*mut *mut c_void out,*mut git_repository repo) -> c_int;
@@ -1854,6 +1941,7 @@ unsafe fn check_history(*mut git_repository repo) {
         check_revwalk(repo,&root,&a,&b,&merge);
         check_tags(repo,&a,&b);
         check_tree_cache(repo,db,&tree);
+        check_blobs(repo,db);
         git_odb_free(db);
         for (left,right,pair) in [(a,b,(1,1)),(root,merge,(0,3)),(reverse,merge,(1,1)),
                                   (merge,other,(4,1)),(merge,merge,(0,0))] {

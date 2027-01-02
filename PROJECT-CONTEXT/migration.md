@@ -203,6 +203,14 @@ Run `python3 tests/library/git_http.py` to drive the pinned transport
 on Unix, even when ordinary Linux clones use RustV smart HTTP.
 The decoder owns no sockets.
 
+`core/git/git_blobs.rv` controls ODB stream completion, file selection,
+binary sampling and attribute flags. `stdlib/git_driver/blobs.rv`
+retains database objects and borrows raw inputs. The options patch
+publishes stat and file buffer offsets from the target headers. A failed
+stream commit still consumes its temporary file. Exercise blob filters
+and object IDs with `python3 tests/library/git_http.py` and stream errors
+with `python3 tools/contracts.py stdlib.git_build --stage 2`.
+
 The index reader and the bundled client use `core/git/git_cache_data.rv`
 for TREE records, including invalidated directories without IDs.
 `core/git/git_tree_cache.rv` attaches children in preorder, rebuilds
@@ -445,7 +453,9 @@ fresh clone and `stdlib.git_build` checks attributes and mixed endings.
 `core/git/git_filters.rv` shares the $Id$ scanner between
 `_ident_span` in `git_changes.rv` and the client's buffered stream in
 `stdlib/git_driver/filters.rv`. A binary marker at the end still cancels
-the edit. Keep the special final `$xx$` form and check both modes with
+the edit. The pinned client substitutes the first marker only. A file
+with several expanded markers can have a different object ID from
+command-line Git. Keep the special final `$xx$` form and check both modes with
 `stdlib.git_build`, `stdlib.git`, `python3 tests/sdk/git_layout.py` and
 `python3 tests/library/git_http.py`.
 

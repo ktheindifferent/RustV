@@ -43,6 +43,12 @@ path comparisons and additionally rejects Unicode noncharacters. File
 name lengths and diff header boundaries follow the client's byte grouping
 rules, which also count structurally complete but invalid sequences.
 
+[Blob operations](../../core/git/git_blobs.rv) check stream lengths,
+choose clean and checkout filters and distinguish links from regular
+files. The [adapter](blobs.rv) owns ODB references, temporary file
+buffers and the target's native metadata. A memory-backed blob borrows
+its input for the lifetime of the handle.
+
 The [index cache reader](../../core/git/git_cache_data.rv) validates
 directory counts and object ID spans for both index readers.
 [Tree cache operations](../../core/git/git_tree_cache.rv) walk the

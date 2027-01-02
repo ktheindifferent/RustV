@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A blob probe samples the first 8000 bytes. The public data probe
+// checks the full span. Both follow the identity filter's byte policy.
+fn _git_blob_binary(int size, bool sample, fn(int) -> int read) -> bool {
+    let n=if sample && size>8000 { 8000 } else { size };
+    _git_ident_binary(_git_ident_feed(_git_ident_start(),n,n,read))
+}
+
+// The working directory is a canonical absolute name ending in a
+// separator. A disk path outside it must bypass the repository filters.
+fn _git_blob_hint(int size, int prefix, fn(int) -> int path, fn(int) -> int workdir) -> bool {
+    if prefix==0 || prefix>size { return false; }
+    for i in 0..prefix {
+        if path(i)!=workdir(i) { return false; }
+    }
+    true
+}
+
+// The DB stream belongs to this call after a successful start. Finish
+// only a complete write. Even a file of the expected size can grow
+// between the metadata query and the last read.
+fn _git_blob_stream(int size, bool file, mut fn() -> (i32,int) start,
+                    mut fn() -> i32 open, mut fn(i32) -> i64 read,
+                    mut fn(int,int) -> i32 write, mut fn(i32) -> unit close,
+                    mut fn(int) -> i32 finish, mut fn(int) -> unit release,
+                    mut fn() -> i32 incomplete) -> i32 {
+    let (status,stream)=start();
+    if status!=0i32 { return status; }
+    let mut code=0i32;
+    if file {
+        let fd=open();
+        if fd<0i32 { code= -1i32; }
+        else {
+            let mut left=size;
+            let mut changed=false;
+            loop {
+                let n=read(fd);
+                if n<=0i64 { changed=n<0i64 || left!=0; break; }
+                let count=bit_cast::<int>(n);
+                if count>left { changed=true; break; }
+                left-=count;
+                code=write(stream,count);
+                if code!=0i32 { changed=left!=0; break; }
+            }
+            close(fd);
+            if changed { code=incomplete(); }
+        }
+    } else { code=write(stream,size); }
+    if code==0i32 { code=finish(stream); }
+    release(stream);
+    code
+}
+
+// Reject directories before copying metadata to the caller. A symlink
+// stores its own target bytes. Never pass those bytes through a filter.
+fn _git_blob_source(int mode, int hint, bool filters, mut fn() -> unit publish,
+                    mut fn() -> i32 directory, mut fn() -> i32 link,
+                    mut fn() -> (i32,int) load, mut fn(int) -> i32 apply,
+                    mut fn(int) -> unit free, mut fn() -> i32 direct) -> i32 {
+    if (mode&61440)==16384 { return directory(); }
+    publish();
+    let actual=if hint==0 { mode } else { hint };
+    if (actual&61440)==40960 { return link(); }
+    if filters {
+        let (code,handle)=load();
+        if code!=0i32 { return code; }
+        if handle!=0 {
+            let result=apply(handle);
+            free(handle);
+            return result;
+        }
+    }
+    direct()
+}
+
+// On checkout, skip binary input only when requested. Attribute flags
+// occupy the same three bits in both option structures. An empty filter
+// list still returns the blob's original contents.
+fn _git_blob_filter(int flags, fn() -> bool binary, mut fn(int) -> (i32,int) load,
+                    mut fn(int) -> i32 apply, mut fn(int) -> unit free) -> i32 {
+    if (flags&1)!=0 && binary() { return 0i32; }
+    let (code,handle)=load(flags&14);
+    if code!=0i32 { return code; }
+    let result=apply(handle);
+    free(handle);
+    result
+}

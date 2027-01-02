@@ -1,0 +1,469 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The blob's payload is either a borrowed span or a retained ODB object.
+// Only the latter needs a release when the last blob handle is dropped.
+#[repr(C)]
+pub struct Blob {
+    Object object, *const u8 data, u64 size, u32 raw,
+}
+
+#[repr(C)]
+#[derive(Copy,Clone)]
+pub struct BlobOptions {
+    u32 version, u32 flags, *const Id commit_id, Id attr_commit_id,
+}
+
+#[cfg(any(windows,target_vendor="apple"))]
+type BlobMode=u16;
+#[cfg(not(any(windows,target_vendor="apple")))]
+type BlobMode=u32;
+
+const _: () = {
+    assert!(size_of::<Blob>()==72);
+    assert!(offset_of!(Blob,data)==48);
+    assert!(size_of::<BlobOptions>()==40);
+    assert!(offset_of!(BlobOptions,version)==0);
+    assert!(offset_of!(BlobOptions,flags)==4);
+    assert!(offset_of!(BlobOptions,commit_id)==8);
+    assert!(offset_of!(BlobOptions,attr_commit_id)==16);
+};
+
+unsafe extern "C" {
+    // The platform's stat structure and file buffer remain opaque.
+    static rustv_git_blob_layout: [usize;5];
+    static rustv_git_filebuf_size: usize;
+    // Open a stream for exactly one file or memory buffer.
+    fn git_odb_open_wstream(*mut Ptr out,Ptr db,u64 size,c_int kind) -> c_int;
+    // Write one borrowed input range before reusing the buffer.
+    fn git_odb_stream_write(Ptr stream,*const u8 data,usize size) -> c_int;
+    // Publish an object only after a successful complete write.
+    fn git_odb_stream_finalize_write(*mut Id out,Ptr stream) -> c_int;
+    // Discard an unfinished stream or release a completed one.
+    fn git_odb_stream_free(Ptr stream);
+    // The optional work directory has a trailing slash.
+    fn git_repository_workdir(*const c_void repo) -> *const u8;
+    // Resolve a name within the working tree.
+    fn git_repository_workdir_path(*mut Output out,Repo repo,*const u8 path) -> c_int;
+    // Obtain a canonical existing path using the client's host rules.
+    fn git_fs_path_prettify(*mut Output out,*const u8 path,*const u8 base) -> c_int;
+    // Fill platform metadata without following the last symlink.
+    fn git_fs_path_lstat(*const u8 path,Ptr info) -> c_int;
+    // Use the client's UTF-8 aware open on Windows.
+    fn git_futils_open_ro(*const c_char path) -> c_int;
+    // The portable reader handles interruptions.
+    fn p_read(c_int fd,*mut u8 data,usize size) -> isize;
+    // Match p_close on each host.
+    #[cfg_attr(windows,link_name="_close")]
+    #[cfg_attr(not(windows),link_name="close")]
+    fn blob_close_fd(c_int fd) -> c_int;
+    // Read a symbolic link as raw bytes.
+    #[cfg(windows)]
+    fn p_readlink(*const u8 path,*mut u8 data,usize size) -> c_int;
+    // Unix readlink reports a pointer-sized count.
+    #[cfg(not(windows))]
+    #[link_name="readlink"]
+    fn p_readlink(*const u8 path,*mut u8 data,usize size) -> isize;
+    // Look up the clean filters for a path in the working tree.
+    fn git_filter_list_load(*mut Ptr out,Repo repo,*mut Object blob,*const u8 path,c_int mode,u32 flags) -> c_int;
+    // Apply clean filters to a file before writing its transformed bytes.
+    fn git_filter_list__apply_to_file(*mut Output out,Ptr filters,Repo repo,*const u8 path) -> c_int;
+    // Select smudge filters using the caller's attribute options.
+    fn git_filter_list_load_ext(*mut Ptr out,Repo repo,*mut Object blob,*const u8 path,
+        c_int mode,*mut BlobOptions opts) -> c_int;
+    // This public entry writes a git_buf, with the same layout as Output.
+    fn git_filter_list_apply_to_blob(*mut Output out,Ptr filters,*mut Object blob) -> c_int;
+    // Release an entire list, including custom filter payloads.
+    fn git_filter_list_free(Ptr filters);
+    // A temporary blob stream belongs under the repository object directory.
+    fn git_repository__item_path(*mut Output out,Repo repo,c_int item) -> c_int;
+    // The file buffer owns the temporary file until cleanup.
+    fn git_filebuf_open_withsize(Ptr file,*const u8 path,c_int flags,BlobMode mode,usize size) -> c_int;
+    // Keep the file open until all writes are committed or discarded.
+    fn git_filebuf_write(Ptr file,*const c_void data,usize size) -> c_int;
+    // Flush before reading back through the clean filters.
+    fn git_filebuf_flush(Ptr file) -> c_int;
+    // Unlink any temporary file, including on a failed write.
+    fn git_filebuf_cleanup(Ptr file);
+}
+
+// A raw object has no database owner. Set the first bit of the private
+// flag word in the target's bitfield order.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob__parse_raw(*mut Object obj,*const u8 data,usize n,c_int _format) -> c_int {
+    if obj.is_null() || (data.is_null() && n!=0) { return -1; }
+    unsafe {
+        let blob=&mut *obj.cast::<Blob>();
+        blob.raw=if cfg!(target_endian="little") { 1 } else { 1<<31 };
+        blob.data=data;
+        blob.size=n as u64;
+    }
+    0
+}
+
+// Cache hits and fresh database reads both lend one reference.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob__parse(*mut Object obj,*mut Cached raw,c_int _format) -> c_int {
+    if obj.is_null() || raw.is_null() { return -1; }
+    unsafe {
+        let blob=&mut *obj.cast::<Blob>();
+        (*raw).refcount.fetch_add(1,Ordering::Relaxed);
+        blob.raw=0;
+        blob.data=raw.cast();
+    }
+    0
+}
+
+// A parsed object may survive its original ODB lookup.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob__free(*mut Object obj) {
+    if obj.is_null() { return; }
+    unsafe {
+        let blob=&*obj.cast::<Blob>();
+        if blob.raw==0 { git_odb_object_free(blob.data.cast_mut().cast()); }
+        (git__allocator.free)(obj.cast());
+    }
+}
+
+// The caller borrows the data until the last blob handle is released.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_rawcontent(*const Object obj) -> *const u8 {
+    let Some(blob)=(unsafe { obj.cast::<Blob>().as_ref() }) else { return null(); };
+    if blob.raw!=0 { blob.data } else { unsafe { git_odb_object_data(blob.data.cast_mut().cast()) } }
+}
+
+// Neither data source counts a trailing sentinel.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_rawsize(*const Object obj) -> u64 {
+    let Some(blob)=(unsafe { obj.cast::<Blob>().as_ref() }) else { return u64::MAX; };
+    if blob.raw!=0 { blob.size } else { unsafe { git_odb_object_size(blob.data.cast_mut().cast()) as u64 } }
+}
+
+// An internal string must own its copy past the lifetime of the blob.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob__getbuf(*mut Output out,*const Object blob) -> c_int {
+    if blob.is_null() || out.is_null() { return -1; }
+    unsafe { strings::rustv_git_str_set(out,rustv_git_blob_rawcontent(blob),rustv_git_blob_rawsize(blob) as usize) }
+}
+
+// Only the object probe limits how much data it inspects.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_is_binary(*const Object blob) -> c_int {
+    if blob.is_null() { return -1; }
+    unsafe {
+        let data=rustv_git_blob_rawcontent(blob);
+        c_int::from(rv::rv__git_blob_binary(rustv_git_blob_rawsize(blob),true,|i| *data.add(i as usize) as u64))
+    }
+}
+
+// This entry point accepts an arbitrary counted buffer.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_data_is_binary(*const u8 data,usize n) -> c_int {
+    if data.is_null() && n!=0 { return -1; }
+    c_int::from(rv::rv__git_blob_binary(n as u64,false,|i| unsafe { *data.add(i as usize) as u64 }))
+}
+
+// Connect either a single borrowed buffer or a file descriptor to an
+// ODB stream. The read window is shared by successive synchronous calls.
+unsafe fn blob_stream(*mut Id out,Ptr db,u64 size,*const u8 data,*const u8 path) -> c_int {
+    let mut window=[0u8;65536];
+    let memory=path.is_null();
+    let buffer=window.as_mut_ptr();
+    unsafe {
+        rv::rv__git_blob_stream(size,!memory,|| {
+            let mut stream=null_mut();
+            let code=git_odb_open_wstream(&mut stream,db,size,3);
+            (code,stream as u64)
+        },|| git_futils_open_ro(path.cast()),
+        |fd| p_read(fd,buffer,window.len()) as i64,
+        |stream,n| git_odb_stream_write(stream as Ptr,if memory { data } else { buffer },n as usize),
+        |fd| { blob_close_fd(fd); },
+        |stream| git_odb_stream_finalize_write(out,stream as Ptr),
+        |stream| git_odb_stream_free(stream as Ptr),
+        || failure(2,b"failed to read file into stream\0",-1))
+    }
+}
+
+// A memory buffer needs neither a path nor a clean filter.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_create_from_buffer(*mut Id out,Repo repo,
+    *const u8 data,usize n) -> c_int {
+    if out.is_null() || repo.is_null() || (data.is_null() && n!=0) { return -1; }
+    unsafe {
+        let mut db=null_mut();
+        let code=git_repository_odb__weakptr(&mut db,repo);
+        if code!=0 { return code; }
+        blob_stream(out,db,n as u64,if n==0 { b"".as_ptr() } else { data },null())
+    }
+}
+
+// Paths in OS diagnostics may themselves contain undecodable bytes.
+unsafe fn blob_path_error(c_int class,&[u8] prefix,*const u8 path,&[u8] suffix,c_int status) -> c_int {
+    let name=unsafe { CStr::from_ptr(path.cast()).to_bytes() };
+    failure(class,&[prefix,name,suffix].concat(),status)
+}
+
+// Keep the exact target byte count, without a terminator.
+unsafe fn blob_link(*mut Id out,Ptr db,*const u8 path,usize size) -> c_int {
+    unsafe {
+        let bytes=allocation::rustv_git__mallocarray(size,1);
+        if bytes.is_null() { return -1; }
+        let read=p_readlink(path,bytes.cast(),size);
+        let status=if read<0 || read as usize!=size {
+            blob_path_error(2,b"failed to create blob: cannot read symlink '",path,b"'\0",-1)
+        } else { git_odb_write(out,db,bytes.cast(),size,3) };
+        (git__allocator.free)(bytes);
+        status
+    }
+}
+
+// A filter can change the length. Write the resulting bytes with the
+// transformed size and release the buffer on either outcome.
+unsafe fn blob_filtered(*mut Id out,Repo repo,Ptr db,*const u8 path,Ptr filters) -> c_int {
+    unsafe {
+        let mut target:Output=std::mem::zeroed();
+        let mut code=git_filter_list__apply_to_file(&mut target,filters,repo,path);
+        if code==0 { code=git_odb_write(out,db,target.data,target.size,3); }
+        strings::rustv_git_str_dispose(&mut target);
+        code
+    }
+}
+
+// The caller wants the original stat record, including fields that are
+// private to the target. Copy the full record after the directory check.
+unsafe fn blob_path(*mut Id out,Ptr metadata,Repo repo,*const u8 path,*const u8 hint,
+    BlobMode mode,bool filters) -> c_int {
+    unsafe {
+        let [length,mode_at,width,size_at,_]=rustv_git_blob_layout;
+        let info=allocation::rustv_git__calloc(1,length).cast::<u8>();
+        if info.is_null() { return -1; }
+        let mut db=null_mut();
+        let mut status=git_fs_path_lstat(path,info.cast());
+        if status==0 { status=git_repository_odb(&mut db,repo); }
+        if status==0 {
+            let bits=match width {
+                2 => info.add(mode_at).cast::<u16>().read_unaligned() as u64,
+                4 => info.add(mode_at).cast::<u32>().read_unaligned() as u64,
+                _ => unreachable!(),
+            };
+            let n=info.add(size_at).cast::<u64>().read_unaligned();
+            status=rv::rv__git_blob_source(bits,mode as u64,filters,|| {
+                if !metadata.is_null() { std::ptr::copy_nonoverlapping(info,metadata.cast(),length); }
+            },|| blob_path_error(9,b"cannot create blob from '",path,b"': it is a directory\0",-23),
+            || blob_link(out,db,path,n as usize),
+            || {
+                let mut list=null_mut();
+                let code=git_filter_list_load(&mut list,repo,null_mut(),hint,1,0);
+                (code,list as u64)
+            },|h| blob_filtered(out,repo,db,path,h as Ptr),
+            |h| git_filter_list_free(h as Ptr),|| blob_stream(out,db,n,null(),path));
+        }
+        if !db.is_null() { git_odb_free(db); }
+        (git__allocator.free)(info.cast());
+        status
+    }
+}
+
+// The content and the repository-relative filter name can differ, for
+// example when committing the client's temporary streaming file.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob__create_from_paths(*mut Id out,Ptr metadata,Repo repo,
+    *const u8 path,*const u8 hint,BlobMode mode,bool filters) -> c_int {
+    if out.is_null() || repo.is_null() || (hint.is_null() && (filters || path.is_null())) { return -1; }
+    unsafe {
+        if !path.is_null() { return blob_path(out,metadata,repo,path,hint,mode,filters); }
+        let mut full:Output=std::mem::zeroed();
+        let code=if git_repository_workdir_path(&mut full,repo,hint)<0 { -1 }
+            else { blob_path(out,metadata,repo,full.data,hint,mode,filters) };
+        strings::rustv_git_str_dispose(&mut full);
+        code
+    }
+}
+
+// Resolve the working tree path before inspecting its metadata.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_create_from_workdir(*mut Id out,Repo repo,*const u8 path) -> c_int {
+    unsafe { rustv_git_blob__create_from_paths(out,null_mut(),repo,null(),path,0,true) }
+}
+
+// A canonical disk path only uses attributes when inside this worktree.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_create_from_disk(*mut Id out,Repo repo,*const u8 path) -> c_int {
+    if out.is_null() || repo.is_null() || path.is_null() { return -1; }
+    unsafe {
+        let mut full:Output=std::mem::zeroed();
+        let mut code=git_fs_path_prettify(&mut full,path,null());
+        if code==0 {
+            let directory=git_repository_workdir(repo.cast());
+            let n=if directory.is_null() { 0 } else { CStr::from_ptr(directory.cast()).to_bytes().len() };
+            let inside=rv::rv__git_blob_hint(full.size as u64,n as u64,
+                |i| *full.data.add(i as usize) as u64,|i| *directory.add(i as usize) as u64);
+            let hint=if inside { full.data.add(n).cast_const() } else { null() };
+            code=blob_path(out,null_mut(),repo,full.data,hint,0,inside);
+        }
+        strings::rustv_git_str_dispose(&mut full);
+        code
+    }
+}
+
+// The first three callbacks form the public git_writestream prefix.
+// A separate allocation holds the target's private file buffer.
+#[repr(C)]
+pub struct BlobWriter {
+    unsafe extern "C" fn(*mut BlobWriter,*const u8,usize) -> c_int write,
+    unsafe extern "C" fn(*mut BlobWriter) -> c_int close,
+    unsafe extern "C" fn(*mut BlobWriter) free,
+    Ptr file, Repo repo, *mut u8 hint,
+}
+
+// A closed stream cannot accept additional input.
+unsafe extern "C" fn blob_writer_write(*mut BlobWriter w,*const u8 bytes,usize size) -> c_int {
+    unsafe {
+        if (*w).file.is_null() { return -1; }
+        git_filebuf_write((*w).file,bytes.cast(),size)
+    }
+}
+
+// Cancel an uncommitted stream. A later free will not close it twice.
+unsafe extern "C" fn blob_writer_close(*mut BlobWriter w) -> c_int {
+    unsafe {
+        if !(*w).file.is_null() {
+            git_filebuf_cleanup((*w).file);
+            (git__allocator.free)((*w).file);
+            (*w).file=null_mut();
+        }
+    }
+    0
+}
+
+// Creation failures release the same fields as an explicit abort.
+unsafe extern "C" fn blob_writer_free(*mut BlobWriter w) {
+    unsafe {
+        blob_writer_close(w);
+        (git__allocator.free)((*w).hint.cast());
+        (git__allocator.free)(w.cast());
+    }
+}
+
+// A streamed blob is staged until the caller asks to apply filters.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_create_from_stream(*mut *mut BlobWriter out,Repo repo,
+    *const u8 hint) -> c_int {
+    if out.is_null() || repo.is_null() { return -1; }
+    unsafe {
+        let w=allocation::rustv_git__calloc(1,size_of::<BlobWriter>()).cast::<BlobWriter>();
+        if w.is_null() { return -1; }
+        w.write(BlobWriter { write:blob_writer_write,close:blob_writer_close,free:blob_writer_free,
+            file:null_mut(),repo,hint:null_mut() });
+        if !hint.is_null() {
+            (*w).hint=allocation::rustv_git__strdup(hint.cast()).cast();
+            if (*w).hint.is_null() { blob_writer_free(w); return -1; }
+        }
+        let mut path:Output=std::mem::zeroed();
+        let mut code=git_repository__item_path(&mut path,repo,4);
+        if code==0 {
+            let base=path.data;
+            code=strings::rustv_git_str_join(&mut path,b'/' as c_char,base,b"streamed\0".as_ptr());
+        }
+        if code==0 {
+            (*w).file=allocation::rustv_git__calloc(1,rustv_git_filebuf_size);
+            code=if (*w).file.is_null() { -1 }
+                else { git_filebuf_open_withsize((*w).file,path.data,16,0o666,2*1024*1024) };
+        }
+        strings::rustv_git_str_dispose(&mut path);
+        if code==0 { *out=w; } else { blob_writer_free(w); }
+        code
+    }
+}
+
+// Commit consumes the handle, including on a flush or filter failure.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_create_from_stream_commit(*mut Id out,*mut BlobWriter w) -> c_int {
+    if w.is_null() { return -1; }
+    unsafe {
+        let file=(*w).file;
+        let mut code=if file.is_null() || out.is_null() { -1 } else { git_filebuf_flush(file) };
+        if code==0 {
+            let path=*file.cast::<u8>().add(rustv_git_blob_layout[4]).cast::<*const u8>();
+            code=blob_path(out,null_mut(),(*w).repo,path,(*w).hint,0,!(*w).hint.is_null());
+        }
+        blob_writer_free(w);
+        code
+    }
+}
+
+// The filter and blob option layouts have identical attribute fields.
+fn blob_options(u32 flags) -> BlobOptions {
+    BlobOptions { version:1,flags,commit_id:null(),attr_commit_id:[0;20] }
+}
+
+// Version one is currently the only public option layout.
+fn blob_version(u32 version) -> c_int {
+    failure(3,format!("invalid version {} on git_blob_filter_options\0",version as c_int).as_bytes(),-1)
+}
+
+// New callers check for binary input by default.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_filter_options_init(*mut BlobOptions out,u32 version) -> c_int {
+    if version!=1 { return blob_version(version); }
+    if out.is_null() { return -1; }
+    unsafe { *out=blob_options(1); }
+    0
+}
+
+// Resolve attribute sources before loading the working tree filters.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_filter(*mut Output out,*mut Object obj,*const u8 path,
+    *const BlobOptions given) -> c_int {
+    if out.is_null() || obj.is_null() || path.is_null() { return -1; }
+    unsafe {
+        let options=given.as_ref().copied().unwrap_or_else(|| blob_options(1));
+        if options.version!=1 { return blob_version(options.version); }
+        rv::rv__git_blob_filter(options.flags as u64,|| rustv_git_blob_is_binary(obj)!=0,|flags| {
+            let mut list=null_mut();
+            let mut filter=blob_options(flags as u32);
+            if flags&8!=0 {
+                filter.attr_commit_id=options.commit_id.as_ref().copied().unwrap_or(options.attr_commit_id);
+            }
+            let code=git_filter_list_load_ext(&mut list,rustv_git_blob_owner(obj),obj,path,0,&mut filter);
+            (code,list as u64)
+        },|h| git_filter_list_apply_to_blob(out,h as Ptr,obj),
+        |h| git_filter_list_free(h as Ptr))
+    }
+}
+
+// Older callers specify the binary check as a separate argument.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_filtered_content(*mut Output out,*mut Object obj,*const u8 path,
+    c_int check) -> c_int {
+    unsafe { rustv_git_blob_filter(out,obj,path,&blob_options(u32::from(check!=0))) }
+}
+
+// Forward the original buffer spelling to the same implementation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_create_frombuffer(*mut Id out,Repo repo,*const u8 data,usize size) -> c_int {
+    unsafe { rustv_git_blob_create_from_buffer(out,repo,data,size) }
+}
+
+// Forward the original workdir spelling to the same implementation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_create_fromworkdir(*mut Id out,Repo repo,*const u8 path) -> c_int {
+    unsafe { rustv_git_blob_create_from_workdir(out,repo,path) }
+}
+
+// Forward the original disk spelling to the same implementation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_create_fromdisk(*mut Id out,Repo repo,*const u8 path) -> c_int {
+    unsafe { rustv_git_blob_create_from_disk(out,repo,path) }
+}
+
+// Forward the original stream spelling to the same implementation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_create_fromstream(*mut *mut BlobWriter out,Repo repo,*const u8 hint) -> c_int {
+    unsafe { rustv_git_blob_create_from_stream(out,repo,hint) }
+}
+
+// Forward the original stream commit spelling to the same implementation.
+#[no_mangle]
+pub unsafe extern "C" fn rustv_git_blob_create_fromstream_commit(*mut Id out,*mut BlobWriter w) -> c_int {
+    unsafe { rustv_git_blob_create_from_stream_commit(out,w) }
+}

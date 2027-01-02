@@ -114,6 +114,13 @@ def main():
         node += "typedef git_tag Tag;\ntypedef git_tree_cache TreeCache;\n"
         source += (ROOT / "stdlib/git_driver/tags.rv").read_text(encoding="utf-8")
         source += (ROOT / "stdlib/git_driver/tree_cache.rv").read_text(encoding="utf-8")
+        node += declaration(private.with_name("blob.h"), "struct git_blob {", "\n};")
+        node += "typedef git_blob Blob;\ntypedef git_blob_filter_options BlobOptions;\n"
+        blob = (ROOT / "stdlib/git_driver/blobs.rv").read_text(encoding="utf-8")
+        source += blob
+        # Both public filter structures cross the same adapter boundary.
+        source += "\n".join(line.replace("BlobOptions", "git_filter_options")
+                            for line in blob.splitlines() if "assert!(" in line and "BlobOptions" in line) + "\n"
         node += declaration(util / "array.h", "#define git_array_t(type)", "size_t size, asize; }")
         node += declaration(private.with_name("oidarray.h"), "typedef git_array_t(git_oid)", "git_array_oid_t;")
         node += declaration(private.with_name("annotated_commit.h"), "typedef enum {", "\n};")
