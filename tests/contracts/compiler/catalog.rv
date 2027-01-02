@@ -457,3 +457,77 @@ fn test_catalog_types() -> result<unit> {
         ok(())
     })
 }
+
+
+// A known name is cheap. Only failed calls should ask for spelling
+// candidates, and only a core operation can see local declarations.
+fn test_catalog_invocation() -> result<unit> {
+    let silent=|| { test.expect(false,"unexpected label"); ("","") };
+    let counts=|| { test.expect(false,"unexpected count"); none::<int>() };
+    let unused=|locals| { test.expect(false,"unexpected hint"); none::<text>() };
+    test.equal(catalog_call(false,true,2,counts,silent,unused),ok(()));
+    test.equal(catalog_call(false,false,0,|| some(1),|| ("core","int_text"),unused),
+               err("int_text expects 1 argument, got 0"));
+    test.equal(catalog_call(false,false,1,|| some(0),|| ("set","empty"),unused),
+               err("set.empty expects 0 arguments, got 1"));
+    test.equal(catalog_call(true,false,1,|| some(2),|| ("core","open"),unused),
+               err("core.open expects 2 arguments, got 1"));
+    test.equal(catalog_call(false,false,0,|| none(),|| ("core","missing"),|locals| none()),
+               err("unknown function missing"));
+    for package in [false,true] {
+        test.equal(catalog_call(package,false,0,|| none(),|| ("data","missing"),|locals| none()),
+                   err(if package { "unknown SDK call `data.missing`" } else { "unknown call `data.missing`" }));
+    }
+    trials(|n| {
+        for package in [false,true] {
+            test.equal(catalog_call(package,false,n,|| some(n),silent,unused),ok(()));
+        }
+        let label="word"+int_text(n);
+        for (package,core,prefix,example) in [
+            (false,true,"unknown function ","next"),
+            (false,false,"unknown call `sample.","next"),
+            (true,false,"unknown SDK call `sample.","sample.next")] {
+            let mut seen=0;
+            let owner=if core { "core" } else { "sample" };
+            let issue=catalog_call(package,false,n,|| none(),|| (owner,label),|locals| {
+                test.equal(locals,core);
+                seen+=1;
+                some("next")
+            });
+            let mark=if core { "" } else { "`" };
+            test.equal(issue,err(prefix+label+mark+"\n  = did you mean `"+example+"`?"));
+            test.equal(seen,1);
+        }
+        ok(())
+    })
+}
+
+// Declared type order belongs to the first column alone. A writable
+// action is available only in a module with a RustV callback convention.
+fn test_catalog_call_columns() -> result<unit> {
+    for value in ["", "text", "<A>", "fn(A,B) -> C", "A\t<B>\tint"] {
+        test.equal(catalog_explicit(utf8.byte_len(value),|i| text_byte_at(value,i)),none());
+    }
+    for path in ["", "rv_callback", "lantern::rv_read", "rustv_audio::rv_play",
+                 "rustv_parquet::rv_write", "rustv_modules::task::rv_spawn",
+                 "rustv_modules::task::inner::rv_start","rustv_modules::rv_x::rv_y"] {
+        test.equal(catalog_action(utf8.byte_len(path),|i| text_byte_at(path,i),
+            |a,b,c| { test.expect(false,"unexpected action lookup"); some(1) }),none());
+    }
+    trials(|n| {
+        let tail="\tfn(int,text) -> int\tT";
+        let count=1+n%12;
+        let row="<"+text_join([for i in 0..count { "T"+int_text(i)+":hash+eq" }],",")+">"+tail;
+        test.equal(catalog_explicit(utf8.byte_len(row),|i| text_byte_at(row,i)),some(count));
+        for module in ["tasker","task2","http","δ","maps"] {
+            let name="rustv_modules::"+module+"::rv_open";
+            let end=15+utf8.byte_len(module);
+            let value=catalog_action(utf8.byte_len(name),|i| text_byte_at(name,i),|a,b,c| {
+                test.equal((a,b,c),(15,end,end+5));
+                some(n)
+            });
+            test.equal(value,some(n));
+        }
+        ok(())
+    })
+}
