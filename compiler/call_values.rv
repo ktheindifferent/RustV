@@ -144,3 +144,38 @@ fn typed_target(text target, text next, fn(text) -> bool methods, fn() -> bool c
     }
     ok(TypedTarget::Stored)
 }
+
+// A constructor must register its result before reading a nested
+// expression. Even none::<T>() needs this step to infer missing types.
+// Casts instead record the source type for the width check.
+eq enum PayloadRead { Cast, Constructor(text,bool,option<int>) }
+eq enum TypedCall { Path(text), Expression(int,text) }
+
+fn typed_call(list<text> tokens, int at, TypedInput input,
+              mut fn(int,PayloadRead) -> result<(int,text),(int,text)> read)
+        -> result<TypedCall,(int,text)> {
+    match input {
+        TypedInput::Path(suffix) { ok(TypedCall::Path(suffix)) }
+        TypedInput::Cast(destination) {
+            let start = pattern_close(tokens,at,"(")?;
+            let (stop,value) = read(start,PayloadRead::Cast)?;
+            let end = fixed_argument_end(tokens,stop)?;
+            match bit_cast_expression(destination,value) {
+                ok(code) { ok(TypedCall::Expression(end,code)) }
+                err(issue) { err((end,issue)) }
+            }
+        }
+        TypedInput::Value(form,types) {
+            let start = pattern_close(tokens,at,"(")?;
+            let kind = if form.optional { "option" } else { "result" };
+            let plan = PayloadRead::Constructor(kind,form.default_error,form.input);
+            let (stop,value) = read(start,plan)?;
+            let end = if is_none(form.input) {
+                pattern_close(tokens,stop,")")?
+            } else {
+                fixed_argument_end(tokens,stop)?
+            };
+            ok(TypedCall::Expression(end,value_expression(form,types,value)))
+        }
+    }
+}

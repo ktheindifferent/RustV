@@ -2806,7 +2806,7 @@ impl Parser {
     // slots, record fields and arity checks still use the unadorned name.
     #[cfg(rv_scanner)]
     fn explicit_call(&mut self, token: String, scope: &Scope) -> Result<String> {
-        use syntax::{rv_TypedInput as Input, rv_TypedTarget as Target};
+        use syntax::{rv_PayloadRead as Read, rv_TypedCall as Call, rv_TypedTarget as Target};
         let pos = self.words.pos - 1;
         let target = self.qualified(token)?;
         self.path_separator()?;
@@ -2816,43 +2816,45 @@ impl Parser {
         let input = syntax::rv_typed_input(
             target.clone(), syntax::RvList::new(types), self.intrinsic_cast(&target),
         )?;
-        let suffix = match input {
-            Input::v_Cast(ty) => {
-                self.expect("(")?;
-                let start = self.words.pos;
-                let value = self.expression(scope, 0)?;
-                let source = self.expression_type(scope, start);
-                self.end_arguments()?;
-                let output = slots[0];
-                let code = super::integers::bit_cast_expression(&ty, value)?;
+        let mut output = 0;
+        let mut cast = None;
+        let parsed = syntax::rv_typed_call(
+            syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64, input,
+            |at, step| {
+                let start = at as usize;
+                self.words.pos = start;
+                let expected = match step {
+                    Read::v_Cast => {
+                        output = slots[0];
+                        None
+                    }
+                    Read::v_Constructor(kind, default_error, slot) => {
+                        let graph = &mut self.declarations.typing.graph;
+                        if default_error { slots.push(graph.atom("text")); }
+                        output = graph.term(&kind, &slots);
+                        graph.incomplete_value(pos, output);
+                        let Some(slot) = slot else { return Ok((at, String::new())); };
+                        Some(slots.get(slot as usize).copied().unwrap_or_default())
+                    }
+                };
+                let value = self.expression(scope, 0).map_err(|issue| (self.words.pos as u64, issue))?;
+                if let Some(expected) = expected {
+                    self.expect_expression(scope, start, expected);
+                } else {
+                    cast = Some((start, self.expression_type(scope, start)));
+                }
+                Ok((self.words.pos as u64, value))
+            },
+        ).map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+        let suffix = match parsed {
+            Call::v_Path(suffix) => suffix,
+            Call::v_Expression(end, code) => {
+                self.words.pos = end as usize;
                 let graph = &mut self.declarations.typing.graph;
-                graph.bit_cast(start, source, output);
+                if let Some((at, source)) = cast { graph.bit_cast(at, source, output); }
                 graph.remember(pos, self.words.pos, output);
                 return Ok(code);
             }
-            Input::v_Value(form, spelling) => {
-                if form.p_default_error {
-                    slots.push(self.declarations.typing.graph.atom("text"));
-                }
-                self.expect("(")?;
-                let expected = form.p_input.map(|slot| slots.get(slot as usize).copied().unwrap_or_default());
-                let kind = if form.p_optional { "option" } else { "result" };
-                let output = self.declarations.typing.graph.term(kind, slots);
-                self.declarations.typing.graph.incomplete_value(pos, output);
-                let value = if let Some(expected) = expected {
-                    let start = self.words.pos;
-                    let value = self.expression(scope, 0)?;
-                    self.expect_expression(scope, start, expected);
-                    self.end_arguments()?;
-                    value
-                } else {
-                    self.expect(")")?;
-                    String::new()
-                };
-                self.declarations.typing.graph.remember(pos, self.words.pos, output);
-                return Ok(syntax::rv_value_expression(form, spelling, value));
-            }
-            Input::v_Path(suffix) => suffix,
         };
         self.check_function_types(pos, &target, count)?;
         let next = self.words.as_slice().first().cloned().unwrap_or_default();
